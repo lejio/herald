@@ -87,7 +87,7 @@ function validateHttpUrl(value, fieldName) {
  * Normalize a portal entry while preserving unknown career-ops fields.
  * Tracked companies require careers_url; job boards may omit it when provider is set.
  */
-function normalizeEntry(input, kind, { mergeFrom } = {}) {
+export function normalizeEntry(input, kind, { mergeFrom } = {}) {
   if (!input || typeof input !== "object") throw new Error("Invalid portal entry");
 
   const base =

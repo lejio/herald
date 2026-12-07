@@ -50,6 +50,18 @@ export function getDb() {
   return dbInstance;
 }
 
+/** Close the singleton DB so tests can reopen against a fresh temp path. */
+export function resetDatabaseForTests() {
+  if (dbInstance) {
+    try {
+      dbInstance.close();
+    } catch {
+      /* already closed */
+    }
+    dbInstance = null;
+  }
+}
+
 export async function openDatabase() {
   if (dbInstance) return dbInstance;
 

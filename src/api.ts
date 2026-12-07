@@ -193,6 +193,34 @@ export type ScanRequest = {
   quiet?: boolean;
 };
 
+/** Parse one SSE event block (`event:` / `data:` lines) into a scan log event. */
+export function parseScanSseChunk(part: string): ScanLogEvent | null {
+  const lines = part.split("\n");
+  let event = "message";
+  let data = "";
+  for (const line of lines) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    if (line.startsWith("data:")) data += line.slice(5).trim();
+  }
+  if (!data) return null;
+  try {
+    const parsed = JSON.parse(data);
+    if (event === "status") return { type: "status", phase: parsed.phase };
+    if (event === "log")
+      return { type: "log", stream: parsed.stream, line: parsed.line };
+    if (event === "done")
+      return {
+        type: "done",
+        exitCode: parsed.exitCode,
+        receipt: parsed.receipt,
+      };
+    if (event === "error") return { type: "error", message: parsed.message };
+  } catch {
+    /* ignore malformed SSE chunk */
+  }
+  return null;
+}
+
 export async function runScanStream(
   body: ScanRequest,
   onEvent: (ev: ScanLogEvent) => void,
@@ -220,30 +248,8 @@ export async function runScanStream(
     const parts = buffer.split("\n\n");
     buffer = parts.pop() || "";
     for (const part of parts) {
-      const lines = part.split("\n");
-      let event = "message";
-      let data = "";
-      for (const line of lines) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        if (line.startsWith("data:")) data += line.slice(5).trim();
-      }
-      if (!data) continue;
-      try {
-        const parsed = JSON.parse(data);
-        if (event === "status") onEvent({ type: "status", phase: parsed.phase });
-        else if (event === "log")
-          onEvent({ type: "log", stream: parsed.stream, line: parsed.line });
-        else if (event === "done")
-          onEvent({
-            type: "done",
-            exitCode: parsed.exitCode,
-            receipt: parsed.receipt,
-          });
-        else if (event === "error")
-          onEvent({ type: "error", message: parsed.message });
-      } catch {
-        /* ignore malformed SSE chunk */
-      }
+      const ev = parseScanSseChunk(part);
+      if (ev) onEvent(ev);
     }
   }
 }
