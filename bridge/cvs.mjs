@@ -38,13 +38,22 @@ export class CvError extends ResumeError {}
 export const cvsDir = () => join(dataRoot(), "data", "cvs");
 const indexPath = () => join(cvsDir(), "index.json");
 
-/** @typedef {{ id: string, label: string, fileName: string, mime: string, size: number, createdAt: string, updatedAt: string, isDefault: boolean, tags: string[], kind: string, origin: Record<string, unknown> | null, file: string }} CvRecord */
+/**
+ * `favourite` marks the CVs offered first when applying. The default CV is
+ * always a favourite. `origin` for a generated CV carries the recipe it was
+ * built from (`{ type: "studio", recipe, masterRev }`) so it can be rebuilt.
+ * @typedef {{ id: string, label: string, fileName: string, mime: string, size: number, createdAt: string, updatedAt: string, isDefault: boolean, favourite: boolean, tags: string[], kind: string, origin: Record<string, unknown> | null, file: string }} CvRecord
+ */
 
 /** @returns {Promise<CvRecord[]>} */
 async function readIndex() {
   try {
     const parsed = JSON.parse(await readFile(indexPath(), "utf8"));
-    return Array.isArray(parsed?.cvs) ? parsed.cvs : [];
+    // CVs saved before favourites existed all count as favourites, so the
+    // Apply picker looks the same until the user curates it.
+    return Array.isArray(parsed?.cvs)
+      ? parsed.cvs.map((c) => ({ ...c, favourite: c.favourite === undefined ? true : c.favourite === true || c.isDefault === true }))
+      : [];
   } catch {
     return [];
   }
@@ -102,6 +111,7 @@ async function migrateLegacy() {
       createdAt: legacy.updatedAt,
       updatedAt: legacy.updatedAt,
       isDefault: true,
+      favourite: true,
       tags: [],
       kind: "uploaded",
       origin: { migratedFrom: "resume" },
@@ -137,7 +147,7 @@ function validateUpload({ name, base64 }) {
 /**
  * Add a CV to the library. This is the single entry point for every CV the
  * app ends up holding (uploads now, generated/tailored CVs later).
- * @param {{ name: string, base64: string, label?: string, tags?: string[], kind?: string, origin?: Record<string, unknown> | null, makeDefault?: boolean }} input
+ * @param {{ name: string, base64: string, label?: string, tags?: string[], kind?: string, origin?: Record<string, unknown> | null, makeDefault?: boolean, favourite?: boolean }} input
  */
 export async function registerCv(input) {
   const cvs = await load();
@@ -159,6 +169,7 @@ export async function registerCv(input) {
     createdAt: now,
     updatedAt: now,
     isDefault: makeDefault,
+    favourite: makeDefault || input.favourite !== false,
     tags: cleanTags(input.tags),
     kind: CV_KINDS.includes(String(input.kind)) ? String(input.kind) : "uploaded",
     origin: input.origin && typeof input.origin === "object" ? input.origin : null,
@@ -180,7 +191,7 @@ function find(cvs, id) {
 /**
  * Update label / tags / default flag, and optionally replace the file.
  * @param {string} id
- * @param {{ label?: string, tags?: string[], isDefault?: boolean, name?: string, base64?: string }} patch
+ * @param {{ label?: string, tags?: string[], isDefault?: boolean, favourite?: boolean, name?: string, base64?: string, origin?: Record<string, unknown> | null }} patch
  */
 export async function updateCv(id, patch) {
   const cvs = await load();
@@ -201,9 +212,15 @@ export async function updateCv(id, patch) {
     if (file !== cv.file) await rm(join(cvsDir(), cv.file), { force: true }).catch(() => {});
     Object.assign(cv, { file, fileName, mime, size: bytes.length });
   }
+  if (patch.origin !== undefined) cv.origin = patch.origin && typeof patch.origin === "object" ? patch.origin : null;
+  if (patch.favourite === false && cv.isDefault) {
+    throw new CvError("The default CV is always a favourite. Make another CV the default first.");
+  }
+  if (patch.favourite !== undefined) cv.favourite = patch.favourite === true;
   cv.updatedAt = new Date().toISOString();
   if (patch.isDefault === true) {
     for (const c of cvs) c.isDefault = c.id === id;
+    cv.favourite = true;
   }
   await writeIndex(cvs);
   return publicCv(cv);
@@ -213,10 +230,12 @@ export async function removeCv(id) {
   const cvs = await load();
   const cv = find(cvs, id);
   await rm(join(cvsDir(), cv.file), { force: true }).catch(() => {});
+  await rm(join(cvsDir(), `${cv.id}.text.json`), { force: true }).catch(() => {});
   const rest = cvs.filter((c) => c.id !== id);
   if (cv.isDefault && rest.length) {
     const newest = [...rest].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     newest.isDefault = true;
+    newest.favourite = true;
   }
   await writeIndex(rest);
   return rest.map(publicCv);

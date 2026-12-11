@@ -68,12 +68,17 @@ export async function getStorageUsage() {
     db,
     "SELECT COALESCE(SUM(LENGTH(message) + LENGTH(COALESCE(details_json,''))),0) AS n FROM activity_log",
   );
+  const assistant = tableBytes(
+    db,
+    `SELECT COALESCE((SELECT SUM(LENGTH(key) + LENGTH(value)) FROM ai_memory),0)
+          + COALESCE((SELECT SUM(LENGTH(content_json)) FROM ai_messages),0) AS n`,
+  );
   const cvs = (await pathSize(join(dataDir(), "cvs"))) + (await pathSize(join(dataDir(), "resume")));
   const applyBrowser = await pathSize(applyBrowserDir());
   const total = await pathSize(dataRoot());
 
   /** Bytes in the database that belong to named, clearable groups. */
-  const dbOther = Math.max(0, database - jobDetails - scanHistory - activity);
+  const dbOther = Math.max(0, database - jobDetails - scanHistory - activity - assistant);
   const files = Math.max(0, total - database - cvs - applyBrowser);
 
   const items = [
@@ -82,6 +87,7 @@ export async function getStorageUsage() {
     { id: "jobDetails", label: "Cached job descriptions", bytes: jobDetails, clearable: true, description: "Fetched again when you open a job." },
     { id: "scanHistory", label: "Scan history", bytes: scanHistory, clearable: true, description: "Past runs. Clearing may let old jobs be found again." },
     { id: "activity", label: "Activity log", bytes: activity, clearable: true, description: "The record of verifications and status changes." },
+    { id: "assistant", label: "Assistant memory and chat", bytes: assistant, clearable: true, description: "What the AI assistant remembers about you, and the chat history." },
     { id: "applyBrowser", label: "Apply browser data", bytes: applyBrowser, clearable: true, description: "Saved logins and cookies of the apply browser." },
     { id: "files", label: "Exports and scanner files", bytes: files, clearable: false, description: "portals.yml, pipeline.md and scan tables." },
   ];
@@ -101,7 +107,7 @@ export async function getStorageUsage() {
   };
 }
 
-export const CLEAR_TARGETS = ["jobDetails", "scanHistory", "activity", "applyBrowser"];
+export const CLEAR_TARGETS = ["jobDetails", "scanHistory", "activity", "assistant", "applyBrowser"];
 
 export async function clearStorage(target) {
   if (!CLEAR_TARGETS.includes(target)) throw new StorageError(`Can't clear "${target}".`);
@@ -115,6 +121,9 @@ export async function clearStorage(target) {
       break;
     case "activity":
       db.exec("DELETE FROM activity_log");
+      break;
+    case "assistant":
+      db.exec("DELETE FROM ai_memory; DELETE FROM ai_messages;");
       break;
     case "applyBrowser":
       await rm(applyBrowserDir(), { recursive: true, force: true });
@@ -178,6 +187,10 @@ export async function resetData(scope) {
     db.prepare("DELETE FROM meta WHERE key IN ('onboarding_completed','onboarding_step')").run();
     await rm(join(dataDir(), "cvs"), { recursive: true, force: true });
     await rm(join(dataDir(), "resume"), { recursive: true, force: true });
+    // The master CV is part of who you are, so it goes with the profile.
+    await rm(join(dataDir(), "cv-master.json"), { force: true });
+    // Assistant memory and chat belong to the profile.
+    db.exec("DELETE FROM ai_memory; DELETE FROM ai_messages;");
     return { scope };
   }
 

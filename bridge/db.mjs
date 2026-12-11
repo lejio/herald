@@ -155,6 +155,29 @@ function migrateSchema(db) {
       company TEXT NOT NULL,
       status TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS ai_memory (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id TEXT NOT NULL DEFAULT 'default',
+      kind TEXT NOT NULL DEFAULT 'fact',
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'chat',
+      job_id INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(profile_id, kind, key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_memory_profile ON ai_memory(profile_id, updated_at);
+
+    CREATE TABLE IF NOT EXISTS ai_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id TEXT NOT NULL DEFAULT 'default',
+      role TEXT NOT NULL,
+      content_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_messages_profile ON ai_messages(profile_id, id);
   `);
 
   migrateToV2(db);

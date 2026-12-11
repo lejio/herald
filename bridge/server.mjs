@@ -29,6 +29,8 @@ import { listRunningActivities } from "./running.mjs";
 import { handleLogoRequest } from "./logo.mjs";
 import { getJobDetail } from "./job-details.mjs";
 import { applyManager, ApplyError } from "./apply-session.mjs";
+import { planApplyAnswers } from "./apply-plan.mjs";
+import { AssistantLlmError } from "./assistant/llm.mjs";
 import { normalizePlacement } from "./visible-browser.mjs";
 import {
   dbInfo,
@@ -45,6 +47,9 @@ import {
   setOnboardingStep,
 } from "./profile.mjs";
 import { ResumeError } from "./resume.mjs";
+import { handleCvStudio } from "./cv-routes.mjs";
+import { CvPdfError, closeCvBrowser } from "./cv-pdf.mjs";
+import { CvImportError } from "./cv-import.mjs";
 import {
   StorageError,
   clearStorage,
@@ -95,6 +100,20 @@ import {
   getEvaluateSettings,
   setEvaluateSettings,
 } from "./evaluate.mjs";
+
+import { runAssistantTurn } from "./assistant/chat.mjs";
+import { applyPreferencesPatch } from "./assistant/preferences.mjs";
+import {
+  DEFAULT_PROFILE_ID,
+  MemoryError,
+  clearMemories,
+  clearThread,
+  deleteMemory,
+  listMemories,
+  listThread,
+  saveMemory,
+  updateMemory,
+} from "./assistant/memory.mjs";
 
 const PORT = Number(process.env.PROJECT_X_BRIDGE_PORT || 1470);
 const HOST = "127.0.0.1";
@@ -516,6 +535,21 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // --- Master CV and the CV studio ---
+    if (path === "/api/cv/master" || path.startsWith("/api/cv/") || /^\/api\/profile\/cvs\/[^/]+\/rebuild$/.test(path)) {
+      await ensureDataLayout();
+      try {
+        const handled = await handleCvStudio({ req, res, path, readJson, send });
+        if (handled) return;
+      } catch (err) {
+        if (err instanceof ResumeError || err instanceof CvPdfError || err instanceof CvImportError) {
+          send(res, err.status ?? 400, { error: err.message, code: err.code });
+          return;
+        }
+        throw err;
+      }
+    }
+
     if (req.method === "PUT" && path === "/api/profile") {
       await ensureDataLayout();
       const body = await readJson(req);
@@ -756,6 +790,96 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // --- Assistant (chat, thread, memory) ---
+    if (path.startsWith("/api/assistant/")) {
+      await ensureDataLayout();
+      const sub = path.slice("/api/assistant/".length);
+      try {
+        if (req.method === "POST" && sub === "chat") {
+          const body = await readJson(req);
+          const writeEvent = sse(res);
+          const ctrl = new AbortController();
+          res.on("close", () => ctrl.abort());
+          await runAssistantTurn({
+            messages: body.messages,
+            context: body.context,
+            profileId: DEFAULT_PROFILE_ID,
+            emit: (event, data) => {
+              if (!res.writableEnded) writeEvent(event, data);
+            },
+            signal: ctrl.signal,
+          });
+          res.end();
+          return;
+        }
+        if (sub === "thread") {
+          if (req.method === "GET") {
+            send(res, 200, {
+              messages: listThread(DEFAULT_PROFILE_ID)
+                .map((m) => m.message)
+                .filter(Boolean),
+            });
+            return;
+          }
+          if (req.method === "DELETE") {
+            clearThread(DEFAULT_PROFILE_ID);
+            send(res, 200, { ok: true });
+            return;
+          }
+        }
+        if (sub === "preferences" && req.method === "POST") {
+          const body = await readJson(req);
+          try {
+            send(res, 200, { preferences: await applyPreferencesPatch(body.patch) });
+          } catch (err) {
+            send(res, err?.status === 400 ? 400 : 500, { error: err?.message || String(err) });
+          }
+          return;
+        }
+        if (sub === "memory" || sub.startsWith("memory/")) {
+          const id = sub === "memory" ? "" : decodeURIComponent(sub.split("/")[1] || "");
+          if (!id) {
+            if (req.method === "GET") {
+              send(res, 200, {
+                memories: listMemories({
+                  profileId: DEFAULT_PROFILE_ID,
+                  q: url.searchParams.get("q") || "",
+                  kind: url.searchParams.get("kind") || undefined,
+                }),
+              });
+              return;
+            }
+            if (req.method === "POST") {
+              const body = await readJson(req);
+              send(res, 200, { memory: saveMemory(body, DEFAULT_PROFILE_ID) });
+              return;
+            }
+            if (req.method === "DELETE") {
+              send(res, 200, { removed: clearMemories(DEFAULT_PROFILE_ID) });
+              return;
+            }
+          } else {
+            if (req.method === "PATCH") {
+              const body = await readJson(req);
+              send(res, 200, { memory: updateMemory(id, body, DEFAULT_PROFILE_ID) });
+              return;
+            }
+            if (req.method === "DELETE") {
+              deleteMemory(id, DEFAULT_PROFILE_ID);
+              send(res, 200, { ok: true });
+              return;
+            }
+          }
+        }
+      } catch (err) {
+        if (err instanceof MemoryError) {
+          send(res, err.status, { error: err.message });
+          return;
+        }
+        throw err;
+      }
+    }
+
     if (req.method === "GET" && path === "/api/ai/settings") {
       await ensureDataLayout();
       const s = getEvaluateSettings();
@@ -869,6 +993,12 @@ const server = http.createServer(async (req, res) => {
               send(res, 200, { session, filled });
               return;
             }
+            if (action === "upload") {
+              send(res, 200, {
+                session: await applyManager.uploadResume(sid, body.index, body.cvId),
+              });
+              return;
+            }
             if (action === "submit") {
               send(res, 200, {
                 session: await applyManager.submit(sid, {
@@ -884,6 +1014,25 @@ const server = http.createServer(async (req, res) => {
           throw err;
         }
       }
+    }
+
+    if (req.method === "POST" && path === "/api/apply/plan-answers") {
+      const body = await readJson(req);
+      try {
+        const result = await planApplyAnswers({
+          jobId: body.jobId,
+          fields: body.fields,
+          cvId: body.cvId,
+        });
+        send(res, 200, result);
+      } catch (err) {
+        if (err instanceof AssistantLlmError) {
+          send(res, err.status || 502, { error: err.message, code: err.code });
+          return;
+        }
+        send(res, err?.status || 500, { error: err?.message || String(err) });
+      }
+      return;
     }
 
     if (req.method === "GET" && path.startsWith("/api/evaluations/")) {
@@ -944,10 +1093,7 @@ server.on("error", async (err) => {
 // Don't orphan the Obscura child process when the bridge stops.
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.once(sig, () => {
-    applyManager
-      .closeAll()
-      .catch(() => {})
-      .finally(() => process.exit(0));
+    Promise.all([applyManager.closeAll().catch(() => {}), closeCvBrowser()]).finally(() => process.exit(0));
   });
 }
 
