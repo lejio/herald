@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { api } from "@/api";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PageHeader } from "@/components/PageHeader";
+import { TrackingDefaultsForm } from "@/components/company/TrackingDefaultsForm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -122,6 +123,15 @@ export function SettingsPage({ theme, onThemeChange, onRedoSetup }: Props) {
             </button>
           ))}
         </div>
+      </section>
+
+      <section className="mt-10 space-y-3 border-t border-border pt-6">
+        <h2 className="text-sm font-medium">Application tracking</h2>
+        <p className="max-w-xl text-sm text-muted-foreground">
+          How many times you apply to a single company. Every company follows
+          these limits unless you change them in its own settings.
+        </p>
+        <TrackingDefaultsForm />
       </section>
 
       <section className="mt-10 space-y-3 border-t border-border pt-6">
