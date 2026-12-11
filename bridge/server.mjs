@@ -42,15 +42,24 @@ import {
   setProfile,
   completeOnboarding,
   resetOnboarding,
+  setOnboardingStep,
 } from "./profile.mjs";
+import { ResumeError } from "./resume.mjs";
 import {
-  ResumeError,
-  getResumeInfo,
-  publicResume,
-  readResume,
-  removeResume,
-  saveResume,
-} from "./resume.mjs";
+  StorageError,
+  clearStorage,
+  getStorageUsage,
+  resetData,
+  writeExportFile,
+} from "./storage.mjs";
+import {
+  getDefaultCv,
+  listCvs,
+  readCv,
+  registerCv,
+  removeCv,
+  updateCv,
+} from "./cvs.mjs";
 import {
   listCompanies,
   getCompany,
@@ -180,6 +189,53 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       send(res, result.status || 404, result.message || "no logo");
+      return;
+    }
+
+    // --- Storage + reset (Settings) ---
+    if (req.method === "GET" && path === "/api/storage") {
+      send(res, 200, await getStorageUsage());
+      return;
+    }
+    if (req.method === "POST" && path === "/api/storage/clear") {
+      try {
+        const body = await readJson(req);
+        send(res, 200, await clearStorage(body?.target));
+      } catch (err) {
+        if (err instanceof StorageError) {
+          send(res, err.status, { error: err.message });
+          return;
+        }
+        throw err;
+      }
+      return;
+    }
+    if (req.method === "POST" && path === "/api/reset") {
+      try {
+        const body = await readJson(req);
+        send(res, 200, await resetData(body?.scope));
+      } catch (err) {
+        if (err instanceof StorageError) {
+          send(res, err.status, { error: err.message });
+          return;
+        }
+        throw err;
+      }
+      return;
+    }
+    if (req.method === "POST" && path === "/api/export") {
+      await ensureDataLayout();
+      send(
+        res,
+        200,
+        await writeExportFile({
+          exportedAt: new Date().toISOString(),
+          profile: getProfileState().profile,
+          portals: await listPortals(),
+          jobs: listInboxJobs({ includeDone: true }),
+          cvs: await listCvs(),
+        }),
+      );
       return;
     }
 
@@ -356,32 +412,99 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // --- Saved resume (attached to application file inputs) ---
+    // --- CV library (attached to application file inputs) ---
+    if (path === "/api/profile/cvs" || path.startsWith("/api/profile/cvs/")) {
+      await ensureDataLayout();
+      try {
+        const id = path === "/api/profile/cvs" ? "" : decodeURIComponent(path.split("/")[4] || "");
+        if (!id) {
+          if (req.method === "GET") {
+            send(res, 200, { cvs: await listCvs() });
+            return;
+          }
+          if (req.method === "POST") {
+            const body = await readJson(req);
+            const cv = await registerCv({
+              name: body?.name,
+              base64: body?.base64,
+              label: body?.label,
+              tags: body?.tags,
+              makeDefault: body?.makeDefault === true,
+            });
+            send(res, 200, { cv, cvs: await listCvs() });
+            return;
+          }
+        } else {
+          if (req.method === "GET") {
+            const full = await readCv(id);
+            if (!full) {
+              send(res, 404, { error: "CV not found" });
+              return;
+            }
+            if (url.searchParams.get("content") === "1") {
+              send(res, 200, full);
+            } else {
+              const { base64: _b, ...meta } = full;
+              send(res, 200, { cv: meta });
+            }
+            return;
+          }
+          if (req.method === "PATCH") {
+            const body = await readJson(req);
+            const cv = await updateCv(id, {
+              label: body?.label,
+              tags: body?.tags,
+              isDefault: body?.isDefault,
+              name: body?.name,
+              base64: body?.base64,
+            });
+            send(res, 200, { cv, cvs: await listCvs() });
+            return;
+          }
+          if (req.method === "DELETE") {
+            send(res, 200, { cvs: await removeCv(id) });
+            return;
+          }
+        }
+      } catch (err) {
+        if (err instanceof ResumeError) {
+          send(res, err.status, { error: err.message });
+          return;
+        }
+        throw err;
+      }
+    }
+
+    // Compatibility alias: the old single resume maps to the default CV.
     if (path === "/api/profile/resume") {
       await ensureDataLayout();
       try {
         if (req.method === "GET") {
           if (url.searchParams.get("content") === "1") {
-            const full = await readResume();
+            const full = await readCv(url.searchParams.get("cv") || undefined);
             if (!full) {
-              send(res, 404, { error: "No resume saved" });
+              send(res, 404, { error: "No CV saved" });
               return;
             }
             send(res, 200, full);
             return;
           }
-          send(res, 200, { resume: publicResume(await getResumeInfo()) });
+          send(res, 200, { resume: await getDefaultCv() });
           return;
         }
         if (req.method === "PUT") {
           const body = await readJson(req);
-          const meta = await saveResume({ name: body?.name, base64: body?.base64 });
-          send(res, 200, { resume: publicResume(meta) });
+          const current = await getDefaultCv();
+          const cv = current
+            ? await updateCv(current.id, { name: body?.name, base64: body?.base64 })
+            : await registerCv({ name: body?.name, base64: body?.base64 });
+          send(res, 200, { resume: cv });
           return;
         }
         if (req.method === "DELETE") {
-          await removeResume();
-          send(res, 200, { resume: null });
+          const current = await getDefaultCv();
+          if (current) await removeCv(current.id);
+          send(res, 200, { resume: await getDefaultCv() });
           return;
         }
       } catch (err) {
@@ -397,16 +520,21 @@ const server = http.createServer(async (req, res) => {
       await ensureDataLayout();
       const body = await readJson(req);
       const profile = setProfile(body?.profile ?? body);
-      send(res, 200, {
-        profile,
-        onboardingCompleted: getProfileState().onboardingCompleted,
-      });
+      send(res, 200, getProfileState());
       return;
     }
 
     if (req.method === "POST" && path === "/api/onboarding/complete") {
       await ensureDataLayout();
       send(res, 200, completeOnboarding());
+      return;
+    }
+
+    if (req.method === "PUT" && path === "/api/onboarding/step") {
+      await ensureDataLayout();
+      const body = await readJson(req);
+      setOnboardingStep(body?.step);
+      send(res, 200, getProfileState());
       return;
     }
 

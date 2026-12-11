@@ -106,6 +106,53 @@ describe("profile + onboarding db APIs", () => {
     assert.equal(fromName.lastName, "Lovelace");
   });
 
+  it("normalizes the v2 sections and migrates flat location", () => {
+    const p = profile.normalizeProfile({
+      firstName: "Ada",
+      address: { city: "London", region: "UK", junk: "x" },
+      authorization: { requiresSponsorship: "yes", status: "f1-opt" },
+      background: { education: [{ school: "UCL" }, {}], skills: ["Go", "", "Rust"] },
+      selfId: { gender: "Prefer not to say" },
+      links: [{ label: "Blog", url: "https://a.dev" }, { label: "", url: "" }],
+      answers: [{ question: "Why us?", answer: "Mission" }],
+    });
+    assert.equal(p.version, 2);
+    assert.equal(p.location, "London, UK");
+    assert.equal(p.authorization.requiresSponsorship, "yes");
+    assert.equal(p.authorization.status, "f1-opt");
+    assert.equal("junk" in p.address, false);
+    assert.equal(p.background.education.length, 1);
+    assert.deepEqual(p.background.skills, ["Go", "Rust"]);
+    assert.equal(p.links.length, 1);
+    assert.equal(p.answers[0].id, "a1");
+    assert.equal(p.selfId.gender, "Prefer not to say");
+  });
+
+  it("deep-merges nested sections and validates links and dates", () => {
+    profile.setProfile({ authorization: { requiresSponsorship: "yes" } });
+    const merged = profile.setProfile({ authorization: { authorizedToWork: "yes" } });
+    assert.equal(merged.authorization.requiresSponsorship, "yes");
+    assert.equal(merged.authorization.authorizedToWork, "yes");
+    assert.throws(
+      () => profile.setProfile({ links: [{ label: "x", url: "nope" }] }),
+      /must start with http/,
+    );
+    assert.throws(
+      () => profile.setProfile({ authorization: { expiry: "next year" } }),
+      /YYYY-MM-DD/,
+    );
+  });
+
+  it("tracks resumable onboarding progress and completeness", () => {
+    assert.equal(profile.getProfileState().onboardingStep, 0);
+    profile.setOnboardingStep(3);
+    assert.equal(profile.getProfileState().onboardingStep, 3);
+    profile.completeOnboarding();
+    assert.equal(profile.getProfileState().onboardingStep, 0);
+    assert.equal(profile.profileCompleteness({}), 0);
+    assert.ok(profile.profileCompleteness({ firstName: "A", lastName: "B", email: "a@b.co" }) > 0);
+  });
+
   it("completes and resets onboarding without clearing profile", () => {
     profile.setProfile({
       profileName: "ada",

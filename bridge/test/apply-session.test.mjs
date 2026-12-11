@@ -184,6 +184,92 @@ test("matchProfileValue maps common application labels", () => {
   assert.equal(m("checkbox", "Email me updates"), "");
 });
 
+const PROFILE_V2 = {
+  ...PROFILE,
+  preferredName: "Addie",
+  pronouns: "she/her",
+  portfolio: "https://ada.dev",
+  willingToRelocate: "yes",
+  address: { line1: "1 Main St", line2: "Apt 4", city: "Boston", region: "MA", postalCode: "02110", country: "United States" },
+  authorization: { authorizedToWork: "yes", requiresSponsorship: "no", futureSponsorship: "yes", startDate: "2026-06-01", noticePeriod: "2 weeks" },
+  background: {
+    currentTitle: "Engineer",
+    currentCompany: "Analytical Engines",
+    yearsExperience: "5",
+    desiredSalary: "$120,000",
+    workMode: "hybrid",
+    education: [{ school: "UCL", degree: "B.S.", field: "Math", graduation: "2026-05", gpa: "3.9" }],
+    skills: [],
+  },
+  selfId: { gender: "woman", race: "asian", hispanic: "no", veteran: "not-veteran", disability: "decline", lgbtq: "decline", citizenship: "India" },
+  answers: [{ id: "a1", question: "Why do you want to work here?", answer: "Mission fit." }],
+};
+
+const opts = (...labels) => labels.map((label, i) => ({ value: `v${i}`, label }));
+const choice = (kind, label, options) => ({ kind, label, name: "", options });
+
+test("matchProfileValue answers text questions from the v2 profile", () => {
+  const m = (kind, label) => matchProfileValue({ kind, label, name: "" }, PROFILE_V2);
+  assert.equal(m("text", "Preferred name"), "Addie");
+  assert.equal(m("text", "City"), "Boston");
+  assert.equal(m("text", "State / Province"), "MA");
+  assert.equal(m("text", "Zip / Postal code"), "02110");
+  assert.equal(m("text", "Street address"), "1 Main St");
+  assert.equal(m("text", "Address line 2"), "Apt 4");
+  assert.equal(m("text", "Current company"), "Analytical Engines");
+  assert.equal(m("text", "Current job title"), "Engineer");
+  assert.equal(m("text", "University"), "UCL");
+  assert.equal(m("url", "Portfolio"), "https://ada.dev");
+  assert.equal(m("number", "Years of experience"), "5");
+  assert.equal(m("number", "Desired salary"), "120000");
+  assert.equal(m("date", "Earliest start date"), "2026-06-01");
+  assert.equal(m("textarea", "Why do you want to work at our company?"), "Mission fit.");
+  assert.equal(m("textarea", "Describe a hard bug"), "");
+});
+
+test("matchProfileValue picks the right option for sponsorship and authorization", () => {
+  const m = (label, ...labels) => {
+    const options = opts(...labels);
+    const v = matchProfileValue(choice("radio", label, options), PROFILE_V2);
+    return options.find((o) => o.value === v)?.label ?? "";
+  };
+  assert.equal(m("Will you now or in the future require sponsorship?", "Yes", "No"), "Yes");
+  assert.equal(m("Do you currently require sponsorship?", "Yes", "No"), "No");
+  assert.equal(m("Do you require visa sponsorship?", "Yes", "No"), "No");
+  assert.equal(m("Will you require sponsorship in the future?", "Yes", "No"), "Yes");
+  assert.equal(m("Are you legally authorized to work in the United States?", "Yes", "No"), "Yes");
+  assert.equal(m("Are you willing to relocate?", "Yes", "No"), "Yes");
+  // A select with a placeholder never picks the placeholder.
+  const sel = choice("select", "Require sponsorship?", [
+    { value: "", label: "Select..." },
+    { value: "y", label: "Yes, I will need sponsorship" },
+    { value: "n", label: "No, I will not need sponsorship" },
+  ]);
+  assert.equal(matchProfileValue(sel, PROFILE_V2), "n");
+});
+
+test("matchProfileValue maps voluntary self-ID to the option labels", () => {
+  const m = (label, ...labels) => {
+    const options = opts(...labels);
+    const v = matchProfileValue(choice("select", label, options), PROFILE_V2);
+    return options.find((o) => o.value === v)?.label ?? "";
+  };
+  assert.equal(m("Gender", "Male", "Female", "Non-binary", "Decline to self-identify"), "Female");
+  assert.equal(m("Race", "White", "Asian", "Black or African American", "I don't wish to answer"), "Asian");
+  assert.equal(m("Are you Hispanic/Latino?", "Yes", "No", "Decline to self-identify"), "No");
+  assert.equal(
+    m("Veteran status", "I am a protected veteran", "I am not a protected veteran", "I don't wish to answer"),
+    "I am not a protected veteran",
+  );
+  assert.equal(
+    m("Disability status", "Yes, I have a disability", "No, I do not have a disability", "I do not want to answer"),
+    "I do not want to answer",
+  );
+  // No data -> no guess.
+  const none = choice("select", "Gender", opts("Male", "Female"));
+  assert.equal(matchProfileValue(none, { ...PROFILE_V2, selfId: {} }), "");
+});
+
 test("classifySubmitOutcome distinguishes success, blocked and unconfirmed", () => {
   assert.equal(
     classifySubmitOutcome({
