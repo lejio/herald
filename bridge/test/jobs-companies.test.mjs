@@ -83,4 +83,137 @@ describe("jobs status + companies", () => {
     assert.equal(detail.counts.lifetimeApplied, 1);
     assert.ok(detail.activity.length === 12);
   });
+
+  it("falls back to built-in tracking defaults", () => {
+    assert.deepEqual(companies.getTrackingDefaults(), {
+      lifetimeLimit: 3,
+      periodLimit: null,
+      periodDays: 30,
+    });
+    const c = companies.upsertCompany({ name: "Fresh Co" });
+    assert.equal(c.useDefaults, true);
+    assert.equal(c.lifetimeLimit, 3);
+  });
+
+  it("applies saved defaults to companies that follow them", () => {
+    companies.upsertCompany({ name: "Follower" });
+    companies.upsertCompany({
+      name: "Override",
+      lifetimeLimit: 1,
+      periodLimit: 2,
+      periodDays: 14,
+    });
+
+    const saved = companies.setTrackingDefaults({
+      lifetimeLimit: 5,
+      periodLimit: 2,
+      periodDays: 60,
+    });
+    assert.deepEqual(saved, { lifetimeLimit: 5, periodLimit: 2, periodDays: 60 });
+
+    const follower = companies.getCompany("follower");
+    assert.equal(follower.useDefaults, true);
+    assert.equal(follower.lifetimeLimit, 5);
+    assert.equal(follower.periodLimit, 2);
+    assert.equal(follower.periodDays, 60);
+
+    const override = companies.getCompany("override");
+    assert.equal(override.useDefaults, false);
+    assert.equal(override.lifetimeLimit, 1);
+    assert.equal(override.periodDays, 14);
+
+    // Switching back keeps the stored override but follows the defaults.
+    const back = companies.upsertCompany({
+      name: "Override",
+      slug: "override",
+      useDefaults: true,
+    });
+    assert.equal(back.lifetimeLimit, 5);
+    assert.equal(back.customLimits.lifetimeLimit, 1);
+  });
+
+  it("enforces the default cap for companies without an override", async () => {
+    companies.setTrackingDefaults({ lifetimeLimit: 1 });
+    companies.upsertCompany({ name: "Capped" });
+    db.upsertInboxJobs([
+      { url: "https://jobs.example.com/c1", company: "Capped", role: "A" },
+    ]);
+    const [job] = db.listInboxJobs({ status: "inbox" });
+    await db.setJobStatus(job.id, "applied");
+    const caps = companies.checkApplyCaps("Capped");
+    assert.equal(caps.ok, false);
+    assert.match(caps.reason, /\(1\)/);
+  });
+
+  it("rejects invalid tracking values", () => {
+    assert.throws(() => companies.setTrackingDefaults({ lifetimeLimit: 0 }), /Lifetime cap/);
+    assert.throws(() => companies.setTrackingDefaults({ periodDays: 1.5 }), /Period length/);
+    assert.throws(
+      () => companies.upsertCompany({ name: "Bad", lifetimeLimit: 500 }),
+      /Lifetime cap/,
+    );
+    assert.equal(companies.setTrackingDefaults({ periodLimit: null }).periodLimit, null);
+  });
+
+  it("upgrades legacy rows: custom limits stay overrides", async () => {
+    // Recreate the pre-upgrade shape: no use_defaults column.
+    companies.listCompanies();
+    let database = db.getDb();
+    database.exec(`ALTER TABLE companies DROP COLUMN use_defaults`);
+    database.exec(`
+      INSERT INTO companies (name, slug, lifetime_limit, period_limit, period_days, created_at, updated_at)
+      VALUES ('Legacy Default', 'legacy-default', 3, NULL, 30, 'x', 'x'),
+             ('Legacy Custom', 'legacy-custom', 7, NULL, 30, 'x', 'x'),
+             ('Legacy Period', 'legacy-period', 3, 2, 14, 'x', 'x');
+    `);
+    // Reopen so the lazy upgrade runs on a "new" connection.
+    db.resetDatabaseForTests();
+    await db.openDatabase();
+
+    const byDefault = companies.getCompany("legacy-default");
+    assert.equal(byDefault.useDefaults, true);
+
+    const custom = companies.getCompany("legacy-custom");
+    assert.equal(custom.useDefaults, false);
+    assert.equal(custom.lifetimeLimit, 7);
+
+    const period = companies.getCompany("legacy-period");
+    assert.equal(period.useDefaults, false);
+    assert.equal(period.periodLimit, 2);
+    assert.equal(period.periodDays, 14);
+
+    // Changing the default only moves companies that follow it.
+    companies.setTrackingDefaults({ lifetimeLimit: 9 });
+    assert.equal(companies.getCompany("legacy-default").lifetimeLimit, 9);
+    assert.equal(companies.getCompany("legacy-custom").lifetimeLimit, 7);
+  });
+
+  it("attaches evaluation scores to jobs and best fit to the summary", () => {
+    companies.upsertCompany({ name: "Scored" });
+    db.upsertInboxJobs([
+      { url: "https://jobs.example.com/s1", company: "Scored", role: "Low" },
+      { url: "https://jobs.example.com/s2", company: "Scored", role: "High" },
+      { url: "https://jobs.example.com/s3", company: "Scored", role: "Unrated" },
+    ]);
+    const database = db.getDb();
+    const rows = database
+      .prepare(`SELECT id, role FROM inbox_jobs WHERE company = 'Scored'`)
+      .all();
+    for (const [role, score] of [["Low", 3.1], ["High", 4.6]]) {
+      const job = rows.find((r) => r.role === role);
+      const info = database
+        .prepare(
+          `INSERT INTO evaluations (job_id, score, verdict, created_at) VALUES (?, ?, ?, 'x')`,
+        )
+        .run(job.id, score, `${role} verdict`);
+      database
+        .prepare(`UPDATE inbox_jobs SET evaluation_id = ? WHERE id = ?`)
+        .run(info.lastInsertRowid, job.id);
+    }
+    const detail = companies.getCompany("scored");
+    assert.equal(detail.bestScore, 4.6);
+    assert.equal(detail.jobs.find((j) => j.role === "High").score, 4.6);
+    assert.equal(detail.jobs.find((j) => j.role === "Unrated").score, undefined);
+    assert.equal(companies.listCompanies({ q: "scored" })[0].bestScore, 4.6);
+  });
 });

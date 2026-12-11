@@ -47,6 +47,8 @@ import {
   upsertCompany,
   setCompanyBlacklist,
   importCompassCompanies,
+  getTrackingDefaults,
+  setTrackingDefaults,
   checkApplyCaps,
   ensureCompanyForName,
 } from "./companies.mjs";
@@ -491,6 +493,19 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && path === "/api/settings/tracking") {
+      await ensureDataLayout();
+      send(res, 200, { tracking: getTrackingDefaults() });
+      return;
+    }
+
+    if (req.method === "PUT" && path === "/api/settings/tracking") {
+      await ensureDataLayout();
+      const body = await readJson(req);
+      send(res, 200, { tracking: setTrackingDefaults(body) });
+      return;
+    }
+
     if (req.method === "GET" && path === "/api/companies") {
       await ensureDataLayout();
       send(res, 200, {
@@ -600,7 +615,9 @@ const server = http.createServer(async (req, res) => {
 
     notFound(res);
   } catch (err) {
-    send(res, 500, { error: err?.message || String(err) });
+    send(res, err?.status === 400 ? 400 : 500, {
+      error: err?.message || String(err),
+    });
   }
 });
 
