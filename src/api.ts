@@ -57,9 +57,19 @@ export type PortalsResponse = {
   };
 };
 
+export type JobStatus =
+  | "inbox"
+  | "applied"
+  | "interview"
+  | "rejected"
+  | "accepted"
+  | "skip";
+
 export type InboxJob = {
+  id?: number;
   line: number;
   done: boolean;
+  status?: JobStatus;
   url: string;
   company: string;
   role: string;
@@ -67,7 +77,231 @@ export type InboxJob = {
   compensation?: string;
   postedAt?: string;
   note?: string;
+  appliedAt?: string;
+  statusChangedAt?: string;
+  labels?: Record<string, string>;
+  evaluationId?: number;
 };
+
+export type JobCounts = Record<JobStatus, number>;
+
+export type JobDetailBlock =
+  | { type: "p"; text: string }
+  | { type: "h"; text: string }
+  | { type: "ul"; items: string[] };
+
+export type JobDetailSection = {
+  id: string;
+  key: string;
+  title: string;
+  collapsed: boolean;
+  blocks: JobDetailBlock[];
+};
+
+export type JobDetailFacts = {
+  workplace?: "remote" | "hybrid" | "onsite";
+  employmentType?: string;
+  yearsExperience?: { min: number; max: number };
+  compensation?: string[];
+};
+
+export type JobDetail = {
+  jobId: number;
+  state: "ok" | "miss" | "closed";
+  sections: JobDetailSection[];
+  facts: JobDetailFacts;
+  source: string | null;
+  evidence: string | null;
+  fetchedAt: string;
+};
+
+export type VerifyVerdict = "active" | "expired" | "uncertain" | "skipped";
+
+export type VerifyInboxResult = {
+  checked: number;
+  active: number;
+  expired: number;
+  uncertain: number;
+  skipped: number;
+  results: Array<{
+    url: string;
+    id?: number;
+    company?: string;
+    role?: string;
+    result: VerifyVerdict;
+    reason?: string;
+  }>;
+};
+
+export type ActivityKind =
+  | "verify_run"
+  | "job_expired"
+  | "job_status"
+  | "job_removed"
+  | "scan_completed";
+
+export type ActivityEntry = {
+  id: number;
+  ts: string;
+  kind: ActivityKind;
+  jobId?: number;
+  url?: string;
+  company?: string;
+  title?: string;
+  message: string;
+  details?: Record<string, unknown>;
+};
+
+/** An activity that is in flight right now (not yet in the log). */
+export type RunningActivity = {
+  id: string;
+  kind: ActivityKind;
+  startedAt: string;
+  title: string;
+  progress?: { done: number; total: number };
+  stats: { label: string; value: number }[];
+  current?: string;
+};
+
+export type ScheduleIntervalUnit = "hours" | "days" | "weeks";
+
+export type ScanSchedule = {
+  id: number;
+  name: string;
+  enabled: boolean;
+  /** Derived compat: hours equivalent of the interval. */
+  cadenceHours: number;
+  intervalUnit: ScheduleIntervalUnit;
+  intervalEvery: number;
+  preferredTime?: string | null;
+  weekdays: number[];
+  timezone: string;
+  scanType: string;
+  options: Record<string, unknown>;
+  lastRunAt?: string | null;
+  nextRunAt?: string | null;
+  lastStatus?: string | null;
+  lastMessage?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type ScanRun = {
+  id?: number | string;
+  timestamp?: string;
+  status?: string;
+  companies?: string | number;
+  boards?: string | number;
+  found?: string | number;
+  new_added?: string | number;
+  added?: string | number;
+  dupes?: string | number;
+  errors?: string | number;
+  scanned?: string | number;
+  filtered?: string | number;
+  raw?: string;
+  live?: boolean;
+  scanType?: string;
+  logs?: { stream: string; line: string }[];
+  receipt?: Record<string, unknown> | null;
+  [key: string]: unknown;
+};
+
+export type CompanySummary = {
+  id: number;
+  name: string;
+  slug: string;
+  website: string;
+  careersUrl: string;
+  notes: string;
+  aliases: string[];
+  tracked: boolean;
+  lifetimeLimit: number;
+  periodLimit: number | null;
+  periodDays: number;
+  blacklisted: boolean;
+  counts: {
+    inbox: number;
+    applied: number;
+    interview: number;
+    rejected: number;
+    accepted: number;
+    skip: number;
+    lifetimeApplied: number;
+    periodApplied: number;
+  };
+  atLimit: boolean;
+  lastApplied?: string | null;
+};
+
+export type UserProfile = {
+  profileName: string;
+  firstName: string;
+  middleName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  website: string;
+  linkedin: string;
+  location: string;
+  headline: string;
+  github: string;
+  bio: string;
+};
+
+export type ProfileState = {
+  profile: UserProfile;
+  onboardingCompleted: boolean;
+};
+
+export function emptyProfile(): UserProfile {
+  return {
+    profileName: "",
+    firstName: "",
+    middleName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    website: "",
+    linkedin: "",
+    location: "",
+    headline: "",
+    github: "",
+    bio: "",
+  };
+}
+
+/** Coerce API/legacy payloads into a full UserProfile (never undefined fields). */
+export function coerceProfile(value: unknown): UserProfile {
+  const base = emptyProfile();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return base;
+  const input = value as Record<string, unknown>;
+  for (const key of Object.keys(base) as (keyof UserProfile)[]) {
+    if (input[key] != null) base[key] = String(input[key]).trim();
+  }
+  // Legacy nickname / single name
+  if (!base.profileName && input.nickname != null) {
+    base.profileName = String(input.nickname).trim();
+  }
+  if (!base.firstName && !base.middleName && !base.lastName && input.name != null) {
+    const parts = String(input.name).trim().split(/\s+/).filter(Boolean);
+    base.firstName = parts[0] || "";
+    if (parts.length === 2) base.lastName = parts[1];
+    else if (parts.length > 2) {
+      base.middleName = parts.slice(1, -1).join(" ");
+      base.lastName = parts[parts.length - 1] || "";
+    }
+  }
+  return base;
+}
+
+export function profileDisplayName(profile: UserProfile): string {
+  const safe = coerceProfile(profile);
+  if (safe.profileName) return safe.profileName;
+  const full = [safe.firstName, safe.lastName].filter(Boolean).join(" ");
+  if (full) return full;
+  return safe.email || "Account";
+}
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -151,9 +385,27 @@ export const api = {
       body: JSON.stringify(body),
     }),
   inbox: (includeDone = false) =>
-    json<{ jobs: InboxJob[] }>(
+    json<{ jobs: InboxJob[]; counts?: JobCounts }>(
       `/api/inbox${includeDone ? "?includeDone=1" : ""}`,
     ),
+  jobs: (status?: JobStatus | "all") =>
+    json<{ jobs: InboxJob[]; counts: JobCounts }>(
+      status && status !== "all"
+        ? `/api/jobs?status=${status}`
+        : "/api/jobs",
+    ),
+  jobDetail: (id: number, refresh = false) =>
+    json<{ detail: JobDetail }>(
+      `/api/jobs/${id}/detail${refresh ? "?refresh=1" : ""}`,
+    ),
+  setJobStatus: (
+    id: number,
+    body: { status: JobStatus; note?: string; force?: boolean },
+  ) =>
+    json<{ job: InboxJob; counts: JobCounts }>(`/api/jobs/${id}/status`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   updateInbox: (body: { url: string; action: "done" | "remove" | "clear" }) =>
     json<{ ok: boolean }>("/api/inbox", {
       method: "POST",
@@ -163,26 +415,258 @@ export const api = {
     json<{ ok: boolean }>("/api/inbox", {
       method: "DELETE",
     }),
-  scanHistory: (limit = 10) =>
-    json<{ runs: Record<string, unknown>[]; path: string }>(
+  verifyInbox: (urls?: string[]) =>
+    json<VerifyInboxResult>("/api/inbox/verify", {
+      method: "POST",
+      body: JSON.stringify(urls?.length ? { urls } : {}),
+    }),
+  activity: (opts: {
+    kind?: string;
+    q?: string;
+    before?: number;
+    limit?: number;
+  } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.kind) params.set("kind", opts.kind);
+    if (opts.q) params.set("q", opts.q);
+    if (opts.before) params.set("before", String(opts.before));
+    if (opts.limit) params.set("limit", String(opts.limit));
+    const qs = params.toString();
+    return json<{ entries: ActivityEntry[]; nextBefore: number | null }>(
+      `/api/activity${qs ? `?${qs}` : ""}`,
+    );
+  },
+  activityRunning: () =>
+    json<{ running: RunningActivity[] }>("/api/activity/running"),
+  scanHistory: (limit = 50) =>
+    json<{ runs: ScanRun[]; path: string }>(
       `/api/scan/history?limit=${limit}`,
     ),
+  scanRun: (id: string | number) =>
+    json<{ run: ScanRun; path: string }>(
+      `/api/scan/history/${encodeURIComponent(String(id))}`,
+    ),
+  scanActive: () =>
+    json<{
+      active: {
+        running: boolean;
+        pid?: number;
+        startedAt?: string;
+        scanType?: string;
+      } | null;
+      session: ScanSession | null;
+    }>("/api/scan/active"),
+  cancelScan: () =>
+    json<{ ok: boolean; message?: string }>("/api/scan/cancel", {
+      method: "POST",
+      body: "{}",
+    }),
+  schedules: () => json<{ schedules: ScanSchedule[] }>("/api/schedules"),
+  upsertSchedule: (
+    body: Partial<ScanSchedule> & {
+      cadenceHours?: number;
+      intervalUnit?: ScheduleIntervalUnit;
+      intervalEvery?: number;
+    },
+  ) =>
+    json<{ schedule: ScanSchedule }>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteSchedule: (id: number) =>
+    json<{ ok: boolean }>(`/api/schedules/${id}`, { method: "DELETE" }),
+  runSchedule: (id: number) =>
+    json<{
+      id: number;
+      ok: boolean;
+      skipped?: boolean;
+      reason?: string;
+      exitCode?: number;
+      error?: string;
+    }>(`/api/schedules/${id}/run`, {
+      method: "POST",
+      body: "{}",
+    }),
+  runDueSchedules: () =>
+    json<{ ran: number; results?: unknown[] }>("/api/schedules/run-due", {
+      method: "POST",
+      body: "{}",
+    }),
+  companies: (q = "") =>
+    json<{ companies: CompanySummary[] }>(
+      `/api/companies${q ? `?q=${encodeURIComponent(q)}` : ""}`,
+    ),
+  company: (slug: string) =>
+    json<{ company: CompanySummary & Record<string, unknown> }>(
+      `/api/companies/${encodeURIComponent(slug)}`,
+    ),
+  upsertCompany: (body: Record<string, unknown>) =>
+    json<{ company: CompanySummary }>("/api/companies", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  importCompass: () =>
+    json<{ ok: boolean; imported: number }>("/api/companies/import-compass", {
+      method: "POST",
+      body: "{}",
+    }),
+  blacklistCompany: (slug: string, blacklisted = true) =>
+    json<{ company: CompanySummary }>(
+      `/api/companies/${encodeURIComponent(slug)}/blacklist`,
+      {
+        method: "POST",
+        body: JSON.stringify({ blacklisted }),
+      },
+    ),
+  captureJob: (body: {
+    url: string;
+    company?: string;
+    role?: string;
+    note?: string;
+  }) =>
+    json<{ ok: boolean; job?: InboxJob }>("/api/capture", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  linkedInImport: (text: string) =>
+    json<{ ok: boolean; imported?: number }>("/api/linkedin-import", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  liveness: () =>
+    json<{ ok: boolean; stdout?: string }>("/api/liveness", {
+      method: "POST",
+      body: "{}",
+    }),
+  reposts: () =>
+    json<{ ok: boolean; tagged?: number; clusters?: number }>("/api/reposts", {
+      method: "POST",
+      body: "{}",
+    }),
+  validatePortals: () =>
+    json<{ ok: boolean; stdout?: string; stderr?: string }>(
+      "/api/portals/validate",
+      { method: "POST", body: "{}" },
+    ),
+  verifyPortals: () =>
+    json<{ ok: boolean; stdout?: string; stderr?: string }>(
+      "/api/portals/verify",
+      { method: "POST", body: "{}" },
+    ),
+  portalHealth: () =>
+    json<{ latest: { company: string; status: string; timestamp: string }[] }>(
+      "/api/portals/health",
+    ),
+  scanYield: () =>
+    json<{
+      runs: Record<string, unknown>[];
+      historyCount: number;
+      inboxCount: number;
+    }>("/api/scan/yield"),
+  aiSettings: () =>
+    json<{
+      provider: string;
+      model: string;
+      baseUrl: string;
+      hasKey: boolean;
+    }>("/api/ai/settings"),
+  updateAiSettings: (body: Record<string, unknown>) =>
+    json<Record<string, unknown>>("/api/ai/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  getEvaluation: (id: number) =>
+    json<{ evaluation: Record<string, unknown> }>(`/api/evaluations/${id}`),
+  profile: async () => {
+    const state = await json<ProfileState>("/api/profile");
+    return {
+      ...state,
+      profile: coerceProfile(state.profile),
+    };
+  },
+  updateProfile: async (profile: Partial<UserProfile>) => {
+    const state = await json<ProfileState>("/api/profile", {
+      method: "PUT",
+      body: JSON.stringify({ profile }),
+    });
+    return {
+      ...state,
+      profile: coerceProfile(state.profile),
+    };
+  },
+  completeOnboarding: async () => {
+    const state = await json<ProfileState>("/api/onboarding/complete", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    return {
+      ...state,
+      profile: coerceProfile(state.profile),
+    };
+  },
+  resetOnboarding: async () => {
+    const state = await json<ProfileState>("/api/onboarding/reset", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    return {
+      ...state,
+      profile: coerceProfile(state.profile),
+    };
+  },
+};
+
+export type ScanFoundOffer = {
+  company: string;
+  title: string;
+  url: string;
+  location?: string | null;
+  postedAt?: string | null;
+  source?: string;
+  inInbox: boolean;
+};
+
+export type ScanSession = {
+  running: boolean;
+  startedAt?: string;
+  scanType?: string;
+  logs: { stream: string; line: string }[];
+  offers?: ScanFoundOffer[];
+  found?: number;
+  added?: number;
+  receipt: Record<string, unknown> | null;
+  error: string | null;
+  exitCode: number | null;
 };
 
 export type ScanLogEvent =
   | { type: "status"; phase: string }
   | { type: "log"; stream: "stdout" | "stderr"; line: string }
   | {
+      type: "offer";
+      offer: ScanFoundOffer | null;
+      counts?: JobCounts | null;
+      sync?: boolean;
+      offers?: ScanFoundOffer[];
+    }
+  | {
       type: "done";
       exitCode: number;
       receipt: Record<string, unknown> | null;
+      offers?: ScanFoundOffer[];
+      counts?: JobCounts | null;
     }
   | { type: "error"; message: string };
 
 export type ScanRequest = {
+  scanType?: string;
   dryRun?: boolean;
   company?: string;
   since?: number | string;
+  limit?: number;
+  shuffle?: boolean;
+  seeds?: string[];
+  liveness?: boolean;
   verify?: boolean;
   postedAfter?: string;
   postedBefore?: string;
@@ -192,6 +676,55 @@ export type ScanRequest = {
   rediscover404?: boolean;
   quiet?: boolean;
 };
+
+export async function runEvaluateStream(
+  body: { jobId?: number; jdText?: string; provider?: string },
+  onEvent: (ev: ScanLogEvent | { type: "done"; evaluation: unknown }) => void,
+  signal?: AbortSignal,
+) {
+  const res = await fetch("/api/evaluate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Evaluate failed to start");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+    for (const part of parts) {
+      const lines = part.split("\n");
+      let event = "message";
+      let data = "";
+      for (const line of lines) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (!data) continue;
+      try {
+        const parsed = JSON.parse(data);
+        if (event === "status") onEvent({ type: "status", phase: parsed.phase });
+        else if (event === "log")
+          onEvent({ type: "log", stream: parsed.stream, line: parsed.line });
+        else if (event === "done")
+          onEvent({ type: "done", evaluation: parsed.evaluation });
+        else if (event === "error")
+          onEvent({ type: "error", message: parsed.message });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
 
 /** Parse one SSE event block (`event:` / `data:` lines) into a scan log event. */
 export function parseScanSseChunk(part: string): ScanLogEvent | null {
@@ -208,11 +741,21 @@ export function parseScanSseChunk(part: string): ScanLogEvent | null {
     if (event === "status") return { type: "status", phase: parsed.phase };
     if (event === "log")
       return { type: "log", stream: parsed.stream, line: parsed.line };
+    if (event === "offer")
+      return {
+        type: "offer",
+        offer: parsed.offer ?? null,
+        counts: parsed.counts ?? null,
+        sync: Boolean(parsed.sync),
+        offers: Array.isArray(parsed.offers) ? parsed.offers : undefined,
+      };
     if (event === "done")
       return {
         type: "done",
         exitCode: parsed.exitCode,
         receipt: parsed.receipt,
+        offers: Array.isArray(parsed.offers) ? parsed.offers : undefined,
+        counts: parsed.counts ?? null,
       };
     if (event === "error") return { type: "error", message: parsed.message };
   } catch {

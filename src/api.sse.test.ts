@@ -25,6 +25,27 @@ describe("parseScanSseChunk", () => {
       type: "done",
       exitCode: 0,
       receipt: { ok: true },
+      offers: undefined,
+      counts: null,
+    });
+  });
+
+  it("parses offer events", () => {
+    expect(
+      parseScanSseChunk(
+        'event: offer\ndata: {"offer":{"company":"Acme","title":"Eng","url":"https://x.test/1","inInbox":true},"counts":{"inbox":3}}',
+      ),
+    ).toEqual({
+      type: "offer",
+      offer: {
+        company: "Acme",
+        title: "Eng",
+        url: "https://x.test/1",
+        inInbox: true,
+      },
+      counts: { inbox: 3 },
+      sync: false,
+      offers: undefined,
     });
   });
 

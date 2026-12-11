@@ -13,7 +13,16 @@ import {
   portalHealthPath,
 } from "./paths.mjs";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 3;
+
+export const JOB_STATUSES = [
+  "inbox",
+  "applied",
+  "interview",
+  "rejected",
+  "accepted",
+  "skip",
+];
 
 /** @type {DatabaseSync | null} */
 let dbInstance = null;
@@ -103,6 +112,10 @@ function migrateSchema(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       url TEXT NOT NULL UNIQUE,
       done INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'inbox',
+      status_changed_at TEXT,
+      applied_at TEXT,
+      evaluation_id INTEGER,
       company TEXT NOT NULL DEFAULT '',
       role TEXT NOT NULL DEFAULT '',
       location TEXT,
@@ -144,11 +157,353 @@ function migrateSchema(db) {
     );
   `);
 
+  migrateToV2(db);
+  migrateToV3(db);
+
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get("schema_version");
   if (!row) {
     db.prepare(
       "INSERT INTO meta (key, value) VALUES (?, ?)",
     ).run("schema_version", String(SCHEMA_VERSION));
+  } else if (Number(row.value) < SCHEMA_VERSION) {
+    metaSet(db, "schema_version", String(SCHEMA_VERSION));
+  }
+}
+
+function tableHasColumn(db, table, column) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  return cols.some((c) => c.name === column);
+}
+
+function migrateToV2(db) {
+  if (!tableHasColumn(db, "inbox_jobs", "status")) {
+    db.exec(`ALTER TABLE inbox_jobs ADD COLUMN status TEXT NOT NULL DEFAULT 'inbox'`);
+  }
+  if (!tableHasColumn(db, "inbox_jobs", "status_changed_at")) {
+    db.exec(`ALTER TABLE inbox_jobs ADD COLUMN status_changed_at TEXT`);
+  }
+  if (!tableHasColumn(db, "inbox_jobs", "applied_at")) {
+    db.exec(`ALTER TABLE inbox_jobs ADD COLUMN applied_at TEXT`);
+  }
+  if (!tableHasColumn(db, "inbox_jobs", "evaluation_id")) {
+    db.exec(`ALTER TABLE inbox_jobs ADD COLUMN evaluation_id INTEGER`);
+  }
+
+  // Backfill status from legacy done flag once.
+  db.exec(`
+    UPDATE inbox_jobs SET status = 'skip', done = 1
+    WHERE done = 1 AND (status IS NULL OR status = '' OR status = 'inbox');
+  `);
+  db.exec(`
+    UPDATE inbox_jobs SET status = 'inbox', done = 0
+    WHERE done = 0 AND (status IS NULL OR status = '');
+  `);
+  db.exec(`
+    UPDATE inbox_jobs SET status_changed_at = COALESCE(status_changed_at, updated_at, created_at)
+    WHERE status_changed_at IS NULL;
+  `);
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox_jobs(status, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_inbox_company_status ON inbox_jobs(company, status);
+
+    CREATE TABLE IF NOT EXISTS job_status_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      note TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(job_id) REFERENCES inbox_jobs(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_status_events(job_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS scan_schedules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      cadence_hours INTEGER NOT NULL DEFAULT 24,
+      interval_unit TEXT NOT NULL DEFAULT 'hours',
+      interval_every INTEGER NOT NULL DEFAULT 24,
+      preferred_time TEXT,
+      weekdays_json TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
+      timezone TEXT,
+      scan_type TEXT NOT NULL DEFAULT 'portals',
+      options_json TEXT NOT NULL DEFAULT '{}',
+      last_run_at TEXT,
+      next_run_at TEXT,
+      last_status TEXT,
+      last_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS companies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      website TEXT,
+      careers_url TEXT,
+      notes TEXT,
+      aliases_json TEXT,
+      tracked INTEGER NOT NULL DEFAULT 1,
+      lifetime_limit INTEGER NOT NULL DEFAULT 3,
+      period_limit INTEGER,
+      period_days INTEGER DEFAULT 30,
+      blacklisted INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_companies_name ON companies(name);
+
+    CREATE TABLE IF NOT EXISTS evaluations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER,
+      url TEXT,
+      company TEXT,
+      role TEXT,
+      score REAL,
+      verdict TEXT,
+      report_md TEXT,
+      provider TEXT,
+      model TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(job_id) REFERENCES inbox_jobs(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_evaluations_job ON evaluations(job_id);
+
+    CREATE TABLE IF NOT EXISTS settings_kv (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL
+    );
+
+    -- Append-only; intentionally no foreign keys so entries outlive their jobs.
+    CREATE TABLE IF NOT EXISTS activity_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      job_id INTEGER,
+      url TEXT,
+      company TEXT,
+      title TEXT,
+      message TEXT NOT NULL DEFAULT '',
+      details_json TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_activity_ts ON activity_log(id DESC);
+    CREATE INDEX IF NOT EXISTS idx_activity_kind ON activity_log(kind, id DESC);
+
+    -- Cached job description + parsed sections/facts (fetched lazily).
+    CREATE TABLE IF NOT EXISTS job_details (
+      job_id INTEGER PRIMARY KEY,
+      state TEXT NOT NULL,
+      jd_text TEXT,
+      sections_json TEXT,
+      facts_json TEXT,
+      source TEXT,
+      evidence TEXT,
+      fetched_at TEXT NOT NULL,
+      FOREIGN KEY(job_id) REFERENCES inbox_jobs(id) ON DELETE CASCADE
+    );
+  `);
+}
+
+/**
+ * @param {number} jobId
+ * @returns {{
+ *   jobId: number, state: string, jdText: string | null,
+ *   sections: unknown[], facts: Record<string, unknown>,
+ *   source: string | null, evidence: string | null, fetchedAt: string,
+ * } | null}
+ */
+export function getJobDetailRow(jobId, db = getDb()) {
+  const row = db
+    .prepare(`SELECT * FROM job_details WHERE job_id = ?`)
+    .get(Number(jobId));
+  if (!row) return null;
+  const parse = (s, fallback) => {
+    try {
+      return s ? JSON.parse(s) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  return {
+    jobId: row.job_id,
+    state: row.state,
+    jdText: row.jd_text ?? null,
+    sections: parse(row.sections_json, []),
+    facts: parse(row.facts_json, {}),
+    source: row.source ?? null,
+    evidence: row.evidence ?? null,
+    fetchedAt: row.fetched_at,
+  };
+}
+
+export function upsertJobDetailRow(
+  jobId,
+  { state, jdText = null, sections = [], facts = {}, source = null, evidence = null },
+  db = getDb(),
+) {
+  db.prepare(
+    `INSERT INTO job_details
+       (job_id, state, jd_text, sections_json, facts_json, source, evidence, fetched_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(job_id) DO UPDATE SET
+       state = excluded.state,
+       jd_text = excluded.jd_text,
+       sections_json = excluded.sections_json,
+       facts_json = excluded.facts_json,
+       source = excluded.source,
+       evidence = excluded.evidence,
+       fetched_at = excluded.fetched_at`,
+  ).run(
+    Number(jobId),
+    state,
+    jdText,
+    JSON.stringify(sections),
+    JSON.stringify(facts),
+    source,
+    evidence,
+    nowIso(),
+  );
+}
+
+export const ACTIVITY_KINDS = [
+  "verify_run",
+  "job_expired",
+  "job_status",
+  "job_removed",
+  "scan_completed",
+];
+
+/**
+ * Append an entry to the activity log. Never throws (logging must not break
+ * the action being logged).
+ * @param {{
+ *   kind: string,
+ *   message: string,
+ *   jobId?: number | null,
+ *   url?: string | null,
+ *   company?: string | null,
+ *   title?: string | null,
+ *   details?: unknown,
+ * }} entry
+ */
+export function logActivity(entry, db) {
+  try {
+    const conn = db || getDb();
+    conn
+      .prepare(
+        `INSERT INTO activity_log (ts, kind, job_id, url, company, title, message, details_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        nowIso(),
+        entry.kind,
+        entry.jobId ?? null,
+        entry.url ?? null,
+        entry.company ?? null,
+        entry.title ?? null,
+        entry.message || "",
+        entry.details === undefined ? null : JSON.stringify(entry.details),
+      );
+  } catch {
+    /* best effort */
+  }
+}
+
+/**
+ * @param {{ kind?: string, q?: string, before?: number, limit?: number }} [opts]
+ * @returns {{ entries: Array<object>, nextBefore: number | null }}
+ */
+export function listActivity({ kind, q, before, limit = 50 } = {}) {
+  const db = getDb();
+  const max = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  const where = [];
+  const params = [];
+  if (kind) {
+    const kinds = String(kind).split(",").filter(Boolean);
+    where.push(`kind IN (${kinds.map(() => "?").join(",")})`);
+    params.push(...kinds);
+  }
+  if (q && q.trim()) {
+    const like = `%${q.trim().toLowerCase()}%`;
+    where.push(
+      `(LOWER(COALESCE(company,'')) LIKE ? OR LOWER(COALESCE(title,'')) LIKE ?
+        OR LOWER(COALESCE(url,'')) LIKE ? OR LOWER(message) LIKE ?)`,
+    );
+    params.push(like, like, like, like);
+  }
+  if (before) {
+    where.push("id < ?");
+    params.push(Number(before));
+  }
+  const rows = db
+    .prepare(
+      `SELECT * FROM activity_log
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+       ORDER BY id DESC LIMIT ?`,
+    )
+    .all(...params, max + 1);
+  const hasMore = rows.length > max;
+  const page = hasMore ? rows.slice(0, max) : rows;
+  return {
+    entries: page.map((r) => ({
+      id: r.id,
+      ts: r.ts,
+      kind: r.kind,
+      jobId: r.job_id ?? undefined,
+      url: r.url || undefined,
+      company: r.company || undefined,
+      title: r.title || undefined,
+      message: r.message,
+      details: r.details_json ? safeJson(r.details_json) : undefined,
+    })),
+    nextBefore: hasMore ? page[page.length - 1].id : null,
+  };
+}
+
+function migrateToV3(db) {
+  const table = db
+    .prepare(
+      `SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'scan_schedules'`,
+    )
+    .get();
+  if (!table) return;
+
+  if (!tableHasColumn(db, "scan_schedules", "interval_unit")) {
+    db.exec(
+      `ALTER TABLE scan_schedules ADD COLUMN interval_unit TEXT NOT NULL DEFAULT 'hours'`,
+    );
+  }
+  if (!tableHasColumn(db, "scan_schedules", "interval_every")) {
+    db.exec(
+      `ALTER TABLE scan_schedules ADD COLUMN interval_every INTEGER NOT NULL DEFAULT 24`,
+    );
+  }
+  if (!tableHasColumn(db, "scan_schedules", "preferred_time")) {
+    db.exec(`ALTER TABLE scan_schedules ADD COLUMN preferred_time TEXT`);
+  }
+  if (!tableHasColumn(db, "scan_schedules", "weekdays_json")) {
+    db.exec(
+      `ALTER TABLE scan_schedules ADD COLUMN weekdays_json TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]'`,
+    );
+  }
+  if (!tableHasColumn(db, "scan_schedules", "timezone")) {
+    db.exec(`ALTER TABLE scan_schedules ADD COLUMN timezone TEXT`);
+  }
+
+  if (metaGet(db, "schedules_v3_backfill") !== "1") {
+    db.exec(`
+      UPDATE scan_schedules
+      SET interval_unit = COALESCE(NULLIF(interval_unit, ''), 'hours'),
+          interval_every = CASE
+            WHEN cadence_hours IS NOT NULL AND cadence_hours > 0 THEN cadence_hours
+            WHEN interval_every IS NOT NULL AND interval_every > 0 THEN interval_every
+            ELSE 24
+          END
+    `);
+    metaSet(db, "schedules_v3_backfill", "1");
   }
 }
 
@@ -203,12 +558,24 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+/** App-owned settings that must survive portal YAML replace/import. */
+const PROTECTED_SETTING_KEYS = ["user_profile"];
+
 export function replacePortalsDoc(db, doc) {
   const tx = db.prepare("BEGIN IMMEDIATE");
   const commit = db.prepare("COMMIT");
   const rollback = db.prepare("ROLLBACK");
   tx.run();
   try {
+    /** @type {Map<string, string>} */
+    const preserved = new Map();
+    for (const key of PROTECTED_SETTING_KEYS) {
+      const row = db
+        .prepare("SELECT value_json FROM settings WHERE key = ?")
+        .get(key);
+      if (row) preserved.set(key, row.value_json);
+    }
+
     db.prepare("DELETE FROM portals").run();
     db.prepare("DELETE FROM settings").run();
 
@@ -242,7 +609,12 @@ export function replacePortalsDoc(db, doc) {
     // Preserve any unknown top-level keys as settings.
     for (const [key, value] of Object.entries(doc)) {
       if (LIST_KINDS.includes(key) || SETTING_KEYS.includes(key)) continue;
+      if (PROTECTED_SETTING_KEYS.includes(key)) continue;
       insertSetting.run(key, JSON.stringify(value));
+    }
+
+    for (const [key, valueJson] of preserved) {
+      insertSetting.run(key, valueJson);
     }
 
     commit.run();
@@ -267,6 +639,7 @@ export function loadPortalsDocFromDb(db = getDb()) {
 
   const settings = db.prepare(`SELECT key, value_json FROM settings`).all();
   for (const row of settings) {
+    if (PROTECTED_SETTING_KEYS.includes(row.key)) continue;
     try {
       doc[row.key] = JSON.parse(row.value_json);
     } catch {
@@ -318,19 +691,20 @@ function formatInboxLine(job) {
       /* ignore */
     }
   }
-  const mark = job.done ? "x" : " ";
+  const mark =
+    job.status && job.status !== "inbox" ? "x" : job.done ? "x" : " ";
   return `- [${mark}] ${parts.join(" | ")}`;
 }
 
 export async function exportPipelineMarkdown(db = getDb()) {
   const pending = db
     .prepare(
-      `SELECT * FROM inbox_jobs WHERE done = 0 ORDER BY sort_order ASC, id ASC`,
+      `SELECT * FROM inbox_jobs WHERE status = 'inbox' ORDER BY sort_order ASC, id ASC`,
     )
     .all();
   const processed = db
     .prepare(
-      `SELECT * FROM inbox_jobs WHERE done = 1 ORDER BY sort_order ASC, id ASC`,
+      `SELECT * FROM inbox_jobs WHERE status != 'inbox' ORDER BY sort_order ASC, id ASC`,
     )
     .all();
 
@@ -357,29 +731,29 @@ async function clearInboxInternal(db, { exportFile = true } = {}) {
 
 export async function clearInbox() {
   const db = getDb();
+  const count = db.prepare("SELECT COUNT(*) AS n FROM inbox_jobs").get().n;
+  if (count > 0) {
+    logActivity(
+      {
+        kind: "job_removed",
+        message: `Cleared inbox (${count} job${count === 1 ? "" : "s"} removed)`,
+        details: { cleared: count },
+      },
+      db,
+    );
+  }
   await clearInboxInternal(db, { exportFile: true });
   metaSet(db, "inbox_cleared_at", nowIso());
   return { ok: true, cleared: true };
 }
 
-export function listInboxJobs({ includeDone = false } = {}) {
-  const db = getDb();
-  const rows = includeDone
-    ? db
-        .prepare(
-          `SELECT * FROM inbox_jobs ORDER BY done ASC, sort_order ASC, id ASC`,
-        )
-        .all()
-    : db
-        .prepare(
-          `SELECT * FROM inbox_jobs WHERE done = 0 ORDER BY sort_order ASC, id ASC`,
-        )
-        .all();
-
-  return rows.map((row, index) => ({
+function mapJobRow(row, index = 0) {
+  const status = row.status || (row.done ? "skip" : "inbox");
+  return {
     id: row.id,
     line: index + 1,
-    done: Boolean(row.done),
+    done: status !== "inbox",
+    status,
     url: row.url,
     company: row.company || "",
     role: row.role || "",
@@ -387,21 +761,80 @@ export function listInboxJobs({ includeDone = false } = {}) {
     compensation: row.compensation || undefined,
     postedAt: row.posted_at || undefined,
     note: row.note || undefined,
-  }));
+    appliedAt: row.applied_at || undefined,
+    statusChangedAt: row.status_changed_at || undefined,
+    labels: row.labels_json ? safeJson(row.labels_json) : undefined,
+    evaluationId: row.evaluation_id || undefined,
+  };
+}
+
+function safeJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+export function listInboxJobs({ includeDone = false, status } = {}) {
+  const db = getDb();
+  let rows;
+  if (status) {
+    rows = db
+      .prepare(
+        `SELECT * FROM inbox_jobs WHERE status = ? ORDER BY sort_order ASC, id ASC`,
+      )
+      .all(status);
+  } else if (includeDone) {
+    rows = db
+      .prepare(
+        `SELECT * FROM inbox_jobs ORDER BY
+          CASE status WHEN 'inbox' THEN 0 ELSE 1 END ASC,
+          sort_order ASC, id ASC`,
+      )
+      .all();
+  } else {
+    rows = db
+      .prepare(
+        `SELECT * FROM inbox_jobs WHERE status = 'inbox' ORDER BY sort_order ASC, id ASC`,
+      )
+      .all();
+  }
+
+  return rows.map((row, index) => mapJobRow(row, index));
+}
+
+export function jobStatusCounts() {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT status, COUNT(*) AS n FROM inbox_jobs GROUP BY status`,
+    )
+    .all();
+  const counts = Object.fromEntries(JOB_STATUSES.map((s) => [s, 0]));
+  for (const row of rows) {
+    if (row.status in counts) counts[row.status] = row.n;
+  }
+  return counts;
 }
 
 export async function updateInboxJob({ url, action }) {
   if (!url || typeof url !== "string") throw new Error("url is required");
   const db = getDb();
   const row = db
-    .prepare(`SELECT id, done FROM inbox_jobs WHERE url = ? AND done = 0 LIMIT 1`)
+    .prepare(
+      `SELECT id, done, status FROM inbox_jobs WHERE url = ? AND status = 'inbox' LIMIT 1`,
+    )
     .get(url);
   if (!row) {
     // Fall back to any matching URL (including done) for remove.
-    const any = db.prepare(`SELECT id FROM inbox_jobs WHERE url = ? LIMIT 1`).get(url);
+    const any = db
+      .prepare(`SELECT id, company, role, status FROM inbox_jobs WHERE url = ? LIMIT 1`)
+      .get(url);
     if (!any) throw new Error("Inbox item not found");
     if (action === "remove") {
       db.prepare(`DELETE FROM inbox_jobs WHERE id = ?`).run(any.id);
+      logRemoved(db, { ...any, url });
       await exportPipelineMarkdown(db);
       return { ok: true };
     }
@@ -409,16 +842,101 @@ export async function updateInboxJob({ url, action }) {
   }
 
   if (action === "remove") {
+    const full = db
+      .prepare(`SELECT id, company, role, status FROM inbox_jobs WHERE id = ?`)
+      .get(row.id);
     db.prepare(`DELETE FROM inbox_jobs WHERE id = ?`).run(row.id);
+    logRemoved(db, { ...full, url });
   } else if (action === "done") {
-    db.prepare(
-      `UPDATE inbox_jobs SET done = 1, updated_at = ? WHERE id = ?`,
-    ).run(nowIso(), row.id);
+    await setJobStatusInternal(db, row.id, "skip", { note: "marked done" });
   } else {
     throw new Error(`Unknown action: ${action}`);
   }
   await exportPipelineMarkdown(db);
   return { ok: true };
+}
+
+function logRemoved(db, job) {
+  logActivity(
+    {
+      kind: "job_removed",
+      message: `Removed from ${job.status && job.status !== "inbox" ? job.status : "inbox"}`,
+      url: job.url,
+      company: job.company,
+      title: job.role,
+    },
+    db,
+  );
+}
+
+/**
+ * @param {number} jobId
+ * @param {string} toStatus
+ * @param {{ note?: string, force?: boolean, companySlug?: string, silent?: boolean }} [opts]
+ */
+export async function setJobStatus(jobId, toStatus, opts = {}) {
+  if (!JOB_STATUSES.includes(toStatus)) {
+    throw new Error(`Invalid status: ${toStatus}`);
+  }
+  const db = getDb();
+  const row = db.prepare(`SELECT * FROM inbox_jobs WHERE id = ?`).get(jobId);
+  if (!row) throw new Error("Job not found");
+  await setJobStatusInternal(db, jobId, toStatus, opts);
+  await exportPipelineMarkdown(db);
+  return mapJobRow(
+    db.prepare(`SELECT * FROM inbox_jobs WHERE id = ?`).get(jobId),
+  );
+}
+
+async function setJobStatusInternal(db, jobId, toStatus, opts = {}) {
+  const row = db.prepare(`SELECT * FROM inbox_jobs WHERE id = ?`).get(jobId);
+  if (!row) throw new Error("Job not found");
+  const from = row.status || (row.done ? "skip" : "inbox");
+  if (from === toStatus) return;
+
+  const ts = nowIso();
+  const done = toStatus === "inbox" ? 0 : 1;
+  const appliedAt =
+    toStatus === "applied"
+      ? ts
+      : toStatus === "inbox"
+        ? null
+        : row.applied_at;
+
+  db.prepare(
+    `UPDATE inbox_jobs SET
+      status = ?, done = ?, status_changed_at = ?, applied_at = ?,
+      note = COALESCE(?, note), updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    toStatus,
+    done,
+    ts,
+    appliedAt,
+    opts.note ?? null,
+    ts,
+    jobId,
+  );
+
+  db.prepare(
+    `INSERT INTO job_status_events (job_id, from_status, to_status, note, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(jobId, from, toStatus, opts.note || null, ts);
+
+  if (!opts.silent) {
+    logActivity(
+      {
+        kind: "job_status",
+        message: `${from} → ${toStatus}${opts.note ? ` (${opts.note})` : ""}`,
+        jobId,
+        url: row.url,
+        company: row.company,
+        title: row.role,
+        details: { from, to: toStatus },
+      },
+      db,
+    );
+  }
 }
 
 /**
@@ -427,16 +945,19 @@ export async function updateInboxJob({ url, action }) {
  */
 export function upsertInboxJobs(jobs = []) {
   const db = getDb();
-  const select = db.prepare(`SELECT id, done FROM inbox_jobs WHERE url = ?`);
+  const select = db.prepare(
+    `SELECT id, done, status FROM inbox_jobs WHERE url = ?`,
+  );
   const insert = db.prepare(
     `INSERT INTO inbox_jobs
-      (url, done, company, role, location, compensation, posted_at, note, labels_json, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (url, done, status, status_changed_at, company, role, location, compensation, posted_at, note, labels_json, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  const update = db.prepare(
+  const updateMeta = db.prepare(
     `UPDATE inbox_jobs SET
-      done = ?, company = ?, role = ?, location = ?, compensation = ?,
-      posted_at = ?, note = ?, labels_json = ?, sort_order = ?, updated_at = ?
+      company = ?, role = ?, location = ?, compensation = ?,
+      posted_at = ?, note = COALESCE(?, note), labels_json = COALESCE(?, labels_json),
+      sort_order = ?, updated_at = ?
      WHERE id = ?`,
   );
 
@@ -451,8 +972,8 @@ export function upsertInboxJobs(jobs = []) {
       const existing = select.get(job.url);
       const labels = job.labels ? JSON.stringify(job.labels) : null;
       if (existing) {
-        update.run(
-          job.done ? 1 : existing.done,
+        // Never downgrade a later pipeline status when scanner re-imports.
+        updateMeta.run(
           job.company || "",
           job.role || "",
           job.location || null,
@@ -465,9 +986,12 @@ export function upsertInboxJobs(jobs = []) {
           existing.id,
         );
       } else {
+        const status = job.status || (job.done ? "skip" : "inbox");
         insert.run(
           job.url,
-          job.done ? 1 : 0,
+          status === "inbox" ? 0 : 1,
+          status,
+          ts,
           job.company || "",
           job.role || "",
           job.location || null,
@@ -486,6 +1010,97 @@ export function upsertInboxJobs(jobs = []) {
     rollback.run();
     throw err;
   }
+}
+
+/**
+ * Upsert a single scanner offer into inbox. Returns whether a new inbox row
+ * was created (existing URLs only refresh metadata).
+ * @param {{
+ *   url: string,
+ *   company?: string,
+ *   role?: string,
+ *   location?: string,
+ *   postedAt?: string,
+ *   note?: string,
+ *   labels?: Record<string, string>,
+ * }} job
+ */
+export function ingestOfferToInbox(job) {
+  if (!job?.url) return null;
+  const db = getDb();
+  const existing = db
+    .prepare(`SELECT id, done, status FROM inbox_jobs WHERE url = ?`)
+    .get(job.url);
+  const labels = job.labels ? JSON.stringify(job.labels) : null;
+  const ts = nowIso();
+
+  if (existing) {
+    db.prepare(
+      `UPDATE inbox_jobs SET
+        company = COALESCE(NULLIF(?, ''), company),
+        role = COALESCE(NULLIF(?, ''), role),
+        location = COALESCE(?, location),
+        compensation = COALESCE(?, compensation),
+        posted_at = COALESCE(?, posted_at),
+        note = COALESCE(?, note),
+        labels_json = COALESCE(?, labels_json),
+        updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      job.company || "",
+      job.role || "",
+      job.location || null,
+      job.compensation || null,
+      job.postedAt || null,
+      job.note || null,
+      labels,
+      ts,
+      existing.id,
+    );
+    const row = db
+      .prepare(`SELECT * FROM inbox_jobs WHERE id = ?`)
+      .get(existing.id);
+    return {
+      created: false,
+      job: mapJobRow(row),
+      counts: jobStatusCounts(),
+    };
+  }
+
+  const maxOrder =
+    db.prepare(`SELECT COALESCE(MAX(sort_order), -1) AS n FROM inbox_jobs`).get()
+      ?.n ?? -1;
+  const status = job.status || (job.done ? "skip" : "inbox");
+  const info = db
+    .prepare(
+      `INSERT INTO inbox_jobs
+        (url, done, status, status_changed_at, company, role, location, compensation, posted_at, note, labels_json, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      job.url,
+      status === "inbox" ? 0 : 1,
+      status,
+      ts,
+      job.company || "",
+      job.role || "",
+      job.location || null,
+      job.compensation || null,
+      job.postedAt || null,
+      job.note || null,
+      labels,
+      maxOrder + 1,
+      ts,
+      ts,
+    );
+  const row = db
+    .prepare(`SELECT * FROM inbox_jobs WHERE id = ?`)
+    .get(info.lastInsertRowid);
+  return {
+    created: true,
+    job: mapJobRow(row),
+    counts: jobStatusCounts(),
+  };
 }
 
 function parseTsv(text) {
@@ -686,21 +1301,120 @@ export async function syncFromScannerFiles() {
   return { ok: true };
 }
 
+function mapScanRunRow(row) {
+  let payload = {};
+  try {
+    payload = JSON.parse(row.payload_json);
+  } catch {
+    payload = { raw: row.payload_json };
+  }
+  return {
+    ...payload,
+    id: row.id,
+    timestamp: payload.timestamp || row.timestamp,
+    status: payload.status || row.status,
+  };
+}
+
 export function listScanRuns({ limit = 20 } = {}) {
   const db = getDb();
   const n = Math.max(1, Math.min(100, Number(limit) || 20));
   const rows = db
     .prepare(
-      `SELECT payload_json FROM scan_runs ORDER BY timestamp DESC, id DESC LIMIT ?`,
+      `SELECT id, timestamp, status, payload_json FROM scan_runs ORDER BY timestamp DESC, id DESC LIMIT ?`,
     )
     .all(n);
-  return rows.map((r) => {
-    try {
-      return JSON.parse(r.payload_json);
-    } catch {
-      return { raw: r.payload_json };
-    }
+  return rows.map(mapScanRunRow);
+}
+
+export function getScanRun(id) {
+  const db = getDb();
+  const n = Number(id);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const row = db
+    .prepare(
+      `SELECT id, timestamp, status, payload_json FROM scan_runs WHERE id = ?`,
+    )
+    .get(n);
+  if (!row) return null;
+  return mapScanRunRow(row);
+}
+
+/**
+ * Insert a Project X-owned scan history row (Reverse ATS and other scanners
+ * that do not write data/scan-runs.tsv).
+ * @param {Record<string, unknown>} payload
+ * @returns {{ id: number, timestamp: string, status: string }}
+ */
+export function insertScanRun(payload) {
+  const db = getDb();
+  const timestamp =
+    typeof payload.timestamp === "string" && payload.timestamp
+      ? payload.timestamp
+      : new Date().toISOString();
+  const status =
+    typeof payload.status === "string" && payload.status
+      ? payload.status
+      : "completed";
+  const body = { ...payload, timestamp, status };
+  const info = db
+    .prepare(
+      `INSERT INTO scan_runs (timestamp, status, payload_json) VALUES (?, ?, ?)`,
+    )
+    .run(timestamp, status, JSON.stringify(body));
+  return { id: Number(info.lastInsertRowid), timestamp, status };
+}
+
+/**
+ * Merge fields into an existing scan_runs payload (e.g. attach live logs to a
+ * scanner-written TSV row after sync).
+ * @param {number|string} id
+ * @param {Record<string, unknown>} patch
+ */
+export function updateScanRunPayload(id, patch) {
+  const db = getDb();
+  const n = Number(id);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const row = db
+    .prepare(
+      `SELECT id, timestamp, status, payload_json FROM scan_runs WHERE id = ?`,
+    )
+    .get(n);
+  if (!row) return null;
+  let payload = {};
+  try {
+    payload = JSON.parse(row.payload_json);
+  } catch {
+    payload = { raw: row.payload_json };
+  }
+  const next = { ...payload, ...patch };
+  const status =
+    typeof next.status === "string" && next.status
+      ? next.status
+      : row.status;
+  const timestamp =
+    typeof next.timestamp === "string" && next.timestamp
+      ? next.timestamp
+      : row.timestamp;
+  db.prepare(
+    `UPDATE scan_runs SET timestamp = ?, status = ?, payload_json = ? WHERE id = ?`,
+  ).run(timestamp, status, JSON.stringify(next), n);
+  return mapScanRunRow({
+    id: n,
+    timestamp,
+    status,
+    payload_json: JSON.stringify(next),
   });
+}
+
+/** True when a scan_runs row already exists for this session timestamp. */
+export function scanRunExistsForTimestamp(timestamp) {
+  if (!timestamp) return false;
+  const db = getDb();
+  const row = db
+    .prepare(`SELECT id FROM scan_runs WHERE timestamp = ? LIMIT 1`)
+    .get(String(timestamp));
+  return Boolean(row);
 }
 
 export function dbInfo() {

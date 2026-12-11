@@ -10,10 +10,70 @@ import {
   updateFilters,
   importPortalsCatalog,
 } from "./portals.mjs";
-import { listInbox, updateInboxItem, clearInbox } from "./inbox.mjs";
-import { runScan, listScanHistory } from "./scan-runner.mjs";
+import {
+  listInbox,
+  updateInboxItem,
+  clearInbox,
+  verifyInboxJobs,
+} from "./inbox.mjs";
+import {
+  runScan,
+  listScanHistory,
+  getScanHistoryRun,
+  cancelActiveScan,
+  getActiveScan,
+  getScanSession,
+  SCAN_TYPES,
+} from "./scan-runner.mjs";
+import { listRunningActivities } from "./running.mjs";
 import { handleLogoRequest } from "./logo.mjs";
-import { dbInfo } from "./db.mjs";
+import { getJobDetail } from "./job-details.mjs";
+import {
+  dbInfo,
+  listInboxJobs,
+  setJobStatus,
+  jobStatusCounts,
+  listActivity,
+} from "./db.mjs";
+import {
+  getProfileState,
+  setProfile,
+  completeOnboarding,
+  resetOnboarding,
+} from "./profile.mjs";
+import {
+  listCompanies,
+  getCompany,
+  upsertCompany,
+  setCompanyBlacklist,
+  importCompassCompanies,
+  checkApplyCaps,
+  ensureCompanyForName,
+} from "./companies.mjs";
+import {
+  listSchedules,
+  upsertSchedule,
+  deleteSchedule,
+  runDueSchedules,
+  runSchedule,
+  startSchedulePoller,
+} from "./schedules.mjs";
+import {
+  captureJob,
+  importLinkedInAlert,
+  runLivenessCheck,
+  detectReposts,
+  validatePortals,
+  verifyPortals,
+  portalHealthSummary,
+  scanYieldSummary,
+} from "./discovery.mjs";
+import {
+  evaluateJob,
+  getEvaluation,
+  getEvaluateSettings,
+  setEvaluateSettings,
+} from "./evaluate.mjs";
 
 const PORT = Number(process.env.PROJECT_X_BRIDGE_PORT || 1470);
 const HOST = "127.0.0.1";
@@ -42,6 +102,20 @@ function notFound(res) {
   send(res, 404, { error: "Not found" });
 }
 
+function sse(res) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "Access-Control-Allow-Origin": "*",
+  });
+  const writeEvent = (event, data) => {
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+  return writeEvent;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     if (req.method === "OPTIONS") {
@@ -62,6 +136,8 @@ const server = http.createServer(async (req, res) => {
         portals: portalsPath(),
         pipeline: pipelinePath(),
         database: dbInfo(),
+        scanTypes: SCAN_TYPES,
+        activeScan: getActiveScan(),
       });
       return;
     }
@@ -125,9 +201,118 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && path === "/api/portals/validate") {
+      send(res, 200, await validatePortals());
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/portals/verify") {
+      send(res, 200, await verifyPortals());
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/portals/health") {
+      send(res, 200, portalHealthSummary());
+      return;
+    }
+
     if (req.method === "GET" && path === "/api/inbox") {
       const includeDone = url.searchParams.get("includeDone") === "1";
-      send(res, 200, { jobs: await listInbox({ includeDone }) });
+      const status = url.searchParams.get("status") || undefined;
+      send(res, 200, {
+        jobs: status
+          ? listInboxJobs({ status })
+          : await listInbox({ includeDone }),
+        counts: jobStatusCounts(),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/jobs") {
+      await ensureDataLayout();
+      const status = url.searchParams.get("status") || undefined;
+      send(res, 200, {
+        jobs: listInboxJobs(status ? { status } : { includeDone: true }),
+        counts: jobStatusCounts(),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && /^\/api\/jobs\/\d+\/detail$/.test(path)) {
+      await ensureDataLayout();
+      const id = Number(path.split("/")[3]);
+      try {
+        const detail = await getJobDetail(id, {
+          refresh: url.searchParams.get("refresh") === "1",
+        });
+        send(res, 200, { detail });
+      } catch (err) {
+        if (err?.status === 404) {
+          send(res, 404, { error: "Job not found" });
+          return;
+        }
+        throw err;
+      }
+      return;
+    }
+
+    if (req.method === "PATCH" && path.startsWith("/api/jobs/") && path.endsWith("/status")) {
+      await ensureDataLayout();
+      const id = Number(path.split("/")[3]);
+      const body = await readJson(req);
+      const toStatus = body.status;
+      if (toStatus === "applied") {
+        const job = listInboxJobs({ includeDone: true }).find((j) => j.id === id);
+        const caps = checkApplyCaps(job?.company || "", { force: Boolean(body.force) });
+        if (!caps.ok) {
+          send(res, 409, { error: caps.reason, company: caps.company });
+          return;
+        }
+        if (job?.company) ensureCompanyForName(job.company);
+      }
+      const job = await setJobStatus(id, toStatus, {
+        note: body.note,
+        force: Boolean(body.force),
+      });
+      send(res, 200, { job, counts: jobStatusCounts() });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/inbox/verify") {
+      const body = await readJson(req);
+      const urls = Array.isArray(body?.urls)
+        ? body.urls.filter((u) => typeof u === "string")
+        : undefined;
+      try {
+        send(res, 200, await verifyInboxJobs({ urls }));
+      } catch (err) {
+        if (err?.code === "VERIFY_BUSY") {
+          send(res, 409, { error: err.message });
+          return;
+        }
+        throw err;
+      }
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/activity/running") {
+      send(res, 200, { running: listRunningActivities() });
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/activity") {
+      await ensureDataLayout();
+      const before = url.searchParams.get("before");
+      send(
+        res,
+        200,
+        listActivity({
+          kind: url.searchParams.get("kind") || undefined,
+          q: url.searchParams.get("q") || undefined,
+          before: before ? Number(before) : undefined,
+          limit: Number(url.searchParams.get("limit")) || 50,
+        }),
+      );
       return;
     }
 
@@ -142,30 +327,101 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && path === "/api/profile") {
+      await ensureDataLayout();
+      send(res, 200, getProfileState());
+      return;
+    }
+
+    if (req.method === "PUT" && path === "/api/profile") {
+      await ensureDataLayout();
+      const body = await readJson(req);
+      const profile = setProfile(body?.profile ?? body);
+      send(res, 200, {
+        profile,
+        onboardingCompleted: getProfileState().onboardingCompleted,
+      });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/onboarding/complete") {
+      await ensureDataLayout();
+      send(res, 200, completeOnboarding());
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/onboarding/reset") {
+      await ensureDataLayout();
+      send(res, 200, resetOnboarding());
+      return;
+    }
+
     if (req.method === "GET" && path === "/api/scan/history") {
       const limit = url.searchParams.get("limit");
       send(res, 200, await listScanHistory({ limit: limit ? Number(limit) : 20 }));
       return;
     }
 
+    if (req.method === "GET" && path.startsWith("/api/scan/history/")) {
+      const id = path.slice("/api/scan/history/".length);
+      const result = await getScanHistoryRun(id);
+      if (!result.run) {
+        send(res, 404, { error: "Scan run not found" });
+        return;
+      }
+      send(res, 200, result);
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/scan/active") {
+      send(res, 200, {
+        active: getActiveScan(),
+        session: getScanSession(),
+      });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/scan/cancel") {
+      send(res, 200, cancelActiveScan());
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/scan/yield") {
+      send(res, 200, scanYieldSummary());
+      return;
+    }
+
     if (req.method === "POST" && path === "/api/scan") {
       const body = await readJson(req);
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "Access-Control-Allow-Origin": "*",
+      // Keep the scan alive if the SSE client drops (HMR/remount/navigation).
+      // Explicit cancel is the only way to stop it.
+      let clientGone = false;
+      req.on("close", () => {
+        clientGone = true;
       });
+      const rawWrite = sse(res);
       const writeEvent = (event, data) => {
-        res.write(`event: ${event}\n`);
-        res.write(`data: ${JSON.stringify(data)}\n\n`);
+        if (clientGone) return;
+        try {
+          rawWrite(event, data);
+        } catch {
+          clientGone = true;
+        }
       };
       writeEvent("status", { phase: "starting" });
       try {
+        const seeds = Array.isArray(body.seeds)
+          ? body.seeds.map(String).filter(Boolean)
+          : undefined;
         const result = await runScan({
+          scanType: body.scanType || "portals",
           dryRun: Boolean(body.dryRun),
           company: body.company || undefined,
           since: body.since,
+          limit: body.limit,
+          shuffle: body.shuffle,
+          seeds,
+          liveness: Boolean(body.liveness),
           verify: Boolean(body.verify),
           postedAfter: body.postedAfter || undefined,
           postedBefore: body.postedBefore || undefined,
@@ -176,11 +432,165 @@ const server = http.createServer(async (req, res) => {
           quiet: Boolean(body.quiet),
           json: true,
           onLine: (stream, line) => writeEvent("log", { stream, line }),
+          onOffer: (payload) => writeEvent("offer", payload),
         });
         writeEvent("done", {
           exitCode: result.exitCode,
           receipt: result.receipt,
+          scanType: result.scanType,
+          offers: getScanSession()?.offers || [],
+          counts: (() => {
+            try {
+              return jobStatusCounts();
+            } catch {
+              return null;
+            }
+          })(),
         });
+      } catch (err) {
+        writeEvent("error", { message: err?.message || String(err) });
+      }
+      if (!clientGone) {
+        try {
+          res.end();
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/schedules") {
+      send(res, 200, { schedules: await listSchedules() });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/schedules") {
+      const body = await readJson(req);
+      send(res, 200, { schedule: await upsertSchedule(body) });
+      return;
+    }
+
+    if (req.method === "DELETE" && path.startsWith("/api/schedules/")) {
+      const id = Number(path.split("/")[3]);
+      send(res, 200, await deleteSchedule(id));
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/schedules/run-due") {
+      send(res, 200, await runDueSchedules());
+      return;
+    }
+
+    if (
+      req.method === "POST" &&
+      /^\/api\/schedules\/\d+\/run$/.test(path)
+    ) {
+      const id = Number(path.split("/")[3]);
+      send(res, 200, await runSchedule(id));
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/companies") {
+      await ensureDataLayout();
+      send(res, 200, {
+        companies: listCompanies({
+          q: url.searchParams.get("q") || "",
+          trackedOnly: url.searchParams.get("tracked") === "1",
+        }),
+      });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/companies/import-compass") {
+      send(res, 200, await importCompassCompanies());
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/companies") {
+      await ensureDataLayout();
+      const body = await readJson(req);
+      send(res, 200, { company: upsertCompany(body) });
+      return;
+    }
+
+    if (req.method === "GET" && path.startsWith("/api/companies/")) {
+      await ensureDataLayout();
+      const slug = decodeURIComponent(path.slice("/api/companies/".length));
+      send(res, 200, { company: getCompany(slug) });
+      return;
+    }
+
+    if (req.method === "POST" && path.startsWith("/api/companies/") && path.endsWith("/blacklist")) {
+      await ensureDataLayout();
+      const slug = decodeURIComponent(
+        path.slice("/api/companies/".length, -"/blacklist".length),
+      );
+      const body = await readJson(req);
+      send(res, 200, {
+        company: setCompanyBlacklist(slug, body.blacklisted !== false),
+      });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/capture") {
+      const body = await readJson(req);
+      send(res, 200, await captureJob(body));
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/linkedin-import") {
+      const body = await readJson(req);
+      send(res, 200, await importLinkedInAlert(body));
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/liveness") {
+      send(res, 200, await runLivenessCheck());
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/reposts") {
+      send(res, 200, await detectReposts());
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/ai/settings") {
+      await ensureDataLayout();
+      const s = getEvaluateSettings();
+      send(res, 200, {
+        ...s,
+        apiKey: s.apiKey ? "••••••••" : "",
+        hasKey: Boolean(s.apiKey),
+      });
+      return;
+    }
+
+    if (req.method === "PUT" && path === "/api/ai/settings") {
+      await ensureDataLayout();
+      const body = await readJson(req);
+      send(res, 200, setEvaluateSettings(body));
+      return;
+    }
+
+    if (req.method === "GET" && path.startsWith("/api/evaluations/")) {
+      const id = Number(path.split("/")[3]);
+      send(res, 200, { evaluation: getEvaluation(id) });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/evaluate") {
+      const body = await readJson(req);
+      const writeEvent = sse(res);
+      writeEvent("status", { phase: "starting" });
+      try {
+        const evaluation = await evaluateJob({
+          jobId: body.jobId,
+          jdText: body.jdText,
+          provider: body.provider,
+          onLine: (stream, line) => writeEvent("log", { stream, line }),
+        });
+        writeEvent("done", { evaluation });
       } catch (err) {
         writeEvent("error", { message: err?.message || String(err) });
       }
@@ -201,7 +611,6 @@ server.on("error", async (err) => {
     console.error(err);
     process.exit(1);
   }
-  // Another bridge already owns the port — reuse it so `npm start` still works.
   try {
     const res = await fetch(`http://${HOST}:${PORT}/api/health`);
     if (!res.ok) throw new Error(`health ${res.status}`);
@@ -210,7 +619,6 @@ server.on("error", async (err) => {
     console.log(`  code: ${body.codeRoot || codeRoot()}`);
     console.log(`  data: ${body.dataRoot || dataRoot()}`);
     console.log("  (reusing it; this process stays idle until you stop npm)");
-    // A bare Promise does not keep Node's event loop alive — hold a timer.
     setInterval(() => {}, 1 << 30);
   } catch (e) {
     console.error(`Port ${PORT} in use but health check failed:`, e?.message || e);
@@ -222,4 +630,17 @@ server.listen(PORT, HOST, () => {
   console.log(`Project X bridge on http://${HOST}:${PORT}`);
   console.log(`  code: ${codeRoot()}`);
   console.log(`  data: ${dataRoot()}`);
+
+  // In-process due-schedule poller (complements OS worker). Runs once right
+  // away: slots missed while the app was offline are skipped (not run) and each
+  // schedule resumes at its next future slot.
+  // Started only after a successful listen so a duplicate bridge process
+  // (EADDRINUSE) never double-runs schedules.
+  startSchedulePoller({
+    onResult: (r) =>
+      console.log(
+        `[schedules] ran ${r.ran}, skipped ${r.results.filter((x) => x.missed).length} missed`,
+      ),
+    onError: (e) => console.error("[schedules] due pass failed:", e?.message || e),
+  });
 });

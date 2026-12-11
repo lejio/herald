@@ -64,6 +64,17 @@ App updates are separate from pulling newer `career-ops-ref` commits.
 | `CAREER_OPS_ROOT` / `PROJECT_X_DATA` | `../project-x-data` | User data |
 | `PROJECT_X_DB` | `$DATA/project-x.sqlite` | SQLite database |
 | `PROJECT_X_BRIDGE_PORT` | `1470` | Bridge HTTP port |
+| `PROJECT_X_OBSCURA_BIN` | `../career-ops-tools/obscura-v0.2.6/obscura` (or `CAREER_OPS_OBSCURA_BIN`) | Obscura binary for reverse-ATS **Liveness** and future apply automation |
+
+### Obscura CDP liveness (reverse ATS)
+
+Find jobs → **Reverse ATS discovery** can verify matches with Obscura instead of Playwright:
+
+1. Install a **render + stealth** Obscura build that supports `obscura serve` (the no-render archive used for fetch-only extraction is not enough for CDP).
+2. Point `PROJECT_X_OBSCURA_BIN` at that binary (and keep `obscura-worker` beside it).
+3. Enable **Liveness (Obscura)** on the Find jobs form.
+
+Project X starts `obscura serve --stealth` on a loopback port (anonymous: no `--storage-dir`), connects via `puppeteer-core`, and checks each match in a fresh browser context before writing the inbox.
 
 ## Concepts
 
@@ -79,5 +90,5 @@ App updates are separate from pulling newer `career-ops-ref` commits.
 
 ## Scope (v1)
 
-Included: portal CRUD + import, scan filters UI, `scan.mjs` flags (dry-run, verify, since, posted-after/before, throttle, blacklist, rediscover-404), live log, inbox triage, auto logos.  
-Not included: evaluation, apply, CV, Compass, AI explore, scheduled scans, `scan-ats-full`, bundled Node sidecar.
+Included: portal CRUD + import, scan filters UI, portals scan flags (dry-run, verify, since, posted-after/before, throttle, blacklist, rediscover-404), reverse ATS (`scan-ats-full`) with since / scan depth / shuffle / VC seeds / Obscura CDP liveness, schedules, live log, inbox triage, auto logos.  
+Not included: apply automation, CV, Compass, AI explore, ATS source picker, history-seeds / resume for reverse ATS.

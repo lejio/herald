@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ArrowDown,
@@ -14,6 +14,7 @@ import { api, PortalEntry, PortalsResponse } from "../api";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PageHeader } from "@/components/PageHeader";
+import { Kbd } from "@/components/Kbd";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,6 +28,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useShortcuts } from "@/hooks/useShortcuts";
+import type { ShortcutDef } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
 type Kind = "tracked_companies" | "job_boards";
@@ -109,7 +113,13 @@ function SortIcon({ active, dir }: { active: boolean; dir: "asc" | "desc" }) {
   );
 }
 
-export function PortalsPage() {
+export function PortalsPage({
+  refreshSignal,
+  registerSearchFocus,
+}: {
+  refreshSignal?: number;
+  registerSearchFocus?: (fn: () => void) => void;
+} = {}) {
   const [data, setData] = useState<PortalsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -117,10 +127,13 @@ export function PortalsPage() {
   const [showForm, setShowForm] = useState(false);
   const [query, setQuery] = useState("");
   const [enabledOnly, setEnabledOnly] = useState(false);
+  const [activeKind, setActiveKind] = useState<Kind>("tracked_companies");
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const [sortByKind, setSortByKind] = useState<Record<Kind, SortState>>({
     tracked_companies: defaultSort,
     job_boards: defaultSort,
   });
+  const searchRef = useRef<HTMLInputElement>(null);
 
   async function refresh() {
     setError(null);
@@ -130,6 +143,18 @@ export function PortalsPage() {
   useEffect(() => {
     refresh().catch((e) => setError(e.message));
   }, []);
+
+  useEffect(() => {
+    if (!refreshSignal) return;
+    refresh().catch((e) => setError(e.message));
+  }, [refreshSignal]);
+
+  useEffect(() => {
+    registerSearchFocus?.(() => {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    });
+  }, [registerSearchFocus]);
 
   const filteredIndexes = useMemo(() => {
     const result: Record<Kind, number[]> = {
@@ -187,6 +212,91 @@ export function PortalsPage() {
       return { ...prev, [kind]: { key, dir: "asc" } };
     });
   }
+
+  const visibleIndexes = filteredIndexes[activeKind];
+
+  useEffect(() => {
+    if (!visibleIndexes.length) {
+      setFocusedIndex(null);
+      return;
+    }
+    if (focusedIndex == null || !visibleIndexes.includes(focusedIndex)) {
+      setFocusedIndex(visibleIndexes[0]);
+    }
+  }, [visibleIndexes, focusedIndex]);
+
+  function moveFocus(delta: number) {
+    if (!visibleIndexes.length) return;
+    const pos = Math.max(0, visibleIndexes.indexOf(focusedIndex ?? visibleIndexes[0]));
+    const nextPos = Math.min(
+      visibleIndexes.length - 1,
+      Math.max(0, pos + delta),
+    );
+    setFocusedIndex(visibleIndexes[nextPos]);
+  }
+
+  const portalShortcuts: ShortcutDef[] = useMemo(
+    () => [
+      {
+        id: "portals-down",
+        label: "Next portal",
+        group: "Portals",
+        keys: [{ key: "j" }, { key: "ArrowDown" }],
+        when: () => !showForm,
+        run: () => moveFocus(1),
+      },
+      {
+        id: "portals-up",
+        label: "Previous portal",
+        group: "Portals",
+        keys: [{ key: "k" }, { key: "ArrowUp" }],
+        when: () => !showForm,
+        run: () => moveFocus(-1),
+      },
+      {
+        id: "portals-toggle",
+        label: "Toggle enabled",
+        group: "Portals",
+        keys: [{ key: "e" }],
+        when: () => !showForm && focusedIndex != null && Boolean(data),
+        run: () => {
+          if (focusedIndex == null || !data) return;
+          const row = data[activeKind][focusedIndex];
+          if (!row) return;
+          void toggle(activeKind, focusedIndex, row.enabled === false);
+        },
+      },
+      {
+        id: "portals-add",
+        label: "Add portal",
+        group: "Portals",
+        keys: [{ key: "n" }],
+        when: () => !showForm,
+        run: () => {
+          setForm({ ...emptyForm(), kind: activeKind });
+          setShowForm(true);
+        },
+      },
+      {
+        id: "portals-companies",
+        label: "Companies tab",
+        group: "Portals",
+        keys: [{ key: "1" }],
+        when: () => !showForm,
+        run: () => setActiveKind("tracked_companies"),
+      },
+      {
+        id: "portals-boards",
+        label: "Job boards tab",
+        group: "Portals",
+        keys: [{ key: "2" }],
+        when: () => !showForm,
+        run: () => setActiveKind("job_boards"),
+      },
+    ],
+    [showForm, focusedIndex, data, activeKind, visibleIndexes],
+  );
+  useShortcuts(portalShortcuts);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -334,7 +444,7 @@ export function PortalsPage() {
     );
   }
 
-  function renderSection(kind: Kind, title: string) {
+  function renderSection(kind: Kind) {
     const indexes = filteredIndexes[kind];
     const counts = data?.counts?.[kind];
     const enabled = counts?.enabled ?? 0;
@@ -343,19 +453,15 @@ export function PortalsPage() {
     const isBoards = kind === "job_boards";
 
     return (
-      <section key={kind} className="space-y-2">
+      <section className="space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-medium">{title}</h2>
-            <p className="text-xs text-muted-foreground">
-              <span className="tabular-nums text-foreground">{enabled}</span>{" "}
-              enabled ·{" "}
-              <span className="tabular-nums">{paused}</span> paused
-              {indexes.length !== (data?.[kind].length || 0)
-                ? ` · showing ${indexes.length}`
-                : ""}
-            </p>
-          </div>
+          <p className="text-xs text-muted-foreground">
+            <span className="tabular-nums text-foreground">{enabled}</span>{" "}
+            enabled · <span className="tabular-nums">{paused}</span> paused
+            {indexes.length !== (data?.[kind].length || 0)
+              ? ` · showing ${indexes.length}`
+              : ""}
+          </p>
           <div className="flex gap-1">
             <Button
               type="button"
@@ -379,12 +485,12 @@ export function PortalsPage() {
         </div>
 
         {indexes.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+          <div className="console-panel px-4 py-8 text-center text-sm text-muted-foreground">
             No matches
           </div>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-border bg-card/40">
-            <table className="w-full table-fixed border-collapse text-sm">
+          <div className="console-panel">
+            <table className="w-full table-fixed border-collapse text-xs">
               <colgroup>
                 <col className={isBoards ? "w-[28%]" : "w-[32%]"} />
                 <col className={isBoards ? "w-[22%]" : "w-[28%]"} />
@@ -417,19 +523,24 @@ export function PortalsPage() {
                   const enabledRow = row.enabled !== false;
                   const host = hostnameOf(String(row.careers_url || ""));
                   const careersUrl = String(row.careers_url || "");
+                  const focused =
+                    kind === activeKind && focusedIndex === index;
                   return (
                     <tr
                       key={`${kind}-${index}-${row.name}`}
+                      data-portal-index={index}
+                      onClick={() => setFocusedIndex(index)}
                       className={cn(
-                        "group transition-colors hover:bg-muted/30",
+                        "group cursor-default transition-colors hover:bg-muted/30",
+                        focused && "row-selected",
                         !enabledRow && "opacity-60",
                       )}
                     >
-                      <td className="overflow-hidden px-2 py-2">
+                      <td className="overflow-hidden px-2 py-1.5">
                         <div className="flex min-w-0 items-center gap-2">
-                          <CompanyLogo name={row.name} size={18} />
+                          <CompanyLogo name={row.name} size={16} />
                           <div className="min-w-0 flex-1">
-                            <div className="truncate font-medium">
+                            <div className="truncate text-[13px] font-medium">
                               {row.name}
                             </div>
                             {row.notes && !isBoards ? (
@@ -440,13 +551,13 @@ export function PortalsPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="overflow-hidden px-2 py-2">
+                      <td className="overflow-hidden px-2 py-1.5">
                         {careersUrl ? (
                           <a
                             href={careersUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                            className="flex min-w-0 items-center gap-1 font-mono text-[10px] text-muted-foreground hover:text-foreground"
                             title={careersUrl}
                           >
                             <span className="truncate">
@@ -455,39 +566,39 @@ export function PortalsPage() {
                             <ExternalLink className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-70" />
                           </a>
                         ) : row.channel ? (
-                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                          <span className="block truncate font-mono text-[10px] text-muted-foreground">
                             channel: {String(row.channel)}
                           </span>
                         ) : (
-                          <span className="text-[11px] text-muted-foreground">
+                          <span className="text-[10px] text-muted-foreground">
                             —
                           </span>
                         )}
                       </td>
-                      <td className="overflow-hidden px-2 py-2">
+                      <td className="overflow-hidden px-2 py-1.5">
                         <Badge
                           variant="secondary"
-                          className="max-w-full truncate font-normal"
+                          className="max-w-full truncate font-normal text-[10px]"
                           title={String(row.provider || "auto")}
                         >
                           {String(row.provider || "auto")}
                         </Badge>
                       </td>
                       {isBoards ? (
-                        <td className="overflow-hidden px-2 py-2">
+                        <td className="overflow-hidden px-2 py-1.5">
                           <div className="min-w-0">
-                            <div className="truncate text-xs">
+                            <div className="truncate text-[11px]">
                               {row.channel ? String(row.channel) : "—"}
                             </div>
                             {row.notes ? (
-                              <div className="truncate text-[11px] text-muted-foreground">
+                              <div className="truncate text-[10px] text-muted-foreground">
                                 {String(row.notes)}
                               </div>
                             ) : null}
                           </div>
                         </td>
                       ) : null}
-                      <td className="overflow-hidden px-2 py-2">
+                      <td className="overflow-hidden px-2 py-1.5">
                         <div className="flex items-center gap-1.5">
                           <Switch
                             size="sm"
@@ -504,7 +615,7 @@ export function PortalsPage() {
                           />
                           <span
                             className={cn(
-                              "truncate text-[11px] font-medium",
+                              "truncate text-[10px] font-medium",
                               enabledRow
                                 ? "text-foreground"
                                 : "text-muted-foreground",
@@ -514,7 +625,7 @@ export function PortalsPage() {
                           </span>
                         </div>
                       </td>
-                      <td className="overflow-hidden px-2 py-2">
+                      <td className="overflow-hidden px-2 py-1.5">
                         <div className="flex justify-end gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
                           <Button
                             type="button"
@@ -548,17 +659,26 @@ export function PortalsPage() {
     );
   }
 
+  const enabledCount =
+    (data?.counts?.tracked_companies?.enabled ?? 0) +
+    (data?.counts?.job_boards?.enabled ?? 0);
+
   return (
     <>
       <PageHeader
         title="Portals"
-        description="Companies and boards to scan. Only enabled entries are included."
+        description="Coverage console · j/k move · e toggle · / search"
+        meta={
+          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+            {enabledCount} enabled
+          </span>
+        }
         actions={
           <>
             <Button
               type="button"
               variant="ghost"
-              size="sm"
+              size="xs"
               disabled={busy}
               onClick={() => refresh()}
             >
@@ -568,7 +688,7 @@ export function PortalsPage() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              size="xs"
               disabled={busy}
               onClick={runImport}
             >
@@ -576,40 +696,109 @@ export function PortalsPage() {
             </Button>
             <Button
               type="button"
-              size="sm"
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  const res = await api.validatePortals();
+                  setError(
+                    res.ok
+                      ? null
+                      : res.stderr || res.stdout || "Validation failed",
+                  );
+                  if (res.ok) setError("Portals validated OK");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Validate
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  const res = await api.verifyPortals();
+                  setError(
+                    res.ok
+                      ? "Portal verify finished (see bridge logs / stdout)"
+                      : res.stderr || res.stdout || "Verify failed",
+                  );
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Verify live
+            </Button>
+            <Button
+              type="button"
+              size="xs"
               onClick={() => {
-                setForm(emptyForm());
+                setForm({ ...emptyForm(), kind: activeKind });
                 setShowForm(true);
               }}
+              className="gap-1"
             >
               <Plus />
               Add
+              <Kbd className="h-4 min-w-4 border-primary-foreground/25 bg-primary-foreground/10 text-primary-foreground">
+                N
+              </Kbd>
             </Button>
           </>
         }
       />
       <ErrorBanner message={error} />
 
-      <div className="mb-5 flex flex-wrap items-center gap-3">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <Input
+          ref={searchRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search name, domain, provider…"
-          className="max-w-xs"
+          placeholder="Search…"
+          className="h-7 max-w-xs text-xs"
+          aria-label="Search portals"
         />
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
           <Checkbox
             checked={enabledOnly}
             onCheckedChange={(v) => setEnabledOnly(v === true)}
           />
           Enabled only
         </label>
+        <span className="ml-auto hidden items-center gap-1 text-[10px] text-muted-foreground sm:inline-flex">
+          <Kbd>E</Kbd> toggle focused
+        </span>
       </div>
 
-      <div className="space-y-8">
-        {renderSection("tracked_companies", "Companies")}
-        {renderSection("job_boards", "Job boards")}
-      </div>
+      <Tabs
+        value={activeKind}
+        onValueChange={(value) => setActiveKind(value as Kind)}
+      >
+        <TabsList>
+          <TabsTrigger value="tracked_companies">Companies</TabsTrigger>
+          <TabsTrigger value="job_boards">Job boards</TabsTrigger>
+        </TabsList>
+        <TabsContent value="tracked_companies">
+          {renderSection("tracked_companies")}
+        </TabsContent>
+        <TabsContent value="job_boards">
+          {renderSection("job_boards")}
+        </TabsContent>
+      </Tabs>
 
       <Dialog
         open={showForm}

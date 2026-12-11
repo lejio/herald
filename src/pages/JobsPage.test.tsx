@@ -1,0 +1,180 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { InboxJob, VerifyInboxResult } from "../api";
+
+const mocks = vi.hoisted(() => ({
+  jobs: vi.fn(),
+  verifyInbox: vi.fn(),
+}));
+
+vi.mock("../api", () => ({
+  api: { jobs: mocks.jobs, verifyInbox: mocks.verifyInbox },
+  runEvaluateStream: vi.fn(),
+}));
+
+import { JobsPage } from "./JobsPage";
+
+const COUNTS = {
+  inbox: 2,
+  applied: 0,
+  interview: 0,
+  rejected: 0,
+  accepted: 0,
+  skip: 0,
+};
+
+function job(id: number, company: string, role: string): InboxJob {
+  return {
+    id,
+    line: id,
+    done: false,
+    status: "inbox",
+    url: `https://jobs.example.com/${id}`,
+    company,
+    role,
+  };
+}
+
+const JOBS = [job(1, "Acme", "Backend Engineer"), job(2, "Beta", "Designer")];
+
+function verifyResult(over: Partial<VerifyInboxResult> = {}): VerifyInboxResult {
+  return {
+    checked: 2,
+    active: 1,
+    expired: 1,
+    uncertain: 0,
+    skipped: 0,
+    results: [
+      { url: JOBS[0].url, result: "active" },
+      { url: JOBS[1].url, result: "expired", reason: "listing_removed" },
+    ],
+    ...over,
+  };
+}
+
+function renderPage(props: Partial<Parameters<typeof JobsPage>[0]> = {}) {
+  return render(
+    <JobsPage status="inbox" onStatusChange={() => {}} {...props} />,
+  );
+}
+
+describe("JobsPage verify", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // jsdom has no CSS.escape; JobsPage uses it for scroll-into-view.
+    if (!("CSS" in globalThis)) {
+      Object.assign(globalThis, { CSS: { escape: (s: string) => s } });
+    } else if (!(globalThis.CSS as { escape?: unknown }).escape) {
+      (globalThis.CSS as unknown as { escape: (s: string) => string }).escape = (
+        s,
+      ) => s;
+    }
+    Element.prototype.scrollIntoView = vi.fn();
+    mocks.jobs.mockResolvedValue({ jobs: JOBS, counts: COUNTS });
+    mocks.verifyInbox.mockResolvedValue(verifyResult());
+  });
+
+  it("verifies everything when nothing is selected", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const button = await screen.findByRole("button", { name: /verify all/i });
+    await user.click(button);
+
+    expect(mocks.verifyInbox).toHaveBeenCalledWith(undefined);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Checked 2: 1 still available, 1 expired (moved to Skip), 0 couldn't be determined.",
+    );
+  });
+
+  it("verifies only the checked rows", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Designer" }),
+    );
+    const button = screen.getByRole("button", { name: "Verify (1)" });
+    await user.click(button);
+
+    expect(mocks.verifyInbox).toHaveBeenCalledWith([JOBS[1].url]);
+    // Selection is cleared after a run.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /verify all/i }),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("select-all checks every row and updates the label", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all jobs" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Verify (2)" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "Select all jobs" }));
+    expect(
+      screen.getByRole("button", { name: /verify all/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("scopes verification to search results when nothing is checked", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole("button", { name: /verify all/i });
+    await user.type(screen.getByLabelText("Search jobs"), "acme");
+
+    const button = await screen.findByRole("button", {
+      name: "Verify shown (1)",
+    });
+    await user.click(button);
+    expect(mocks.verifyInbox).toHaveBeenCalledWith([JOBS[0].url]);
+  });
+
+  it("shows an error and re-enables the button when verification fails", async () => {
+    const user = userEvent.setup();
+    mocks.verifyInbox.mockRejectedValueOnce(
+      new Error("A verification is already running"),
+    );
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /verify all/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A verification is already running",
+    );
+    expect(screen.getByRole("button", { name: /verify all/i })).toBeEnabled();
+  });
+
+  it("links to the activity page from the summary", async () => {
+    const user = userEvent.setup();
+    const onGoActivity = vi.fn();
+    renderPage({ onGoActivity });
+
+    await user.click(await screen.findByRole("button", { name: /verify all/i }));
+    await user.click(
+      await screen.findByRole("button", { name: "View activity" }),
+    );
+    expect(onGoActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides verify controls outside the inbox tab", async () => {
+    mocks.jobs.mockResolvedValue({
+      jobs: [{ ...JOBS[0], status: "applied" }],
+      counts: COUNTS,
+    });
+    renderPage({ status: "applied" });
+
+    // Appears in both the list row and the detail panel.
+    await screen.findAllByText("Backend Engineer");
+    expect(screen.queryByRole("button", { name: /verify/i })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+});
