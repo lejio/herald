@@ -87,22 +87,49 @@ There is no sidebar. A floating **dock** at the bottom holds the whole app:
 | **Sources** | Companies you follow (details open in a slide-over), career pages and job boards. |
 | **Preferences** | Titles, seniority, locations, salary and posting age. Autosaves; applies to the next scan. |
 | Search / <kbd>⌘K</kbd> | Command palette: jump anywhere, run a scan, switch theme, replay tours. |
-| Avatar | **Profile** (everything applications ask for, plus all your CVs). |
+| CVs (dock) | **CVs**: favourites, the master CV and the CV studio. |
+| Avatar | **Profile** (everything applications ask for). |
 | Gear | **Settings** (appearance, storage, AI, tracking limits, tours, data and reset). |
 
-Other shortcuts: `⌘1`–`⌘5` jump between pages, `⌘,` opens Settings, `g` then `j`/`d`/`s`/`f`/`u` navigates (Pipeline, Discover, Sources, Preferences, Profile), `?` lists everything. Old `#/jobs`, `#/scan`, `#/portals`, `#/filters` and `#/companies` links still redirect to the new pages.
+Other shortcuts: `⌘1`–`⌘6` jump between pages, `⌘,` opens Settings, `g` then `j`/`d`/`s`/`f`/`u` navigates (Pipeline, Discover, Sources, Preferences, Profile), `?` lists everything. Old `#/jobs`, `#/scan`, `#/portals`, `#/filters` and `#/companies` links still redirect to the new pages.
 
 ### Profile and CVs
 
 **Profile** is one autosaving page: basics, contact and address, links, **work authorization** (status such as F-1 OPT/CPT/STEM OPT, sponsorship now and in the future, start date, notice), background (title, experience, salary, education, skills), optional **voluntary self-identification** (gender, race, Hispanic/Latino, veteran, disability, LGBTQ+, country of origin, citizenship; every field can be "Decline to answer") and an **answer bank** for questions applications repeat. Completeness shows at the top.
 
-The **CV library** holds any number of CVs (PDF, Word, RTF or text, 10 MB max), stored under `<data>/data/cvs/`. Mark one as the default, relabel and tag them, preview or download. Anything uploaded or generated anywhere in the app is added there through one helper (`registerCv` in `bridge/cvs.mjs`). Cover letters are intentionally not part of this. A resume saved by an older version is migrated automatically.
+### CVs
+
+CVs have their own page (`#/cvs`, <kbd>⌘6</kbd>) with three tabs.
+
+- **Favourites** is the library: any number of uploaded or generated CVs (PDF, Word, RTF or text, 10 MB max), stored under `<data>/data/cvs/`. Favourites are offered first in Apply mode, then the rest. The default is always a favourite. Anything uploaded or generated anywhere in the app is added through one helper (`registerCv` in `bridge/cvs.mjs`). A resume saved by an older version is migrated and counts as a favourite.
+- **Master CV** is the one place your career facts live (roles with bullets, projects, education, skills, certifications, awards), saved to `<data>/data/cv-master.json`. Contact details still come from Profile. **Import from a CV** asks your AI provider to transcribe an uploaded CV into these fields. It copies wording, never improves it, flags numbers that are not in the source, and changes nothing until you confirm.
+- **Studio** builds a CV from the master with a live PDF preview. Choose length (**1 page by default**, 2 pages, or no limit), paper, font, education first, a headline and summary for this CV, and which items to include. Save it as a favourite and/or your default. When you change the master, generated CVs are flagged **Out of date** and can be rebuilt in one click.
+
+Coming from career-ops? `node scripts/import-career-ops-cv.mjs [path/to/cv.md] [--dry-run] [--force]` reads its `cv.md` (default `../career-ops-data/cv.md`) into the master without AI. Sections the master has no place for (publications, leadership, work authorization) are listed rather than imported, and an existing master is backed up before `--force` replaces it.
+
+**Template and page-fit engine.** The template is one ATS-friendly HTML layout (single column, real text, system fonts) rendered to PDF by your installed Chrome or Chromium (the same one the apply browser uses). HTML was chosen over LaTeX because it needs no TeX install and can be measured in the same engine that prints it. The page limit is enforced by a deterministic engine (`bridge/cv-fit.mjs`), not by AI: it tightens type size, line spacing and margins in five steps (never below 9.5pt), and only then leaves out the lowest-value bullets (later bullets of older roles first, then extra projects, certifications and awards). Your first bullet per role, education and skills are never dropped. The result is checked against the real PDF page count and retried with more margin if it spills, and the studio shows what it trimmed. The master is never modified.
 
 ### Settings
 
 - **Appearance**: light/dark/system, six palettes (Aurora, Paper, Midnight, Forest, Sunset, Mono), density and font. Applied instantly with no flash on launch.
 - **Storage**: what uses disk space, with per-item clear (cached job details, scan history, activity log, apply-browser profile).
 - **AI**, **Tracking limits**, **Help & tours** (replay any guided tour) and **Data & reset** (export to `<data>/exports/`, redo setup, reset preferences / jobs / profile / everything).
+
+### Assistant
+
+A floating sparkle button (bottom-right, or <kbd>⌘J</kbd>) opens an AI chat that is wired into the whole app. It needs the **ChatGPT API** provider and a key in **Settings → AI** (the Codex CLI can't be used for chat). The key stays on the bridge.
+
+- **Navigate**: "take me to my applied jobs", "open my CVs", "go to AI settings". It can only reach real pages (checked against the router).
+- **Answer questions**: about the app, your profile, your CVs (text is extracted from PDF, DOCX, RTF and text files and cached beside the CV) and your jobs (including cached job descriptions).
+- **Help with applications**: in Apply mode it can read the open form, fill fields, run the built-in autofill, attach a CV and draft answers from your profile, CV and memory. It only fills **empty** fields (unless you ask it to overwrite), never touches password fields, asks you instead of guessing, and **has no way to submit**: you still review and confirm the submit yourself.
+- **Set your preferences**: "look for data science roles in Boston, minimum 130k" proposes changes to the Preferences page (titles, seniority, locations, salary, posting age). Like every save, it waits for your **Save**, and the page you're on updates live (profile, preferences and memory pages all refresh when the assistant saves).
+- **Learn over time**: when you tell it something worth keeping (a link, name, preference, reusable answer) it *suggests* saving it as a memory, or updating your profile. Nothing is saved until you press **Save** on the suggestion card, and you can edit it first. Everything it remembers is listed, editable and deletable under **Profile → Memory** (<kbd>⌘K</kbd> → "View assistant memory").
+
+Memory and the conversation are stored in SQLite (`ai_memory`, `ai_messages`) keyed by a profile id (`default` today), so each profile will own its memory when multiple profiles arrive. "Reset profile" and "Reset everything" clear them, and Settings → Storage can clear them separately.
+
+What leaves your machine: your messages plus the parts of your profile, CV text, jobs and memory the assistant needs for that answer go to the AI provider configured in Settings. Voluntary self-identification answers are not in the prompt; they are only read when an application question asks for them.
+
+Internals: bridge code is in `bridge/assistant/` (`chat.mjs` turn loop, `tools.mjs`, `prompt.mjs`, `memory.mjs`, `llm.mjs`, `cv-text.mjs`), served from `POST /api/assistant/chat` (SSE) plus `/api/assistant/thread` and `/api/assistant/memory`. Server tools run on the bridge; navigation, form-filling and save-confirmations run in the UI (`src/lib/assistant-tools.ts`, `src/components/assistant/`) and their results are sent back to continue the turn.
 
 ### Apply mode
 
