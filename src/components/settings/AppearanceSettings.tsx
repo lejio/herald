@@ -1,7 +1,7 @@
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { Monitor, Moon, Sun } from "lucide-react";
 import { useAppearance } from "@/lib/appearance";
-import { resolvedTheme, type Theme } from "@/lib/theme";
-import { DENSITIES, FONTS, PALETTES, type PaletteInfo } from "@/lib/themes";
+import { type Theme } from "@/lib/theme";
+import { DENSITIES, FONTS } from "@/lib/themes";
 import { cn } from "@/lib/utils";
 
 const MODES: { value: Theme; label: string; icon: typeof Sun }[] = [
@@ -9,40 +9,6 @@ const MODES: { value: Theme; label: string; icon: typeof Sun }[] = [
   { value: "dark", label: "Dark", icon: Moon },
   { value: "system", label: "System", icon: Monitor },
 ];
-
-/** Tiny mock of the app drawn with the palette's own swatches. */
-export function ThemePreview({
-  palette,
-  mode,
-  className,
-}: {
-  palette: PaletteInfo;
-  mode: "light" | "dark";
-  className?: string;
-}) {
-  const [surface, card, accent, text] = palette.preview[mode];
-  return (
-    <div
-      className={cn("relative h-24 overflow-hidden rounded-xl border border-black/10", className)}
-      style={{ background: surface }}
-      aria-hidden
-    >
-      <div className="absolute inset-x-3 top-3 h-12 rounded-lg p-2" style={{ background: card }}>
-        <div className="h-1.5 w-1/2 rounded-full" style={{ background: text, opacity: 0.8 }} />
-        <div className="mt-1.5 h-1.5 w-3/4 rounded-full" style={{ background: text, opacity: 0.25 }} />
-        <div className="mt-2 h-2.5 w-10 rounded-full" style={{ background: accent }} />
-      </div>
-      <div
-        className="absolute bottom-2 left-1/2 flex -translate-x-1/2 gap-1 rounded-full px-2 py-1"
-        style={{ background: card }}
-      >
-        <span className="size-2 rounded-full" style={{ background: accent }} />
-        <span className="size-2 rounded-full" style={{ background: text, opacity: 0.25 }} />
-        <span className="size-2 rounded-full" style={{ background: text, opacity: 0.25 }} />
-      </div>
-    </div>
-  );
-}
 
 function Group({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -58,7 +24,6 @@ function Group({ title, hint, children }: { title: string; hint?: string; childr
 
 export function AppearanceSettings() {
   const a = useAppearance();
-  const resolved = resolvedTheme(a.mode);
   return (
     <div className="space-y-8">
       <Group title="Mode" hint="Light, dark, or follow your Mac.">
@@ -81,40 +46,6 @@ export function AppearanceSettings() {
               >
                 <Icon className="size-4" />
                 {label}
-              </button>
-            );
-          })}
-        </div>
-      </Group>
-
-      <Group title="Theme" hint="Colors, corner roundness and feel. Changes apply instantly.">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" role="radiogroup" aria-label="Theme">
-          {PALETTES.map((p) => {
-            const on = a.palette === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => a.setPalette(p.id)}
-                className={cn(
-                  "group rounded-2xl border bg-card p-3 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                  on ? "border-primary ring-2 ring-primary/30" : "border-border hover:border-primary/40 hover:shadow-md",
-                )}
-              >
-                <ThemePreview palette={p} mode={resolved} />
-                <div className="mt-3 flex items-center justify-between gap-2 px-1">
-                  <div>
-                    <p className="text-sm font-semibold">{p.label}</p>
-                    <p className="text-xs text-muted-foreground">{p.tagline}</p>
-                  </div>
-                  {on ? (
-                    <span className="flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                      <Check className="size-3.5" />
-                    </span>
-                  ) : null}
-                </div>
               </button>
             );
           })}

@@ -7,6 +7,7 @@ import { SaveBadge } from "@/components/SaveBadge";
 import { TagInput } from "@/components/TagInput";
 import { Field, FormGrid, Section, TextField } from "@/components/form-kit";
 import { useAutosave } from "@/hooks/useAutosave";
+import { useDataChanged } from "@/lib/data-events";
 
 type Draft = {
   positive: string[];
@@ -84,7 +85,7 @@ export function PreferencesPage() {
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<PortalsResponse | null>(null);
 
-  const { status, error: saveError, schedule } = useAutosave<Draft>(async (value) => {
+  const { status, error: saveError, schedule, cancel } = useAutosave<Draft>(async (value) => {
     const base = dataRef.current;
     const next = await api.updateFilters({
       title_filter: {
@@ -125,6 +126,20 @@ export function PreferencesPage() {
       cancelled = true;
     };
   }, []);
+
+  // The assistant (or anything else) changed preferences: show them live and
+  // drop any queued edit that would overwrite them with stale values.
+  useDataChanged("preferences", () => {
+    cancel();
+    api
+      .portals()
+      .then((next) => {
+        dataRef.current = next;
+        setData(next);
+        setDraft(fromServer(next));
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  });
 
   function update(patch: Partial<Draft>) {
     setDraft((d) => {

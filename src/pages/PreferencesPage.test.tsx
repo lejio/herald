@@ -8,6 +8,8 @@ vi.mock("../api", () => ({
   api: { portals: mocks.portals, updateFilters: mocks.updateFilters },
 }));
 
+import { act } from "@testing-library/react";
+import { emitDataChanged } from "@/lib/data-events";
 import { PreferencesPage } from "./PreferencesPage";
 
 const base = {
@@ -63,5 +65,34 @@ describe("PreferencesPage", () => {
       "Senior",
       "Staff",
     ]);
+  });
+
+  it("shows changes made by the assistant live, without a reload", async () => {
+    render(<PreferencesPage />);
+    await screen.findByText("Engineer");
+    mocks.portals.mockResolvedValue({
+      ...base,
+      title_filter: { ...base.title_filter, positive: ["Engineer", "Data Scientist"] },
+      location_filter: { allow: ["Remote", "Boston"], always_allow: [], block: [] },
+      salary_filter: { min: 140000, currency: "USD" },
+    });
+    act(() => emitDataChanged("preferences"));
+    expect(await screen.findByText("Data Scientist")).toBeTruthy();
+    expect(screen.getByText("Boston")).toBeTruthy();
+    expect((screen.getByLabelText(/minimum salary/i) as HTMLInputElement).value).toBe("140000");
+  });
+
+  it("drops a queued edit instead of overwriting the assistant's change", async () => {
+    const user = userEvent.setup();
+    render(<PreferencesPage />);
+    await screen.findByText("Engineer");
+    await user.type(screen.getByLabelText(/max posting age/i), "5");
+    mocks.portals.mockResolvedValue({ ...base, max_posting_age_days: 7 });
+    act(() => emitDataChanged("preferences"));
+    await waitFor(() =>
+      expect((screen.getByLabelText(/max posting age/i) as HTMLInputElement).value).toBe("7"),
+    );
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(mocks.updateFilters).not.toHaveBeenCalled();
   });
 });

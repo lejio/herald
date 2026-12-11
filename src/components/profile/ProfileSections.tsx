@@ -3,7 +3,6 @@ import {
   BadgeCheck,
   Briefcase,
   ChevronDown,
-  FileText,
   Globe,
   Lock,
   MapPin,
@@ -20,7 +19,6 @@ import {
   SelectField,
   TextField,
 } from "@/components/form-kit";
-import { CvLibrary } from "@/components/profile/CvLibrary";
 import { TagInput } from "@/components/TagInput";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -349,20 +347,6 @@ export function AnswersSection(props: SectionProps) {
           ))}
         </div>
       </div>
-    </Section>
-  );
-}
-
-export function CvSection() {
-  return (
-    <Section
-      id="profile-cvs"
-      tour="profile-cvs"
-      title="CVs"
-      description="Keep as many versions as you like. Anything you upload or create in the app shows up here."
-      icon={<FileText className="size-[18px]" />}
-    >
-      <CvLibrary />
     </Section>
   );
 }

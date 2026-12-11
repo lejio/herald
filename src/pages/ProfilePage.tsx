@@ -1,5 +1,6 @@
 import { SaveBadge } from "@/components/SaveBadge";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FileText } from "lucide-react";
 import { motion } from "motion/react";
 import { api, emptyProfile, profileDisplayName, type UserProfile } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
@@ -9,12 +10,14 @@ import {
   BackgroundSection,
   BasicsSection,
   ContactSection,
-  CvSection,
   LinksSection,
   SelfIdSection,
 } from "@/components/profile/ProfileSections";
+import { MemorySection } from "@/components/profile/MemorySection";
+import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { useAutosave } from "@/hooks/useAutosave";
+import { useDataChanged } from "@/lib/data-events";
 import {
   initials,
   profileChecklist,
@@ -35,7 +38,7 @@ const SECTION_LABELS: Record<ProfileSection, string> = {
   background: "Background",
   selfid: "Self-ID",
   answers: "Answers",
-  cvs: "CVs",
+  memory: "Memory",
 };
 
 /** Map a server validation message to the field it's about. */
@@ -92,7 +95,7 @@ export function ProfilePage({ part, onSaved }: Props) {
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
 
-  const { status, error, schedule } = useAutosave<UserProfile>(async (value) => {
+  const { status, error, schedule, cancel } = useAutosave<UserProfile>(async (value) => {
     const state = await api.updateProfile(value);
     onSavedRef.current?.(state.profile);
   });
@@ -106,6 +109,15 @@ export function ProfilePage({ part, onSaved }: Props) {
       })
       .catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
   }, []);
+
+  // The assistant saved something to the profile: show it live.
+  useDataChanged("profile", () => {
+    cancel();
+    api
+      .profile()
+      .then((state) => setProfile(state.profile))
+      .catch(() => {});
+  });
 
   const onChange = useCallback(
     (next: UserProfile) => {
@@ -174,6 +186,11 @@ export function ProfilePage({ part, onSaved }: Props) {
         eyebrow="You"
         title="Profile"
         description="Fill this in once. Project X uses it to complete applications for you."
+        actions={
+          <Button variant="outline" size="sm" onClick={() => navigate({ section: "cvs" })}>
+            <FileText /> Your CVs
+          </Button>
+        }
       />
 
       <div className="surface mb-4 flex flex-wrap items-center gap-5 p-5">
@@ -233,7 +250,7 @@ export function ProfilePage({ part, onSaved }: Props) {
           <BackgroundSection {...shared} />
           <SelfIdSection {...shared} />
           <AnswersSection {...shared} />
-          <CvSection />
+          <MemorySection />
         </div>
       )}
     </>
