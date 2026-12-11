@@ -3,6 +3,8 @@ import {
   Eye,
   FilePlus2,
   FileText,
+  Hammer,
+  Heart,
   Loader2,
   Pencil,
   RefreshCw,
@@ -10,6 +12,7 @@ import {
   Star,
   Trash2,
   UploadCloud,
+  Wrench,
 } from "lucide-react";
 import { api, type CvInfo } from "@/api";
 import { EmptyState } from "@/components/form-kit";
@@ -160,9 +163,32 @@ function fmtDate(iso: string) {
     : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-/** The full CV manager shown on the Profile page. */
-export function CvLibrary() {
-  const { cvs, setCvs, error, setError } = useCvs();
+type StudioOrigin = { type?: string; masterRev?: string };
+const studioOrigin = (cv: CvInfo) => (cv.origin?.type === "studio" ? (cv.origin as StudioOrigin) : null);
+const isStale = (cv: CvInfo, masterRev: string | null) => {
+  const o = studioOrigin(cv);
+  return Boolean(o && masterRev && o.masterRev !== masterRev);
+};
+
+/** Favourites (offered first when applying) and every other CV. */
+export function CvLibrary({
+  cvs,
+  setCvs,
+  error,
+  setError,
+  masterRev,
+  onEditInStudio,
+  onOpenStudio,
+}: {
+  cvs: CvInfo[] | null;
+  setCvs: (cvs: CvInfo[]) => void;
+  error: string | null;
+  setError: (e: string | null) => void;
+  /** Revision of the current master CV, to spot generated CVs that fell behind. */
+  masterRev: string | null;
+  onEditInStudio: (cv: CvInfo) => void;
+  onOpenStudio: () => void;
+}) {
   const [editing, setEditing] = useState<CvInfo | null>(null);
   const [deleting, setDeleting] = useState<CvInfo | null>(null);
   const [preview, setPreview] = useState<{ cv: CvInfo; url: string } | null>(null);
@@ -189,12 +215,11 @@ export function CvLibrary() {
     }
   }
 
-  async function makeDefault(cv: CvInfo) {
-    await run(cv.id, async () => {
-      const res = await api.updateCv(cv.id, { isDefault: true });
-      setCvs(res.cvs);
-    });
-  }
+  const makeDefault = (cv: CvInfo) =>
+    run(cv.id, async () => setCvs((await api.updateCv(cv.id, { isDefault: true })).cvs));
+  const toggleFavourite = (cv: CvInfo) =>
+    run(cv.id, async () => setCvs((await api.updateCv(cv.id, { favourite: !cv.favourite })).cvs));
+  const rebuild = (cv: CvInfo) => run(cv.id, async () => setCvs((await api.rebuildCv(cv.id)).cvs));
 
   async function showPreview(cv: CvInfo) {
     await run(cv.id, async () => {
@@ -210,8 +235,7 @@ export function CvLibrary() {
     if (!file || !id) return;
     await run(id, async () => {
       const upload = await fileToUpload(file);
-      const res = await api.updateCv(id, upload);
-      setCvs(res.cvs);
+      setCvs((await api.updateCv(id, upload)).cvs);
     });
     if (replaceRef.current) replaceRef.current.value = "";
   }
@@ -220,8 +244,128 @@ export function CvLibrary() {
     return <p className="text-sm text-muted-foreground">Loading CVs…</p>;
   }
 
+  const favourites = cvs.filter((c) => c.favourite);
+  const others = cvs.filter((c) => !c.favourite);
+
+  const card = (cv: CvInfo) => {
+    const studio = studioOrigin(cv);
+    const stale = isStale(cv, masterRev);
+    return (
+      <li
+        key={cv.id}
+        className={cn(
+          "group relative flex flex-col gap-3 rounded-2xl border bg-card p-4 transition-shadow hover:shadow-md",
+          cv.isDefault ? "border-primary/60 ring-1 ring-primary/30" : "border-border",
+        )}
+      >
+        <div className="flex items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+            {studio || cv.kind === "generated" ? <Sparkles className="size-5" /> : <FileText className="size-5" />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{cv.label}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {cv.fileName} · {formatSize(cv.size)}
+            </p>
+            <p className="text-[11px] text-muted-foreground">Updated {fmtDate(cv.updatedAt)}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void toggleFavourite(cv)}
+            disabled={cv.isDefault || busyId === cv.id}
+            aria-pressed={cv.favourite}
+            aria-label={
+              cv.isDefault
+                ? `${cv.label} is the default, so it's always a favourite`
+                : cv.favourite
+                  ? `Remove ${cv.label} from favourites`
+                  : `Add ${cv.label} to favourites`
+            }
+            title={cv.isDefault ? "The default is always a favourite" : cv.favourite ? "Remove from favourites" : "Add to favourites"}
+            className={cn(
+              "rounded-full p-1.5 transition-colors disabled:opacity-50",
+              cv.favourite ? "text-rose-500" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <Heart className={cn("size-[18px]", cv.favourite && "fill-current")} />
+          </button>
+          <button
+            type="button"
+            onClick={() => (cv.isDefault ? undefined : void makeDefault(cv))}
+            aria-label={cv.isDefault ? "Default CV" : `Make ${cv.label} the default`}
+            title={cv.isDefault ? "Default CV" : "Make default"}
+            className={cn(
+              "rounded-full p-1.5 transition-colors",
+              cv.isDefault ? "text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <Star className={cn("size-[18px]", cv.isDefault && "fill-current")} />
+          </button>
+        </div>
+        {cv.tags.length || studio || cv.kind === "generated" || cv.isDefault ? (
+          <div className="flex flex-wrap gap-1">
+            {cv.isDefault ? <Badge>Default</Badge> : null}
+            {studio || cv.kind === "generated" ? <Badge variant="outline">Generated</Badge> : null}
+            {stale ? <Badge variant="outline" className="border-amber-500/60 text-amber-600 dark:text-amber-400">Out of date</Badge> : null}
+            {cv.tags.map((t) => (
+              <Badge key={t} variant="secondary">
+                {t}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
+        {stale ? (
+          <p className="text-xs text-muted-foreground">Your master CV changed after this was made.</p>
+        ) : null}
+        <div className="mt-auto flex flex-wrap items-center gap-1">
+          {stale ? (
+            <Button size="sm" variant="secondary" onClick={() => void rebuild(cv)} disabled={busyId === cv.id}>
+              {busyId === cv.id ? <Loader2 className="animate-spin" /> : <Hammer />}
+              Rebuild
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={() => void showPreview(cv)} disabled={busyId === cv.id}>
+            {busyId === cv.id && !stale ? <Loader2 className="animate-spin" /> : <Eye />}
+            Preview
+          </Button>
+          {studio ? (
+            <Button size="sm" variant="ghost" onClick={() => onEditInStudio(cv)}>
+              <Wrench />
+              Edit in studio
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                replaceTarget.current = cv.id;
+                replaceRef.current?.click();
+              }}
+            >
+              <RefreshCw />
+              Replace
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => setEditing(cv)}>
+            <Pencil />
+            Rename
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="ml-auto text-muted-foreground hover:text-destructive"
+            aria-label={`Delete ${cv.label}`}
+            onClick={() => setDeleting(cv)}
+          >
+            <Trash2 />
+          </Button>
+        </div>
+      </li>
+    );
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <input
         ref={replaceRef}
         type="file"
@@ -235,98 +379,33 @@ export function CvLibrary() {
         <EmptyState
           icon={<FilePlus2 className="size-6" />}
           title="No CVs yet"
-          description="Add one or more versions of your CV. Pick the right one for each application in Apply mode."
+          description="Upload the CVs you already use, or build one from your master CV in the studio. Favourites are offered first in Apply mode."
+          action={<Button onClick={onOpenStudio}>Open the studio</Button>}
         />
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {cvs.map((cv) => (
-            <li
-              key={cv.id}
-              className={cn(
-                "group relative flex flex-col gap-3 rounded-2xl border bg-card p-4 transition-shadow hover:shadow-md",
-                cv.isDefault ? "border-primary/60 ring-1 ring-primary/30" : "border-border",
-              )}
-            >
-              <div className="flex items-start gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-                  {cv.kind === "generated" ? (
-                    <Sparkles className="size-5" />
-                  ) : (
-                    <FileText className="size-5" />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">{cv.label}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {cv.fileName} · {formatSize(cv.size)}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Updated {fmtDate(cv.updatedAt)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => (cv.isDefault ? undefined : void makeDefault(cv))}
-                  aria-label={cv.isDefault ? "Default CV" : `Make ${cv.label} the default`}
-                  title={cv.isDefault ? "Default CV" : "Make default"}
-                  className={cn(
-                    "rounded-full p-1.5 transition-colors",
-                    cv.isDefault
-                      ? "text-primary"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  <Star className={cn("size-[18px]", cv.isDefault && "fill-current")} />
-                </button>
+        <>
+          <section className="space-y-3" aria-label="Favourites">
+            <div>
+              <h3 className="text-sm font-semibold">Favourites</h3>
+              <p className="text-xs text-muted-foreground">Offered first when you apply. The default is used unless you pick another.</p>
+            </div>
+            <ul className="grid gap-3 sm:grid-cols-2">{favourites.map(card)}</ul>
+          </section>
+          {others.length ? (
+            <section className="space-y-3" aria-label="Other CVs">
+              <div>
+                <h3 className="text-sm font-semibold">Other CVs</h3>
+                <p className="text-xs text-muted-foreground">Still available when applying, listed after your favourites.</p>
               </div>
-              {cv.tags.length || cv.kind === "generated" ? (
-                <div className="flex flex-wrap gap-1">
-                  {cv.kind === "generated" ? <Badge variant="outline">Generated</Badge> : null}
-                  {cv.tags.map((t) => (
-                    <Badge key={t} variant="secondary">
-                      {t}
-                    </Badge>
-                  ))}
-                </div>
-              ) : null}
-              <div className="mt-auto flex items-center gap-1">
-                <Button size="sm" variant="ghost" onClick={() => void showPreview(cv)} disabled={busyId === cv.id}>
-                  {busyId === cv.id ? <Loader2 className="animate-spin" /> : <Eye />}
-                  Preview
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setEditing(cv)}>
-                  <Pencil />
-                  Edit
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    replaceTarget.current = cv.id;
-                    replaceRef.current?.click();
-                  }}
-                >
-                  <RefreshCw />
-                  Replace
-                </Button>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  className="ml-auto text-muted-foreground hover:text-destructive"
-                  aria-label={`Delete ${cv.label}`}
-                  onClick={() => setDeleting(cv)}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
+              <ul className="grid gap-3 sm:grid-cols-2">{others.map(card)}</ul>
+            </section>
+          ) : null}
+        </>
       )}
 
       <CvDropzone
         compact={cvs.length > 0}
-        label={cvs.length ? "Add another CV" : undefined}
+        label={cvs.length ? "Upload another CV" : undefined}
         onUploaded={(_cv, all) => setCvs(all)}
       />
 
@@ -363,11 +442,7 @@ export function CvLibrary() {
               onClick={() => {
                 const target = deleting;
                 setDeleting(null);
-                if (target)
-                  void run(target.id, async () => {
-                    const res = await api.deleteCv(target.id);
-                    setCvs(res.cvs);
-                  });
+                if (target) void run(target.id, async () => setCvs((await api.deleteCv(target.id)).cvs));
               }}
             >
               Delete
