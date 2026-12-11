@@ -750,6 +750,27 @@ export const api = {
     }),
   getEvaluation: (id: number) =>
     json<{ evaluation: Record<string, unknown> }>(`/api/evaluations/${id}`),
+  assistantThread: () => json<{ messages: ChatMessage[] }>("/api/assistant/thread"),
+  clearAssistantThread: () => json<{ ok: boolean }>("/api/assistant/thread", { method: "DELETE" }),
+  memories: (q = "", kind = "") => {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (kind) qs.set("kind", kind);
+    const s = qs.toString();
+    return json<{ memories: AiMemory[] }>(`/api/assistant/memory${s ? `?${s}` : ""}`);
+  },
+  saveMemory: (body: { kind: MemoryKind; key: string; value: string; source?: "chat" | "apply" | "user"; jobId?: number | null }) =>
+    json<{ memory: AiMemory }>("/api/assistant/memory", { method: "POST", body: JSON.stringify(body) }),
+  updateMemory: (id: number, body: Partial<Pick<AiMemory, "kind" | "key" | "value">>) =>
+    json<{ memory: AiMemory }>(`/api/assistant/memory/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteMemory: (id: number) =>
+    json<{ ok: boolean }>(`/api/assistant/memory/${id}`, { method: "DELETE" }),
+  applyPreferences: (patch: Record<string, unknown>) =>
+    json<{ preferences: Record<string, unknown> }>("/api/assistant/preferences", {
+      method: "POST",
+      body: JSON.stringify({ patch }),
+    }),
+  clearMemories: () => json<{ removed: number }>("/api/assistant/memory", { method: "DELETE" }),
   profile: async () => {
     const state = await json<ProfileState>("/api/profile");
     return {
@@ -813,10 +834,34 @@ export const api = {
     }),
   updateCv: (
     id: string,
-    body: { label?: string; tags?: string[]; isDefault?: boolean; name?: string; base64?: string },
+    body: { label?: string; tags?: string[]; isDefault?: boolean; favourite?: boolean; name?: string; base64?: string },
   ) =>
     json<{ cv: CvInfo; cvs: CvInfo[] }>(`/api/profile/cvs/${encodeURIComponent(id)}`, {
       method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  rebuildCv: (id: string) =>
+    json<{ cv: CvInfo; cvs: CvInfo[]; report: FitReport }>(`/api/profile/cvs/${encodeURIComponent(id)}/rebuild`, {
+      method: "POST",
+      body: "{}",
+    }),
+  cvMaster: () => json<MasterState>("/api/cv/master"),
+  saveCvMaster: (master: MasterCv) =>
+    json<{ master: MasterCv; exists: boolean; rev: string; staleIds: string[] }>("/api/cv/master", {
+      method: "PUT",
+      body: JSON.stringify({ master }),
+    }),
+  importCvMaster: (cvId?: string) =>
+    json<MasterImport>("/api/cv/master/import", { method: "POST", body: JSON.stringify({ cvId }) }),
+  previewCv: (recipe: CvRecipe, master?: MasterCv, signal?: AbortSignal) =>
+    json<{ pdfBase64: string; report: FitReport; recipe: CvRecipe }>("/api/cv/preview", {
+      method: "POST",
+      body: JSON.stringify({ recipe, master }),
+      signal,
+    }),
+  saveStudioCv: (body: { recipe: CvRecipe; label: string; favourite?: boolean; makeDefault?: boolean; replaceId?: string }) =>
+    json<{ cv: CvInfo; cvs: CvInfo[]; report: FitReport }>("/api/cv/save", {
+      method: "POST",
       body: JSON.stringify(body),
     }),
   deleteCv: (id: string) =>
@@ -883,6 +928,32 @@ export const api = {
       `/api/apply/${sid}/fill-profile`,
       { method: "POST", body: "{}" },
     ),
+  uploadApplyResume: (sid: string, index: number, cvId?: string) =>
+    json<{ session: ApplySession }>(`/api/apply/${sid}/upload`, {
+      method: "POST",
+      body: JSON.stringify({ index, cvId }),
+    }),
+  planApplyAnswers: (body: {
+    jobId: number;
+    fields: Array<{
+      index: number;
+      kind: string;
+      label: string;
+      required?: boolean;
+      options?: { value: string; label: string }[];
+      value?: string | boolean;
+      filled?: boolean;
+      combobox?: boolean;
+    }>;
+    cvId?: string;
+  }) =>
+    json<{
+      answers: Record<string, { value: string; needs_confirmation?: boolean }>;
+      skipped: Array<{ index: number; reason: string }>;
+    }>("/api/apply/plan-answers", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   submitApply: (sid: string, body: { confirm: boolean; force?: boolean }) =>
     json<{ session: ApplySession }>(`/api/apply/${sid}/submit`, {
       method: "POST",
@@ -930,9 +1001,94 @@ export type CvInfo = {
   createdAt: string;
   updatedAt: string;
   isDefault: boolean;
+  /** Offered first when applying. The default CV is always a favourite. */
+  favourite: boolean;
   tags: string[];
   kind: "uploaded" | "generated" | string;
+  /** For studio CVs: `{ type: "studio", recipe, masterRev, report }`. */
   origin: Record<string, unknown> | null;
+};
+
+export type MasterBullet = { id: string; text: string };
+export type MasterExperience = {
+  id: string;
+  company: string;
+  role: string;
+  location: string;
+  start: string;
+  end: string;
+  current: boolean;
+  bullets: MasterBullet[];
+};
+export type MasterProject = { id: string; name: string; url: string; tech: string; bullets: MasterBullet[] };
+export type MasterEducation = {
+  id: string;
+  school: string;
+  degree: string;
+  field: string;
+  location: string;
+  graduation: string;
+  gpa: string;
+  details: string;
+};
+export type MasterSkillGroup = { id: string; category: string; items: string[] };
+export type MasterCredit = { id: string; title: string; org: string; year: string; detail?: string };
+
+/** The one structured record of your career that every generated CV is built from. */
+export type MasterCv = {
+  version: number;
+  updatedAt: string;
+  headline: string;
+  summary: string;
+  experience: MasterExperience[];
+  projects: MasterProject[];
+  education: MasterEducation[];
+  skills: MasterSkillGroup[];
+  certifications: MasterCredit[];
+  awards: MasterCredit[];
+};
+
+export type CvRecipe = {
+  paper: "letter" | "a4";
+  font: "sans" | "serif";
+  accent: "ink" | "blue" | "teal" | "burgundy";
+  /** 0 means no page limit. */
+  maxPages: 0 | 1 | 2;
+  educationFirst: boolean;
+  headline: string | null;
+  summaryMode: "master" | "custom" | "none";
+  summaryText: string;
+  hidden: string[];
+};
+
+export type MasterState = {
+  master: MasterCv;
+  /** False until the first save; the master is then a draft seeded from the profile. */
+  exists: boolean;
+  rev: string;
+  recipe: CvRecipe;
+};
+
+export type MasterImport = {
+  master: MasterCv;
+  source: { id: string | null; label: string };
+  /** Bullets whose numbers do not appear in the source CV. */
+  warnings: { id: string; where: string; text: string; numbers: string[] }[];
+};
+
+export type FitReport = {
+  engine: string;
+  paper: "letter" | "a4";
+  maxPages: number;
+  pages: number;
+  fits: boolean;
+  level: number;
+  levels: number;
+  fontPt: number;
+  /** How full the page budget is, in percent. */
+  fill: number;
+  dropped: { id: string; kind: string; label: string }[];
+  attempts: number;
 };
 
 export type ResumeFile = {
@@ -971,7 +1127,15 @@ export type ApplyField = {
   value: string | boolean;
   options?: { value: string; label: string }[];
   unsupported?: boolean;
+  /** react-select / role=combobox — fill via open+type+click, not native select. */
+  combobox?: boolean;
   rect?: { x: number; y: number; w: number; h: number };
+};
+
+export type ApplyFillIssue = {
+  code: "fill-mismatch" | "required-empty" | "fill-unverified" | "file-missing";
+  message: string;
+  field?: string;
 };
 
 export type ApplySubmitResult = {
@@ -999,6 +1163,8 @@ export type ApplySession = {
   /** Set when a visible window was requested but couldn't be opened. */
   notice: string | null;
   submitResult: ApplySubmitResult | null;
+  /** Gaps found after the last autofill / draft fill / upload. */
+  fillIssues?: ApplyFillIssue[];
 };
 
 /** Screen rectangle (CSS px, global screen coordinates) for the browser window. */
@@ -1250,6 +1416,119 @@ export async function runScanStream(
     buffer = parts.pop() || "";
     for (const part of parts) {
       const ev = parseScanSseChunk(part);
+      if (ev) onEvent(ev);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Assistant
+// ---------------------------------------------------------------------------
+
+export type MemoryKind = "fact" | "link" | "preference" | "answer" | "note";
+
+export type AiMemory = {
+  id: number;
+  profileId: string;
+  kind: MemoryKind;
+  key: string;
+  value: string;
+  source: "chat" | "apply" | "user";
+  jobId: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChatToolCall = {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+};
+
+/** OpenAI-format message; this is also what the bridge stores as the thread. */
+export type ChatMessage =
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: ChatToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export type AssistantContext = {
+  route: unknown;
+  apply: { active: boolean; jobId?: number | null; fieldCount?: number };
+};
+
+export type PendingToolCall = {
+  id: string;
+  name: string;
+  kind: "client" | "proposal";
+  arguments: Record<string, unknown>;
+};
+
+export type AssistantStreamEvent =
+  | { type: "text"; delta: string }
+  | { type: "status"; id: string; name: string; kind: "server" | "client" | "proposal" }
+  | { type: "append"; messages: ChatMessage[] }
+  | { type: "pending"; calls: PendingToolCall[] }
+  | { type: "done"; awaiting: boolean }
+  | { type: "error"; message: string; code?: string };
+
+/** Parse one SSE block from the assistant stream. */
+export function parseAssistantSseChunk(part: string): AssistantStreamEvent | null {
+  let event = "message";
+  let data = "";
+  for (const line of part.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    if (line.startsWith("data:")) data += line.slice(5).trim();
+  }
+  if (!data) return null;
+  try {
+    const p = JSON.parse(data);
+    switch (event) {
+      case "text":
+        return { type: "text", delta: String(p.delta ?? "") };
+      case "status":
+        return { type: "status", id: p.id, name: p.name, kind: p.kind };
+      case "append":
+        return { type: "append", messages: p.messages ?? [] };
+      case "pending":
+        return { type: "pending", calls: p.calls ?? [] };
+      case "done":
+        return { type: "done", awaiting: Boolean(p.awaiting) };
+      case "error":
+        return { type: "error", message: p.message || "Assistant failed", code: p.code };
+    }
+  } catch {
+    /* ignore malformed chunk */
+  }
+  return null;
+}
+
+/** Run one assistant turn; events arrive as the model streams. */
+export async function streamAssistantChat(
+  body: { messages: ChatMessage[]; context: AssistantContext },
+  onEvent: (ev: AssistantStreamEvent) => void,
+  signal?: AbortSignal,
+) {
+  const res = await fetch("/api/assistant/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "The assistant failed to start");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+    for (const part of parts) {
+      const ev = parseAssistantSseChunk(part);
       if (ev) onEvent(ev);
     }
   }
