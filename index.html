@@ -7,18 +7,24 @@
     <title>Project X</title>
     <script>
       (function () {
-        try {
-          var stored = localStorage.getItem("px.theme") || "dark";
-          var dark =
-            stored === "dark" ||
-            (stored === "system" &&
-              window.matchMedia("(prefers-color-scheme: dark)").matches);
-          if (dark) document.documentElement.classList.add("dark");
-          document.documentElement.style.colorScheme = dark ? "dark" : "light";
-        } catch (e) {
-          document.documentElement.classList.add("dark");
-          document.documentElement.style.colorScheme = "dark";
+        var root = document.documentElement;
+        function get(k, d) {
+          try {
+            return localStorage.getItem(k) || d;
+          } catch (e) {
+            return d;
+          }
         }
+        var stored = get("px.theme", "dark");
+        var dark =
+          stored === "dark" ||
+          (stored === "system" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) root.classList.add("dark");
+        root.style.colorScheme = dark ? "dark" : "light";
+        root.dataset.theme = get("px.palette", "aurora");
+        root.dataset.density = get("px.density", "comfortable");
+        root.dataset.font = get("px.font", "geist");
       })();
     </script>
   </head>
