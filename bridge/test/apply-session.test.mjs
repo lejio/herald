@@ -9,6 +9,7 @@ import {
   matchProfileValue,
   readSubmitOutcome,
   scanApplicationForm,
+  verifyFill,
 } from "../apply-session.mjs";
 
 const PROFILE = {
@@ -64,6 +65,9 @@ function makeFakePage(model) {
       if (fn === readSubmitOutcome) {
         return model.outcome ?? { url: model.url ?? "", text: "", invalid: [] };
       }
+      if (fn === verifyFill) {
+        return { mismatches: [], requiredEmpty: [], unverified: [], filesMissing: [] };
+      }
       const src = fn.toString();
       if (src.includes("data-px-submit")) {
         log.submitClicks += 1;
@@ -105,6 +109,17 @@ function makeFakePage(model) {
     },
     async type(_sel, text) {
       log.typed.push(text);
+    },
+    async $(sel) {
+      const f = fieldFor(sel);
+      if (!f) return null;
+      return {
+        async uploadFile() {
+          log.uploads = (log.uploads || 0) + 1;
+          f.value = model.uploadName || "cv.pdf";
+        },
+        async dispose() {},
+      };
     },
   };
   return page;
@@ -386,9 +401,31 @@ test("setField fills supported controls and refuses files and bad options", asyn
   assert.equal(st.fields[3].value, "ca");
   st = await manager.setField(s.id, 5, true);
   assert.equal(st.fields[5].value, true);
-  await assert.rejects(() => manager.setField(s.id, 4, "x"), (e) => e.status === 400 && /upload/i.test(e.message));
+  await assert.rejects(() => manager.setField(s.id, 4, "x"), (e) => e.status === 400 && /file/i.test(e.message));
   await assert.rejects(() => manager.setField(s.id, 3, "zz"), (e) => e.status === 400);
   await assert.rejects(() => manager.setField(s.id, 99, "x"), (e) => e.status === 400);
+  await manager.closeAll();
+});
+
+test("uploadResume attaches via CDP for résumé-labelled fields", async () => {
+  const model = standardModel();
+  model.fields[4].unsupported = false;
+  const { manager, page } = makeManager(model, {
+    getResume: async () => ({ name: "cv.pdf", mime: "application/pdf", base64: Buffer.from("%PDF").toString("base64") }),
+  });
+  const s = await manager.start({ url: "https://jobs.example.com/1" });
+  const st = await manager.uploadResume(s.id, 4);
+  assert.equal(st.fields[4].value, "cv.pdf");
+  assert.equal(page.log.uploads, 1);
+  assert.equal(st.capabilities.upload, true);
+
+  model.fields[4].label = "Cover letter";
+  model.fields[4].value = "";
+  await manager.refresh(s.id);
+  await assert.rejects(
+    () => manager.uploadResume(s.id, 4),
+    (e) => e.code === "NOT_RESUME" || /résumé|resume/i.test(e.message),
+  );
   await manager.closeAll();
 });
 

@@ -12,6 +12,9 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   startSession as defaultStartSession,
   stopSession as defaultStopSession,
@@ -19,6 +22,7 @@ import {
   openPage as defaultOpenPage,
 } from "./obscura-browser.mjs";
 import { getProfile as defaultGetProfile } from "./profile.mjs";
+import { readCv as defaultReadCv } from "./cvs.mjs";
 import { launchVisiblePage as defaultLaunchVisible } from "./visible-browser.mjs";
 
 export const APPLY_IDLE_MS = 10 * 60 * 1000;
@@ -37,6 +41,14 @@ import {
   assertHttpUrl,
   matchProfileValue,
   classifySubmitOutcome,
+  pickComboboxOption,
+  isResumeLabel,
+  verifyFill,
+  listOpenComboboxOptions,
+  clickComboboxOption,
+  openCombobox,
+  fieldStableKey,
+  intendedByIndex,
 } from "../shared/apply-core.mjs";
 
 // Re-exported so existing importers (server, tests) keep working.
@@ -48,6 +60,11 @@ export {
   assertHttpUrl,
   matchProfileValue,
   classifySubmitOutcome,
+  pickComboboxOption,
+  isResumeLabel,
+  verifyFill,
+  fieldStableKey,
+  intendedByIndex,
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -64,6 +81,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @property {Function} [openPage]
  * @property {Function} [launchVisible]
  * @property {() => Record<string,string>} [getProfile]
+ * @property {(cvId?: string) => Promise<{ name: string, mime: string, base64: string } | null>} [getResume]
  * @property {number} [idleMs]
  * @property {(ms:number)=>Promise<void>} [sleep]
  */
@@ -77,10 +95,50 @@ export function createApplyManager(deps = {}) {
     openPage: defaultOpenPage,
     launchVisible: defaultLaunchVisible,
     getProfile: defaultGetProfile,
+    getResume: async (cvId) => {
+      try {
+        const cv = await defaultReadCv(cvId);
+        return cv ? { name: cv.name, mime: cv.mime, base64: cv.base64 } : null;
+      } catch {
+        return null;
+      }
+    },
     idleMs: APPLY_IDLE_MS,
     sleep,
     ...deps,
   };
+
+  function issuesFromVerify(v) {
+    const out = [];
+    for (const field of v.mismatches || []) {
+      out.push({ code: "fill-mismatch", message: `"${field}" didn't keep the value we set.`, field });
+    }
+    for (const field of v.requiredEmpty || []) {
+      out.push({ code: "required-empty", message: `Required field "${field}" is still empty.`, field });
+    }
+    for (const field of v.unverified || []) {
+      out.push({ code: "fill-unverified", message: `Couldn't verify "${field}" on the page.`, field });
+    }
+    for (const field of v.filesMissing || []) {
+      out.push({ code: "file-missing", message: `No file attached to "${field}".`, field });
+    }
+    return out;
+  }
+
+  async function runVerify(s) {
+    try {
+      const answers = intendedByIndex(s.fields, s.intended || {});
+      const v = await s.page.evaluate(verifyFill, s.fields, answers, { onlyAttempted: true });
+      s.fillIssues = issuesFromVerify(v);
+    } catch {
+      /* keep previous */
+    }
+  }
+
+  function remember(s, f, value) {
+    if (!s.intended) s.intended = {};
+    s.intended[fieldStableKey(f)] = String(value ?? "");
+  }
 
   /** @type {Map<string, any>} */
   const sessions = new Map();
@@ -119,16 +177,21 @@ export function createApplyManager(deps = {}) {
       fields: s.fields,
       submitLabel: s.submitLabel,
       viewport: s.viewport,
-      capabilities: { screenshot: s.screenshot },
+      capabilities: { screenshot: s.screenshot, upload: true },
       visible: s.engine === "chrome",
       notice: s.notice || null,
       submitResult: s.submitResult || null,
+      fillIssues: s.fillIssues || [],
     };
   }
 
   async function rescan(s) {
     const scan = await s.page.evaluate(scanApplicationForm, MAX_FIELDS);
-    s.fields = scan.fields;
+    s.fields = scan.fields.map((f) => ({
+      ...f,
+      // Bridge can attach résumé files; passwords stay unsupported.
+      unsupported: f.kind === "password" ? true : f.kind === "file" ? false : f.unsupported,
+    }));
     s.submitLabel = scan.submit;
     s.title = scan.title;
     s.pageUrl = scan.url;
@@ -273,6 +336,8 @@ export function createApplyManager(deps = {}) {
       viewport: { w: 1280, h: 720 },
       screenshot: false,
       submitResult: null,
+      fillIssues: [],
+      intended: {},
       chain: Promise.resolve(),
       lastActivity: Date.now(),
       timer: null,
@@ -346,24 +411,66 @@ export function createApplyManager(deps = {}) {
 
   const sel = (index) => `[data-px-field="${Number(index)}"]`;
 
+  async function applyCombobox(s, f, value) {
+    const page = s.page;
+    const selector = sel(f.index);
+    const opened = await page.evaluate(openCombobox, selector);
+    if (!opened) throw new ApplyError(`Couldn't open "${f.label || "field"}"`, 400);
+    const text = String(value ?? "").slice(0, 80);
+    await page.evaluate(
+      (q) => {
+        const el = document.querySelector(q);
+        if (!el) return;
+        el.focus();
+        if ("value" in el) el.value = "";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      selector,
+    );
+    if (text) {
+      try {
+        await page.type(selector, text, { delay: 15 });
+      } catch {
+        await page.keyboard.type(text);
+      }
+    }
+    await d.sleep(120);
+    const options = await page.evaluate(listOpenComboboxOptions);
+    const pick = pickComboboxOption(options, String(value ?? ""));
+    if (pick < 0) {
+      await page.keyboard.press("Escape").catch(() => {});
+      throw new ApplyError(`No safe match for "${value}" in "${f.label || "field"}"`, 400);
+    }
+    const clicked = await page.evaluate(clickComboboxOption, pick);
+    if (!clicked) throw new ApplyError(`Couldn't select "${value}"`, 400);
+    await d.sleep(80);
+  }
+
   async function applyValue(s, f, value) {
     const page = s.page;
     const selector = sel(f.index);
+    if (!s.intended) s.intended = {};
     switch (f.kind) {
       case "file":
+        throw new ApplyError("Use upload for file fields.", 400);
       case "password":
-        throw new ApplyError(
-          f.kind === "file"
-            ? "File uploads aren't supported here. Open the original posting to attach files."
-            : "Password fields can't be filled here.",
-          400,
-        );
+        throw new ApplyError("Password fields can't be filled here.", 400);
       case "select": {
+        if (f.combobox || !(f.options && f.options.length)) {
+          await applyCombobox(s, f, String(value ?? ""));
+          remember(s, f, String(value ?? ""));
+          return;
+        }
         const want = String(value ?? "");
-        if (!f.options?.some((o) => o.value === want)) {
+        const hit =
+          f.options?.find((o) => o.value === want) ||
+          f.options?.find((o) => o.label === want) ||
+          f.options?.find((o) => o.label.toLowerCase() === want.toLowerCase());
+        if (!hit && f.options?.length) {
           throw new ApplyError("That option isn't available", 400);
         }
-        await page.select(selector, want);
+        await page.select(selector, hit ? hit.value : want);
+        remember(s, f, hit ? hit.value : want);
         return;
       }
       case "checkbox": {
@@ -376,26 +483,53 @@ export function createApplyManager(deps = {}) {
           selector,
           want,
         );
+        remember(s, f, want ? "true" : "false");
         return;
       }
       case "radio": {
         const want = String(value ?? "");
-        if (!f.options?.some((o) => o.value === want)) {
+        const hit =
+          f.options?.find((o) => o.value === want) ||
+          f.options?.find((o) => o.label === want) ||
+          f.options?.find((o) => o.label.toLowerCase() === want.toLowerCase());
+        if (!hit && f.options?.length) {
           throw new ApplyError("That option isn't available", 400);
         }
-        await page.evaluate(
+        const write = hit ? hit.value : want;
+        // Prefer applyFieldValue so label/case matching stays in one place.
+        const res = await page.evaluate(
           (q, w) => {
-            const el = Array.from(document.querySelectorAll(q)).find((n) => n.value === w);
-            if (el && !el.checked) el.click();
+            const els = Array.from(document.querySelectorAll(q));
+            if (!els.length) return { ok: false, reason: "missing" };
+            const wantLower = String(w).toLowerCase();
+            const labelOf = (n) => {
+              if (n.labels && n.labels[0]) return String(n.labels[0].textContent || "").replace(/\s+/g, " ").trim();
+              const wrap = n.closest("label");
+              return wrap ? String(wrap.textContent || "").replace(/\s+/g, " ").trim() : "";
+            };
+            const el =
+              els.find((n) => n.value === w) ||
+              els.find((n) => String(n.value).toLowerCase() === wantLower) ||
+              els.find((n) => labelOf(n).toLowerCase() === wantLower) ||
+              els.find((n) => {
+                const l = labelOf(n).toLowerCase();
+                return l.startsWith(wantLower) || (wantLower.length > 2 && l.includes(wantLower));
+              });
+            if (!el) return { ok: false, reason: "no such option" };
+            if (!el.checked) el.click();
+            return { ok: true };
           },
           selector,
-          want,
+          write,
         );
+        if (!res?.ok) throw new ApplyError(res?.reason || "Couldn't select that option", 400);
+        remember(s, f, write);
         return;
       }
       case "date":
       case "month":
       case "time": {
+        const text = String(value ?? "");
         await page.evaluate(
           (q, v) => {
             const el = document.querySelector(q);
@@ -405,8 +539,9 @@ export function createApplyManager(deps = {}) {
             el.dispatchEvent(new Event("change", { bubbles: true }));
           },
           selector,
-          String(value ?? ""),
+          text,
         );
+        remember(s, f, text);
         return;
       }
       default: {
@@ -429,6 +564,7 @@ export function createApplyManager(deps = {}) {
           const el = document.querySelector(q);
           if (el) el.dispatchEvent(new Event("change", { bubbles: true }));
         }, selector);
+        remember(s, f, text);
       }
     }
   }
@@ -440,6 +576,7 @@ export function createApplyManager(deps = {}) {
       const f = fieldAt(s, index);
       await applyValue(s, f, value);
       await rescan(s);
+      await runVerify(s);
       return publicState(s);
     });
   }
@@ -503,15 +640,88 @@ export function createApplyManager(deps = {}) {
     return enqueue(s, async () => {
       const profile = d.getProfile();
       let filled = 0;
-      for (const f of s.fields) {
-        if (f.value) continue;
-        const v = matchProfileValue(f, profile);
+      const targets = s.fields
+        .filter((f) => !f.value && f.kind !== "file" && f.kind !== "password")
+        .map((f) => ({ ...f, key: fieldStableKey(f) }));
+      for (const t of targets) {
+        const v = matchProfileValue(t, profile);
         if (!v) continue;
-        await applyValue(s, f, v);
-        filled += 1;
+        const live =
+          s.fields.find((f) => fieldStableKey(f) === t.key) ||
+          s.fields.find((f) => f.index === t.index) ||
+          t;
+        try {
+          await applyValue(s, live, v);
+          filled += 1;
+        } catch (err) {
+          s.fillIssues = [
+            ...(s.fillIssues || []),
+            {
+              code: "fill-unverified",
+              message: `Couldn't set "${t.label || t.name || t.index}": ${err?.message || err}`,
+              field: t.label || undefined,
+            },
+          ];
+        }
       }
       await rescan(s);
+      await runVerify(s);
       return { ...publicState(s), filled };
+    });
+  }
+
+  /**
+   * Attach a library CV to a résumé-labelled file field via CDP uploadFile.
+   * @param {string} id
+   * @param {number} index
+   * @param {string} [cvId]
+   */
+  async function uploadResume(id, index, cvId) {
+    const s = get(id);
+    touch(s);
+    const resume = await d.getResume(cvId);
+    if (!resume) {
+      throw new ApplyError("No CV is set. Add one in Profile first.", 400, "NO_RESUME");
+    }
+    return enqueue(s, async () => {
+      const f = fieldAt(s, index);
+      if (f.kind !== "file") throw new ApplyError("That isn't a file field", 400);
+      if (!isResumeLabel(f.label || f.name)) {
+        throw new ApplyError(
+          "That upload doesn't look like a résumé/CV field. Attach the file in the page instead.",
+          400,
+          "NOT_RESUME",
+        );
+      }
+      const handle = await s.page.$(sel(index));
+      if (!handle) throw new ApplyError("File field is gone from the page", 400);
+      const dir = await mkdtemp(join(tmpdir(), "px-apply-"));
+      const path = join(dir, resume.name.replace(/[^\w.\-]+/g, "_") || "resume.pdf");
+      try {
+        await writeFile(path, Buffer.from(resume.base64, "base64"));
+        if (typeof handle.uploadFile !== "function") {
+          throw new ApplyError("This browser can't attach files automatically.", 400);
+        }
+        await handle.uploadFile(path);
+      } finally {
+        await handle.dispose?.().catch(() => {});
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+      remember(s, f, resume.name);
+      await d.sleep(400);
+      await rescan(s);
+      const after =
+        s.fields.find((x) => fieldStableKey(x) === fieldStableKey(f)) ||
+        s.fields.find((x) => x.index === Number(index));
+      if (!after?.value) {
+        throw new ApplyError(
+          "The page didn't keep the file. Attach it in the page instead.",
+          400,
+          "UPLOAD_FAILED",
+        );
+      }
+      await runVerify(s);
+      return publicState(s);
     });
   }
 
@@ -595,6 +805,7 @@ export function createApplyManager(deps = {}) {
     focusField,
     input,
     fillFromProfile,
+    uploadResume,
     submit,
     close,
     closeAll,
