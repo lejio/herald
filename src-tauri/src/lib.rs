@@ -1,3 +1,5 @@
+mod apply_webview;
+
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::Manager;
@@ -48,6 +50,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(BridgeProcess(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![
+            apply_webview::apply_open,
+            apply_webview::apply_set_bounds,
+            apply_webview::apply_set_visible,
+            apply_webview::apply_navigate,
+            apply_webview::apply_url,
+            apply_webview::apply_eval,
+            apply_webview::apply_close,
+        ])
         .setup(|app| {
             // In `tauri:dev` we already launch the bridge via npm scripts.
             // Still attempt spawn when PROJECT_X_SPAWN_BRIDGE=1 (packaged runs).
