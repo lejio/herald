@@ -1,0 +1,473 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Eye,
+  FilePlus2,
+  FileText,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  Sparkles,
+  Star,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
+import { api, type CvInfo } from "@/api";
+import { EmptyState } from "@/components/form-kit";
+import { TagInput } from "@/components/TagInput";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  CV_ACCEPT,
+  CV_EXT_RE,
+  MAX_CV_BYTES,
+  base64ToBlob,
+  bytesToBase64,
+  formatSize,
+} from "@/lib/files";
+import { cn } from "@/lib/utils";
+
+export function useCvs() {
+  const [cvs, setCvs] = useState<CvInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const res = await api.cvs();
+      setCvs(res.cvs);
+      setError(null);
+    } catch (e) {
+      setCvs((prev) => prev ?? []);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  return { cvs, setCvs, error, setError, reload };
+}
+
+async function fileToUpload(file: File) {
+  if (!CV_EXT_RE.test(file.name)) {
+    throw new Error("Use a PDF, Word, RTF or text file.");
+  }
+  if (file.size > MAX_CV_BYTES) throw new Error("That file is over 10 MB.");
+  return { name: file.name, base64: bytesToBase64(new Uint8Array(await file.arrayBuffer())) };
+}
+
+/** Drag-and-drop (or click) upload target. */
+export function CvDropzone({
+  onUploaded,
+  compact,
+  label,
+}: {
+  onUploaded: (cv: CvInfo, all: CvInfo[]) => void;
+  compact?: boolean;
+  label?: string;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handle(files: FileList | File[] | null | undefined) {
+    const list = Array.from(files ?? []);
+    if (!list.length) return;
+    setBusy(true);
+    setError(null);
+    try {
+      for (const file of list) {
+        const upload = await fileToUpload(file);
+        const res = await api.addCv(upload);
+        onUploaded(res.cv, res.cvs);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  return (
+    <div>
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept={CV_ACCEPT}
+        className="sr-only"
+        aria-label="CV file"
+        onChange={(e) => void handle(e.target.files)}
+      />
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          void handle(e.dataTransfer.files);
+        }}
+        className={cn(
+          "flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-center transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+          compact ? "px-4 py-5" : "px-6 py-9",
+          over
+            ? "border-primary bg-accent/60"
+            : "border-border bg-card/40 hover:border-primary/50 hover:bg-accent/30",
+        )}
+      >
+        {busy ? (
+          <Loader2 className="size-6 animate-spin text-primary" />
+        ) : (
+          <UploadCloud className="size-6 text-primary" />
+        )}
+        <span className="text-sm font-medium">
+          {busy ? "Uploading…" : (label ?? "Drop a CV here, or click to browse")}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          PDF, Word, RTF or text · up to 10 MB
+        </span>
+      </button>
+      {error ? (
+        <p className="mt-2 text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function fmtDate(iso: string) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** The full CV manager shown on the Profile page. */
+export function CvLibrary() {
+  const { cvs, setCvs, error, setError } = useCvs();
+  const [editing, setEditing] = useState<CvInfo | null>(null);
+  const [deleting, setDeleting] = useState<CvInfo | null>(null);
+  const [preview, setPreview] = useState<{ cv: CvInfo; url: string } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const replaceRef = useRef<HTMLInputElement>(null);
+  const replaceTarget = useRef<string | null>(null);
+
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview.url);
+    },
+    [preview],
+  );
+
+  async function run(id: string, fn: () => Promise<void>) {
+    setBusyId(id);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function makeDefault(cv: CvInfo) {
+    await run(cv.id, async () => {
+      const res = await api.updateCv(cv.id, { isDefault: true });
+      setCvs(res.cvs);
+    });
+  }
+
+  async function showPreview(cv: CvInfo) {
+    await run(cv.id, async () => {
+      const file = await api.cvFile(cv.id);
+      if (!file) throw new Error("That CV's file is missing.");
+      const url = URL.createObjectURL(base64ToBlob(file.base64, file.mime));
+      setPreview({ cv, url });
+    });
+  }
+
+  async function onReplace(file: File | undefined) {
+    const id = replaceTarget.current;
+    if (!file || !id) return;
+    await run(id, async () => {
+      const upload = await fileToUpload(file);
+      const res = await api.updateCv(id, upload);
+      setCvs(res.cvs);
+    });
+    if (replaceRef.current) replaceRef.current.value = "";
+  }
+
+  if (cvs === null) {
+    return <p className="text-sm text-muted-foreground">Loading CVs…</p>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <input
+        ref={replaceRef}
+        type="file"
+        accept={CV_ACCEPT}
+        className="sr-only"
+        aria-label="Replacement CV file"
+        onChange={(e) => void onReplace(e.target.files?.[0])}
+      />
+
+      {cvs.length === 0 ? (
+        <EmptyState
+          icon={<FilePlus2 className="size-6" />}
+          title="No CVs yet"
+          description="Add one or more versions of your CV. Pick the right one for each application in Apply mode."
+        />
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {cvs.map((cv) => (
+            <li
+              key={cv.id}
+              className={cn(
+                "group relative flex flex-col gap-3 rounded-2xl border bg-card p-4 transition-shadow hover:shadow-md",
+                cv.isDefault ? "border-primary/60 ring-1 ring-primary/30" : "border-border",
+              )}
+            >
+              <div className="flex items-start gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+                  {cv.kind === "generated" ? (
+                    <Sparkles className="size-5" />
+                  ) : (
+                    <FileText className="size-5" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold">{cv.label}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {cv.fileName} · {formatSize(cv.size)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Updated {fmtDate(cv.updatedAt)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => (cv.isDefault ? undefined : void makeDefault(cv))}
+                  aria-label={cv.isDefault ? "Default CV" : `Make ${cv.label} the default`}
+                  title={cv.isDefault ? "Default CV" : "Make default"}
+                  className={cn(
+                    "rounded-full p-1.5 transition-colors",
+                    cv.isDefault
+                      ? "text-primary"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  <Star className={cn("size-[18px]", cv.isDefault && "fill-current")} />
+                </button>
+              </div>
+              {cv.tags.length || cv.kind === "generated" ? (
+                <div className="flex flex-wrap gap-1">
+                  {cv.kind === "generated" ? <Badge variant="outline">Generated</Badge> : null}
+                  {cv.tags.map((t) => (
+                    <Badge key={t} variant="secondary">
+                      {t}
+                    </Badge>
+                  ))}
+                </div>
+              ) : null}
+              <div className="mt-auto flex items-center gap-1">
+                <Button size="sm" variant="ghost" onClick={() => void showPreview(cv)} disabled={busyId === cv.id}>
+                  {busyId === cv.id ? <Loader2 className="animate-spin" /> : <Eye />}
+                  Preview
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setEditing(cv)}>
+                  <Pencil />
+                  Edit
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    replaceTarget.current = cv.id;
+                    replaceRef.current?.click();
+                  }}
+                >
+                  <RefreshCw />
+                  Replace
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  className="ml-auto text-muted-foreground hover:text-destructive"
+                  aria-label={`Delete ${cv.label}`}
+                  onClick={() => setDeleting(cv)}
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <CvDropzone
+        compact={cvs.length > 0}
+        label={cvs.length ? "Add another CV" : undefined}
+        onUploaded={(_cv, all) => setCvs(all)}
+      />
+
+      {error ? (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <EditCvDialog
+        cv={editing}
+        onClose={() => setEditing(null)}
+        onSaved={(all) => {
+          setCvs(all);
+          setEditing(null);
+        }}
+      />
+
+      <Dialog open={deleting != null} onOpenChange={(o) => !o && setDeleting(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Delete this CV?</DialogTitle>
+            <DialogDescription>
+              {deleting?.label} will be removed from this device. Applications you've already
+              sent aren't affected.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const target = deleting;
+                setDeleting(null);
+                if (target)
+                  void run(target.id, async () => {
+                    const res = await api.deleteCv(target.id);
+                    setCvs(res.cvs);
+                  });
+              }}
+            >
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={preview != null}
+        onOpenChange={(o) => {
+          if (!o) setPreview(null);
+        }}
+      >
+        <DialogContent className="h-[80vh] sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>{preview?.cv.label}</DialogTitle>
+          </DialogHeader>
+          {preview?.cv.mime === "application/pdf" ? (
+            <iframe
+              title={preview.cv.label}
+              src={preview.url}
+              className="h-full w-full rounded-lg border border-border"
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Preview is available for PDFs. This file will still be attached to applications.
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function EditCvDialog({
+  cv,
+  onClose,
+  onSaved,
+}: {
+  cv: CvInfo | null;
+  onClose: () => void;
+  onSaved: (all: CvInfo[]) => void;
+}) {
+  const [label, setLabel] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (cv) {
+      setLabel(cv.label);
+      setTags(cv.tags);
+      setError(null);
+    }
+  }, [cv]);
+
+  async function save() {
+    if (!cv) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.updateCv(cv.id, { label, tags });
+      onSaved(res.cvs);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={cv != null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Edit CV</DialogTitle>
+          <DialogDescription>
+            Name it for the kind of role it targets, for example "Backend" or "Data science".
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="cv-label">Name</Label>
+            <Input id="cv-label" value={label} onChange={(e) => setLabel(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cv-tags">Tags</Label>
+            <TagInput id="cv-tags" values={tags} onChange={setTags} placeholder="ml, backend, internship" />
+          </div>
+          {error ? <p className="text-xs text-destructive">{error}</p> : null}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => void save()} disabled={busy || !label.trim()}>
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
