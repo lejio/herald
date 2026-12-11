@@ -1,0 +1,377 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { driver, type DriveStep, type Driver } from "driver.js";
+import "driver.js/dist/driver.css";
+
+export type TourId = "welcome" | "pipeline" | "discover" | "profile" | "apply";
+
+type TourDef = {
+  id: TourId;
+  title: string;
+  description: string;
+  steps: DriveStep[];
+};
+
+const SEEN_KEY = "px.tours";
+
+export const TOURS: TourDef[] = [
+  {
+    id: "welcome",
+    title: "Welcome tour",
+    description: "A 1-minute look at the dock and where everything lives.",
+    steps: [
+      {
+        popover: {
+          title: "Welcome to Project X",
+          description:
+            "Everything here lives on your machine. This quick tour shows you around. You can leave any time with Esc.",
+        },
+      },
+      {
+        element: '[data-tour="dock-pipeline"]',
+        popover: {
+          title: "Pipeline",
+          description:
+            "Jobs you've found, waiting for a decision. Skim, skip, or hit Apply to start an application.",
+          side: "top",
+        },
+      },
+      {
+        element: '[data-tour="dock-discover"]',
+        popover: {
+          title: "Discover",
+          description: "Run scans, schedule them, and see what happened.",
+          side: "top",
+        },
+      },
+      {
+        element: '[data-tour="dock-sources"]',
+        popover: {
+          title: "Sources",
+          description: "The companies, career pages and job boards that get scanned.",
+          side: "top",
+        },
+      },
+      {
+        element: '[data-tour="dock-preferences"]',
+        popover: {
+          title: "Preferences",
+          description: "Titles, locations, salary and freshness: what a good job looks like to you.",
+          side: "top",
+        },
+      },
+      {
+        element: '[data-tour="dock-palette"]',
+        popover: {
+          title: "Search and commands",
+          description: "Press Cmd K any time to jump anywhere or run an action.",
+          side: "top",
+        },
+      },
+      {
+        element: '[data-tour="dock-profile"]',
+        popover: {
+          title: "Your profile and CVs",
+          description:
+            "Everything an application asks for, plus all your CV versions. It powers autofill in Apply mode.",
+          side: "top",
+        },
+      },
+      {
+        element: '[data-tour="dock-settings"]',
+        popover: {
+          title: "Settings",
+          description: "Themes, storage, AI, and reset options.",
+          side: "top",
+        },
+      },
+    ],
+  },
+  {
+    id: "pipeline",
+    title: "Pipeline tour",
+    description: "Triage jobs and start applications.",
+    steps: [
+      {
+        element: '[data-tour="pipeline-tabs"]',
+        popover: {
+          title: "Stages",
+          description: "Jobs move from Inbox to Applied, Interview and beyond.",
+          side: "bottom",
+        },
+      },
+      {
+        element: '[data-tour="pipeline-list"]',
+        popover: {
+          title: "Job list",
+          description: "Use J and K to move, Enter for details, and X to skip.",
+          side: "right",
+        },
+      },
+      {
+        element: '[data-tour="pipeline-detail"]',
+        popover: {
+          title: "Details",
+          description: "The full description and facts for the selected job.",
+          side: "left",
+        },
+      },
+      {
+        element: '[data-tour="pipeline-apply"]',
+        popover: {
+          title: "Apply mode",
+          description:
+            "Press Apply (or A) to open the application with nothing else on screen.",
+          side: "left",
+        },
+      },
+    ],
+  },
+  {
+    id: "discover",
+    title: "Discover tour",
+    description: "Run and schedule scans.",
+    steps: [
+      {
+        element: '[data-tour="discover-tabs"]',
+        popover: {
+          title: "Scans, schedules and activity",
+          description: "Switch between running scans, recurring schedules and the activity log.",
+          side: "bottom",
+        },
+      },
+      {
+        element: '[data-tour="scan-start"]',
+        popover: {
+          title: "Start a scan",
+          description: "Pick a scan type and go. New jobs land in your Pipeline inbox.",
+          side: "bottom",
+        },
+      },
+    ],
+  },
+  {
+    id: "profile",
+    title: "Profile tour",
+    description: "Fill it once, apply everywhere.",
+    steps: [
+      {
+        element: '[data-tour="profile-sections"]',
+        popover: {
+          title: "Sections",
+          description: "Jump between sections. Everything saves automatically.",
+          side: "bottom",
+        },
+      },
+      {
+        element: '[data-tour="profile-authorization"]',
+        popover: {
+          title: "Work authorization",
+          description:
+            "Sponsorship and visa status are asked on almost every application. Answer once here.",
+          side: "top",
+        },
+      },
+      {
+        element: '[data-tour="profile-cvs"]',
+        popover: {
+          title: "CV library",
+          description:
+            "Keep several versions. Pick the right one per application in Apply mode.",
+          side: "top",
+        },
+      },
+    ],
+  },
+  {
+    id: "apply",
+    title: "Apply mode tour",
+    description: "How the focused application view works.",
+    steps: [
+      {
+        element: '[data-tour="apply-topbar"]',
+        popover: {
+          title: "Focused apply mode",
+          description:
+            "The real application page sits on the left. Click, sign in and scroll like normal. Esc takes you back.",
+          side: "bottom",
+        },
+      },
+      {
+        element: '[data-tour="apply-rail"]',
+        popover: {
+          title: "Assist rail",
+          description: "Walks you through each field and fills what your profile knows.",
+          side: "left",
+        },
+      },
+      {
+        element: '[data-tour="apply-autofill"]',
+        popover: {
+          title: "Autofill",
+          description: "Fills empty fields from your profile. You review everything.",
+          side: "left",
+        },
+      },
+      {
+        element: '[data-tour="apply-cv"]',
+        popover: {
+          title: "Choose a CV",
+          description: "Attach whichever version fits this role.",
+          side: "left",
+        },
+      },
+      {
+        element: '[data-tour="apply-submit"]',
+        popover: {
+          title: "Submit yourself",
+          description: "Nothing is sent until you confirm. Press Esc to leave at any time.",
+          side: "left",
+        },
+      },
+    ],
+  },
+];
+
+function readSeen(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(SEEN_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSeen(seen: Record<string, boolean>) {
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+  } catch {
+    /* ignore */
+  }
+}
+
+type TourApi = {
+  start: (id: TourId) => void;
+  /** Start once per install, e.g. the first time Apply mode opens. */
+  startOnce: (id: TourId) => void;
+  hasSeen: (id: TourId) => boolean;
+  resetAll: () => void;
+  seen: Record<string, boolean>;
+};
+
+const TourContext = createContext<TourApi | null>(null);
+
+export function TourProvider({ children }: { children: ReactNode }) {
+  const [seen, setSeen] = useState<Record<string, boolean>>(readSeen);
+  const seenRef = useRef(seen);
+  seenRef.current = seen;
+  const active = useRef<Driver | null>(null);
+
+  const markSeen = useCallback((id: TourId) => {
+    const next = { ...seenRef.current, [id]: true };
+    seenRef.current = next;
+    setSeen(next);
+    writeSeen(next);
+  }, []);
+
+  const start = useCallback(
+    (id: TourId) => {
+      const def = TOURS.find((t) => t.id === id);
+      if (!def) return;
+      active.current?.destroy();
+      // Skip steps whose anchor isn't on screen so tours never dead-end.
+      const steps = def.steps.filter(
+        (s) => !s.element || document.querySelector(s.element as string),
+      );
+      if (!steps.length) return;
+      const d = driver({
+        showProgress: true,
+        animate: true,
+        smoothScroll: true,
+        allowClose: true,
+        overlayOpacity: 0.55,
+        stagePadding: 6,
+        stageRadius: 14,
+        popoverClass: "px-tour",
+        nextBtnText: "Next",
+        prevBtnText: "Back",
+        doneBtnText: "Done",
+        steps,
+        onDestroyed: () => {
+          markSeen(id);
+          active.current = null;
+        },
+      });
+      active.current = d;
+      d.drive();
+    },
+    [markSeen],
+  );
+
+  const startOnce = useCallback(
+    (id: TourId) => {
+      if (seenRef.current[id]) return;
+      start(id);
+    },
+    [start],
+  );
+
+  const resetAll = useCallback(() => {
+    seenRef.current = {};
+    setSeen({});
+    writeSeen({});
+  }, []);
+
+  useEffect(() => () => active.current?.destroy(), []);
+
+  const value = useMemo<TourApi>(
+    () => ({
+      start,
+      startOnce,
+      hasSeen: (id) => Boolean(seen[id]),
+      resetAll,
+      seen,
+    }),
+    [start, startOnce, resetAll, seen],
+  );
+
+  return <TourContext.Provider value={value}>{children}</TourContext.Provider>;
+}
+
+export function useTours(): TourApi {
+  const ctx = useContext(TourContext);
+  if (!ctx) {
+    return {
+      start: () => {},
+      startOnce: () => {},
+      hasSeen: () => false,
+      resetAll: () => {},
+      seen: {},
+    };
+  }
+  return ctx;
+}
+
+/** Tour that matches the current section, for the palette's "Tour this page". */
+export function tourForSection(section: string): TourId | null {
+  switch (section) {
+    case "pipeline":
+      return "pipeline";
+    case "discover":
+      return "discover";
+    case "profile":
+      return "profile";
+    case "apply":
+      return "apply";
+    default:
+      return null;
+  }
+}

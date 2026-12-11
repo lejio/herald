@@ -42,7 +42,7 @@ export type ApplyDriver = {
   focusField(sid: string, index: number): Promise<{ session: ApplySession }>;
   fillFromProfile(sid: string): Promise<{ session: ApplySession; filled: number }>;
   submit(sid: string, body: { confirm: boolean; force?: boolean }): Promise<{ session: ApplySession }>;
-  uploadResume(sid: string, index: number): Promise<{ session: ApplySession }>;
+  uploadResume(sid: string, index: number, cvId?: string): Promise<{ session: ApplySession }>;
   input(sid: string, ev: ApplyInputEvent): Promise<{ session: ApplySession }>;
   stream(
     sid: string,
@@ -76,7 +76,7 @@ export function createEmbeddedDriver(): ApplyDriver {
   const native = createNativeApply(
     defaultNativeDeps({
       getProfile: async () => (await api.profile()).profile,
-      getResume: async () => api.resumeFile(),
+      getResume: async (cvId) => api.cvFile(cvId),
     }),
   );
   return {
@@ -95,7 +95,9 @@ export function createEmbeddedDriver(): ApplyDriver {
       return { session, filled };
     },
     submit: async (_sid, body) => ({ session: await native.submit(body) }),
-    uploadResume: async (_sid, index) => ({ session: await native.uploadResume(index) }),
+    uploadResume: async (_sid, index, cvId) => ({
+      session: await native.uploadResume(index, cvId),
+    }),
     input: async () => {
       throw new Error("Interact with the page directly.");
     },

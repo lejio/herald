@@ -29,7 +29,7 @@ export type NativeDeps = {
   sleep: (ms: number) => Promise<void>;
   getProfile: () => Promise<Partial<UserProfile>>;
   /** Resume bytes for upload, or null when none is configured. */
-  getResume: () => Promise<ResumeFile | null>;
+  getResume: (cvId?: string) => Promise<ResumeFile | null>;
 };
 
 const MAX_FIELDS = 80;
@@ -495,12 +495,12 @@ export function createNativeApply(deps: NativeDeps) {
   }
 
   /** Attach the saved resume to a file field. */
-  async function uploadResume(index: number): Promise<ApplySession> {
+  async function uploadResume(index: number, cvId?: string): Promise<ApplySession> {
     const st = need();
-    const resume = await deps.getResume();
+    const resume = await deps.getResume(cvId);
     if (!resume) {
       throw new NativeApplyError(
-        "No resume is set. Add one in Settings first.",
+        "No CV is set. Add one in Profile first.",
         "NO_RESUME",
       );
     }

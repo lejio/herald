@@ -282,7 +282,7 @@ describe("createNativeApply", () => {
       const { deps, calls } = makeDeps(handler);
       const api = createNativeApply(deps);
       await api.start({ url: "https://jobs.example.com/7", bounds: BOUNDS });
-      await expect(api.uploadResume(2)).rejects.toThrow(/no resume is set/i);
+      await expect(api.uploadResume(2)).rejects.toThrow(/no CV is set/i);
       expect(calls.some((c) => c.fn === "attachFile")).toBe(false);
       await api.close();
     });

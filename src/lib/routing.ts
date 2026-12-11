@@ -1,4 +1,3 @@
-export type ScanSub = "history" | "schedule";
 export type JobStatus =
   | "inbox"
   | "applied"
@@ -7,16 +6,43 @@ export type JobStatus =
   | "accepted"
   | "skip";
 
+export type DiscoverSub = "scans" | "schedules" | "activity";
+export type SourceKind = "companies" | "pages" | "boards";
+
+export const PROFILE_SECTIONS = [
+  "basics",
+  "contact",
+  "links",
+  "authorization",
+  "background",
+  "selfid",
+  "answers",
+  "cvs",
+] as const;
+export type ProfileSection = (typeof PROFILE_SECTIONS)[number];
+
+export const SETTINGS_SECTIONS = [
+  "general",
+  "appearance",
+  "storage",
+  "ai",
+  "tracking",
+  "help",
+  "data",
+] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
 export type AppRoute =
-  | { section: "scan"; sub: ScanSub }
-  | { section: "scan"; sub: "run"; runId: string }
-  | { section: "jobs"; status: JobStatus }
-  | { section: "companies"; slug?: string }
-  | { section: "portals" }
-  | { section: "filters" }
-  | { section: "activity" }
-  | { section: "profile" }
-  | { section: "settings" };
+  | { section: "pipeline"; status: JobStatus }
+  | { section: "discover"; sub: DiscoverSub }
+  | { section: "discover"; sub: "run"; runId: string }
+  | { section: "sources"; kind: SourceKind; slug?: string }
+  | { section: "preferences" }
+  | { section: "profile"; part?: ProfileSection }
+  | { section: "settings"; part: SettingsSection }
+  | { section: "apply"; jobId: string };
+
+export type SectionId = AppRoute["section"];
 
 export const JOB_STATUSES: JobStatus[] = [
   "inbox",
@@ -33,64 +59,102 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   interview: "Interview",
   rejected: "Rejected",
   accepted: "Accepted",
-  skip: "Skip",
+  skip: "Skipped",
 };
 
-const SCAN_SUBS: ScanSub[] = ["history", "schedule"];
+const DISCOVER_SUBS: DiscoverSub[] = ["scans", "schedules", "activity"];
+const SOURCE_KINDS: SourceKind[] = ["companies", "pages", "boards"];
 
-function normalizeScanSub(raw: string | undefined): ScanSub {
-  const value = (raw || "history").toLowerCase();
-  if (value === "find" || value === "capture") return "history";
-  return SCAN_SUBS.includes(value as ScanSub) ? (value as ScanSub) : "history";
+export const DEFAULT_ROUTE: AppRoute = { section: "pipeline", status: "inbox" };
+
+function pick<T extends string>(
+  list: readonly T[],
+  value: string | undefined,
+): T | undefined {
+  const v = (value || "").toLowerCase();
+  return list.find((item) => item === v);
 }
 
+/**
+ * Parse `#/section/...`. Old hashes (jobs, scan, portals, filters, companies,
+ * activity, explore) are redirected to their new homes so bookmarks survive.
+ */
 export function parseHash(hash = window.location.hash): AppRoute {
   const raw = hash.replace(/^#\/?/, "").trim();
   const parts = raw.split("/").filter(Boolean);
-  const section = (parts[0] || "scan").toLowerCase();
+  const section = (parts[0] || "pipeline").toLowerCase();
+  const second = parts[1];
 
-  if (section === "scan" || section === "explore") {
-    const second = (parts[1] || "history").toLowerCase();
-    if (second === "run") {
-      const runId = decodeURIComponent(parts[2] || "active");
-      return { section: "scan", sub: "run", runId: runId || "active" };
+  switch (section) {
+    case "pipeline":
+    case "jobs": {
+      const status = pick(JOB_STATUSES, second) ?? "inbox";
+      return { section: "pipeline", status };
     }
-    return {
-      section: "scan",
-      sub: normalizeScanSub(second),
-    };
+    case "discover":
+    case "scan":
+    case "explore": {
+      if ((second || "").toLowerCase() === "run") {
+        const runId = decodeURIComponent(parts[2] || "active") || "active";
+        return { section: "discover", sub: "run", runId };
+      }
+      const legacy = (second || "").toLowerCase();
+      if (legacy === "schedule") return { section: "discover", sub: "schedules" };
+      return {
+        section: "discover",
+        sub: pick(DISCOVER_SUBS, second) ?? "scans",
+      };
+    }
+    case "activity":
+      return { section: "discover", sub: "activity" };
+    case "sources": {
+      const kind = pick(SOURCE_KINDS, second) ?? "companies";
+      return { section: "sources", kind, slug: parts[2] || undefined };
+    }
+    case "companies":
+      return { section: "sources", kind: "companies", slug: second || undefined };
+    case "portals":
+      return { section: "sources", kind: "pages" };
+    case "preferences":
+    case "filters":
+      return { section: "preferences" };
+    case "profile":
+      return { section: "profile", part: pick(PROFILE_SECTIONS, second) };
+    case "settings":
+      return {
+        section: "settings",
+        part: pick(SETTINGS_SECTIONS, second) ?? "general",
+      };
+    case "apply":
+      return second
+        ? { section: "apply", jobId: decodeURIComponent(second) }
+        : DEFAULT_ROUTE;
+    default:
+      return DEFAULT_ROUTE;
   }
-  if (section === "jobs") {
-    const status = (parts[1] || "inbox").toLowerCase() as JobStatus;
-    return {
-      section: "jobs",
-      status: JOB_STATUSES.includes(status) ? status : "inbox",
-    };
-  }
-  if (section === "companies") {
-    return { section: "companies", slug: parts[1] || undefined };
-  }
-  if (section === "portals") return { section: "portals" };
-  if (section === "filters") return { section: "filters" };
-  if (section === "activity") return { section: "activity" };
-  if (section === "profile") return { section: "profile" };
-  if (section === "settings") return { section: "settings" };
-  return { section: "scan", sub: "history" };
 }
 
 export function routeToHash(route: AppRoute): string {
   switch (route.section) {
-    case "scan":
+    case "pipeline":
+      return `#/pipeline/${route.status}`;
+    case "discover":
       if (route.sub === "run") {
-        return `#/scan/run/${encodeURIComponent(route.runId)}`;
+        return `#/discover/run/${encodeURIComponent(route.runId)}`;
       }
-      return route.sub === "history" ? "#/scan" : `#/scan/${route.sub}`;
-    case "jobs":
-      return `#/jobs/${route.status}`;
-    case "companies":
-      return route.slug ? `#/companies/${route.slug}` : "#/companies";
-    default:
-      return `#/${route.section}`;
+      return route.sub === "scans" ? "#/discover" : `#/discover/${route.sub}`;
+    case "sources":
+      return route.slug
+        ? `#/sources/${route.kind}/${route.slug}`
+        : `#/sources/${route.kind}`;
+    case "preferences":
+      return "#/preferences";
+    case "profile":
+      return route.part ? `#/profile/${route.part}` : "#/profile";
+    case "settings":
+      return route.part === "general" ? "#/settings" : `#/settings/${route.part}`;
+    case "apply":
+      return `#/apply/${encodeURIComponent(route.jobId)}`;
   }
 }
 

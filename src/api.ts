@@ -270,65 +270,195 @@ export type CompanyDetail = CompanySummary & {
   evidence?: { silenceDays?: number | null; responsiveness?: string };
 };
 
+export type YesNo = "" | "yes" | "no";
+
+export type ProfileAddress = {
+  line1: string;
+  line2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  country: string;
+};
+
+export type ProfileLink = { label: string; url: string };
+
+export type ProfileAuthorization = {
+  authorizedToWork: string;
+  workCountry: string;
+  requiresSponsorship: string;
+  futureSponsorship: string;
+  status: string;
+  statusOther: string;
+  expiry: string;
+  startDate: string;
+  noticePeriod: string;
+};
+
+export type ProfileEducation = {
+  school: string;
+  degree: string;
+  field: string;
+  graduation: string;
+  gpa: string;
+};
+
+export type ProfileBackground = {
+  currentTitle: string;
+  currentCompany: string;
+  yearsExperience: string;
+  desiredSalary: string;
+  salaryCurrency: string;
+  workMode: string;
+  employmentType: string;
+  education: ProfileEducation[];
+  skills: string[];
+};
+
+export type ProfileSelfId = {
+  gender: string;
+  race: string;
+  hispanic: string;
+  veteran: string;
+  disability: string;
+  lgbtq: string;
+  countryOfOrigin: string;
+  citizenship: string;
+};
+
+export type ProfileAnswer = { id: string; question: string; answer: string };
+
 export type UserProfile = {
+  version: number;
   profileName: string;
   firstName: string;
   middleName: string;
   lastName: string;
+  preferredName: string;
+  pronouns: string;
   email: string;
   phone: string;
   website: string;
+  portfolio: string;
   linkedin: string;
   location: string;
   headline: string;
   github: string;
   bio: string;
+  timezone: string;
+  willingToRelocate: string;
+  address: ProfileAddress;
+  links: ProfileLink[];
+  authorization: ProfileAuthorization;
+  background: ProfileBackground;
+  selfId: ProfileSelfId;
+  answers: ProfileAnswer[];
 };
 
 export type ProfileState = {
   profile: UserProfile;
   onboardingCompleted: boolean;
+  onboardingStep?: number;
+  completeness?: number;
 };
 
+const FLAT_KEYS = [
+  "profileName",
+  "firstName",
+  "middleName",
+  "lastName",
+  "preferredName",
+  "pronouns",
+  "email",
+  "phone",
+  "website",
+  "portfolio",
+  "linkedin",
+  "location",
+  "headline",
+  "github",
+  "bio",
+  "timezone",
+  "willingToRelocate",
+] as const;
+
+function blank<T extends Record<string, string>>(keys: (keyof T)[]): T {
+  return Object.fromEntries(keys.map((k) => [k, ""])) as T;
+}
+
+function pick<T extends Record<string, string>>(keys: (keyof T)[], src: unknown): T {
+  const out = blank<T>(keys);
+  if (src && typeof src === "object" && !Array.isArray(src)) {
+    const input = src as Record<string, unknown>;
+    for (const k of keys) {
+      if (input[k as string] != null) (out as Record<string, string>)[k as string] = String(input[k as string]).trim();
+    }
+  }
+  return out;
+}
+
+const ADDRESS_KEYS: (keyof ProfileAddress)[] = ["line1", "line2", "city", "region", "postalCode", "country"];
+const AUTH_KEYS: (keyof ProfileAuthorization)[] = [
+  "authorizedToWork", "workCountry", "requiresSponsorship", "futureSponsorship",
+  "status", "statusOther", "expiry", "startDate", "noticePeriod",
+];
+const BG_KEYS: (keyof Omit<ProfileBackground, "education" | "skills">)[] = [
+  "currentTitle", "currentCompany", "yearsExperience", "desiredSalary",
+  "salaryCurrency", "workMode", "employmentType",
+];
+const EDU_KEYS: (keyof ProfileEducation)[] = ["school", "degree", "field", "graduation", "gpa"];
+const SELF_KEYS: (keyof ProfileSelfId)[] = [
+  "gender", "race", "hispanic", "veteran", "disability", "lgbtq", "countryOfOrigin", "citizenship",
+];
+
 export function emptyProfile(): UserProfile {
-  return {
-    profileName: "",
-    firstName: "",
-    middleName: "",
-    lastName: "",
-    email: "",
-    phone: "",
-    website: "",
-    linkedin: "",
-    location: "",
-    headline: "",
-    github: "",
-    bio: "",
-  };
+  return coerceProfile({});
 }
 
 /** Coerce API/legacy payloads into a full UserProfile (never undefined fields). */
 export function coerceProfile(value: unknown): UserProfile {
-  const base = emptyProfile();
-  if (!value || typeof value !== "object" || Array.isArray(value)) return base;
-  const input = value as Record<string, unknown>;
-  for (const key of Object.keys(base) as (keyof UserProfile)[]) {
-    if (input[key] != null) base[key] = String(input[key]).trim();
-  }
+  const input = (
+    value && typeof value === "object" && !Array.isArray(value) ? value : {}
+  ) as Record<string, unknown>;
+  const flat = Object.fromEntries(
+    FLAT_KEYS.map((k) => [k, input[k] != null ? String(input[k]).trim() : ""]),
+  ) as Record<(typeof FLAT_KEYS)[number], string>;
   // Legacy nickname / single name
-  if (!base.profileName && input.nickname != null) {
-    base.profileName = String(input.nickname).trim();
+  if (!flat.profileName && input.nickname != null) {
+    flat.profileName = String(input.nickname).trim();
   }
-  if (!base.firstName && !base.middleName && !base.lastName && input.name != null) {
+  if (!flat.firstName && !flat.middleName && !flat.lastName && input.name != null) {
     const parts = String(input.name).trim().split(/\s+/).filter(Boolean);
-    base.firstName = parts[0] || "";
-    if (parts.length === 2) base.lastName = parts[1];
+    flat.firstName = parts[0] || "";
+    if (parts.length === 2) flat.lastName = parts[1];
     else if (parts.length > 2) {
-      base.middleName = parts.slice(1, -1).join(" ");
-      base.lastName = parts[parts.length - 1] || "";
+      flat.middleName = parts.slice(1, -1).join(" ");
+      flat.lastName = parts[parts.length - 1] || "";
     }
   }
-  return base;
+  const bg = (input.background && typeof input.background === "object" ? input.background : {}) as Record<string, unknown>;
+  const list = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+  return {
+    version: 2,
+    ...flat,
+    address: pick<ProfileAddress>(ADDRESS_KEYS, input.address),
+    links: list<ProfileLink>(input.links).map((l) => ({
+      label: String(l?.label ?? ""),
+      url: String(l?.url ?? ""),
+    })),
+    authorization: pick<ProfileAuthorization>(AUTH_KEYS, input.authorization),
+    background: {
+      ...pick<Omit<ProfileBackground, "education" | "skills">>(BG_KEYS, bg),
+      education: list<ProfileEducation>(bg.education).map((e) => pick<ProfileEducation>(EDU_KEYS, e)),
+      skills: list<unknown>(bg.skills).map((x) => String(x)).filter(Boolean),
+    },
+    selfId: pick<ProfileSelfId>(SELF_KEYS, input.selfId),
+    answers: list<ProfileAnswer>(input.answers).map((a, i) => ({
+      id: String(a?.id || `a${i + 1}`),
+      question: String(a?.question ?? ""),
+      answer: String(a?.answer ?? ""),
+    })),
+  };
 }
 
 export function profileDisplayName(profile: UserProfile): string {
@@ -657,7 +787,55 @@ export const api = {
       profile: coerceProfile(state.profile),
     };
   },
-  resumeInfo: () => json<{ resume: ResumeInfo | null }>("/api/profile/resume"),
+  storage: () => json<StorageUsage>("/api/storage"),
+  clearStorage: (target: string) =>
+    json<StorageUsage>("/api/storage/clear", {
+      method: "POST",
+      body: JSON.stringify({ target }),
+    }),
+  resetData: (scope: ResetScope) =>
+    json<{ scope: ResetScope }>("/api/reset", {
+      method: "POST",
+      body: JSON.stringify({ scope }),
+    }),
+  exportData: () =>
+    json<{ path: string; bytes: number }>("/api/export", { method: "POST", body: "{}" }),
+  setOnboardingStep: (step: number) =>
+    json<ProfileState>("/api/onboarding/step", {
+      method: "PUT",
+      body: JSON.stringify({ step }),
+    }),
+  cvs: () => json<{ cvs: CvInfo[] }>("/api/profile/cvs"),
+  addCv: (body: { name: string; base64: string; label?: string; tags?: string[]; makeDefault?: boolean }) =>
+    json<{ cv: CvInfo; cvs: CvInfo[] }>("/api/profile/cvs", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateCv: (
+    id: string,
+    body: { label?: string; tags?: string[]; isDefault?: boolean; name?: string; base64?: string },
+  ) =>
+    json<{ cv: CvInfo; cvs: CvInfo[] }>(`/api/profile/cvs/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteCv: (id: string) =>
+    json<{ cvs: CvInfo[] }>(`/api/profile/cvs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** CV bytes (base64); the default CV when no id is given. */
+  cvFile: async (id?: string): Promise<ResumeFile | null> => {
+    const res = await fetch(
+      id
+        ? `/api/profile/cvs/${encodeURIComponent(id)}?content=1`
+        : "/api/profile/resume?content=1",
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Couldn't read the CV");
+    }
+    return (await res.json()) as ResumeFile;
+  },
+  resumeInfo: () => json<{ resume: CvInfo | null }>("/api/profile/resume"),
   /** Resume bytes (base64) for attaching to application forms. */
   resumeFile: async (): Promise<ResumeFile | null> => {
     const res = await fetch("/api/profile/resume?content=1");
@@ -712,6 +890,30 @@ export const api = {
     }),
 };
 
+export type StorageItem = {
+  id: string;
+  label: string;
+  bytes: number;
+  clearable: boolean;
+  description: string;
+};
+
+export type StorageUsage = {
+  dataRoot: string;
+  totalBytes: number;
+  items: StorageItem[];
+  counts: {
+    jobs: number;
+    companies: number;
+    portals: number;
+    scans: number;
+    activity: number;
+    evaluations: number;
+  };
+};
+
+export type ResetScope = "preferences" | "jobs" | "profile" | "everything";
+
 export type ResumeInfo = {
   name: string;
   mime: string;
@@ -719,7 +921,30 @@ export type ResumeInfo = {
   updatedAt: string;
 };
 
-export type ResumeFile = ResumeInfo & { base64: string };
+export type CvInfo = {
+  id: string;
+  label: string;
+  fileName: string;
+  mime: string;
+  size: number;
+  createdAt: string;
+  updatedAt: string;
+  isDefault: boolean;
+  tags: string[];
+  kind: "uploaded" | "generated" | string;
+  origin: Record<string, unknown> | null;
+};
+
+export type ResumeFile = {
+  name: string;
+  fileName?: string;
+  id?: string;
+  label?: string;
+  mime: string;
+  size: number;
+  updatedAt: string;
+  base64: string;
+};
 
 export type ApplyFieldKind =
   | "text"
