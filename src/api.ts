@@ -657,7 +657,197 @@ export const api = {
       profile: coerceProfile(state.profile),
     };
   },
+  resumeInfo: () => json<{ resume: ResumeInfo | null }>("/api/profile/resume"),
+  /** Resume bytes (base64) for attaching to application forms. */
+  resumeFile: async (): Promise<ResumeFile | null> => {
+    const res = await fetch("/api/profile/resume?content=1");
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Couldn't read the saved resume");
+    }
+    return (await res.json()) as ResumeFile;
+  },
+  uploadResume: (name: string, base64: string) =>
+    json<{ resume: ResumeInfo | null }>("/api/profile/resume", {
+      method: "PUT",
+      body: JSON.stringify({ name, base64 }),
+    }),
+  deleteResume: () =>
+    json<{ resume: ResumeInfo | null }>("/api/profile/resume", { method: "DELETE" }),
+  startApply: (
+    jobId: number,
+    opts: { visible?: boolean; placement?: ApplyWindowRect | null } = {},
+  ) =>
+    json<{ session: ApplySession }>(`/api/jobs/${jobId}/apply/session`, {
+      method: "POST",
+      body: JSON.stringify(opts),
+    }),
+  closeApply: (sid: string) =>
+    json<{ ok: boolean }>(`/api/apply/${sid}`, { method: "DELETE" }),
+  setApplyField: (sid: string, index: number, value: string | boolean) =>
+    json<{ session: ApplySession }>(`/api/apply/${sid}/field`, {
+      method: "POST",
+      body: JSON.stringify({ index, value }),
+    }),
+  focusApplyField: (sid: string, index: number) =>
+    json<{ session: ApplySession }>(`/api/apply/${sid}/focus`, {
+      method: "POST",
+      body: JSON.stringify({ index }),
+    }),
+  applyInput: (sid: string, event: ApplyInputEvent) =>
+    json<{ session: ApplySession }>(`/api/apply/${sid}/input`, {
+      method: "POST",
+      body: JSON.stringify(event),
+    }),
+  fillApplyFromProfile: (sid: string) =>
+    json<{ session: ApplySession; filled: number }>(
+      `/api/apply/${sid}/fill-profile`,
+      { method: "POST", body: "{}" },
+    ),
+  submitApply: (sid: string, body: { confirm: boolean; force?: boolean }) =>
+    json<{ session: ApplySession }>(`/api/apply/${sid}/submit`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
+
+export type ResumeInfo = {
+  name: string;
+  mime: string;
+  size: number;
+  updatedAt: string;
+};
+
+export type ResumeFile = ResumeInfo & { base64: string };
+
+export type ApplyFieldKind =
+  | "text"
+  | "email"
+  | "tel"
+  | "url"
+  | "number"
+  | "date"
+  | "month"
+  | "time"
+  | "password"
+  | "textarea"
+  | "select"
+  | "radio"
+  | "checkbox"
+  | "file";
+
+export type ApplyField = {
+  index: number;
+  kind: ApplyFieldKind;
+  label: string;
+  name: string;
+  required: boolean;
+  value: string | boolean;
+  options?: { value: string; label: string }[];
+  unsupported?: boolean;
+  rect?: { x: number; y: number; w: number; h: number };
+};
+
+export type ApplySubmitResult = {
+  outcome: "submitted" | "unconfirmed" | "blocked";
+  message: string;
+  missing?: string[];
+};
+
+export type ApplySession = {
+  id: string;
+  jobId: number | null;
+  url: string;
+  pageUrl: string;
+  title: string;
+  status: "loading" | "ready" | "no_form" | "error" | "submitted";
+  message: string | null;
+  fields: ApplyField[];
+  submitLabel: string | null;
+  viewport: { w: number; h: number };
+  capabilities: { screenshot: boolean; upload?: boolean };
+  /** True when the page is open in a real, visible browser window. */
+  visible: boolean;
+  /** True when the page is shown in the embedded in-app webview (Tauri). */
+  embedded?: boolean;
+  /** Set when a visible window was requested but couldn't be opened. */
+  notice: string | null;
+  submitResult: ApplySubmitResult | null;
+};
+
+/** Screen rectangle (CSS px, global screen coordinates) for the browser window. */
+export type ApplyWindowRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type ApplyInputEvent =
+  | { type: "click"; x: number; y: number }
+  | { type: "type"; text: string }
+  | { type: "key"; key: string }
+  | { type: "scroll"; dy: number };
+
+export type ApplyStreamEvent =
+  | { type: "state"; session: ApplySession }
+  | { type: "frame"; frame: string; width: number; height: number }
+  | { type: "error"; message: string };
+
+/** Stream page state + live frames for an apply session until aborted. */
+export async function streamApply(
+  sid: string,
+  onEvent: (ev: ApplyStreamEvent) => void,
+  signal?: AbortSignal,
+) {
+  const res = await fetch(`/api/apply/${sid}/stream`, { signal });
+  if (!res.ok || !res.body) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Apply stream failed to start");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+    for (const part of parts) {
+      const ev = parseApplySseChunk(part);
+      if (ev) onEvent(ev);
+    }
+  }
+}
+
+/** Parse one SSE block from the apply stream. */
+export function parseApplySseChunk(part: string): ApplyStreamEvent | null {
+  let event = "message";
+  let data = "";
+  for (const line of part.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    if (line.startsWith("data:")) data += line.slice(5).trim();
+  }
+  if (!data) return null;
+  try {
+    const parsed = JSON.parse(data);
+    if (event === "state") return { type: "state", session: parsed.session };
+    if (event === "frame") {
+      return {
+        type: "frame",
+        frame: parsed.frame,
+        width: parsed.width,
+        height: parsed.height,
+      };
+    }
+    if (event === "error") return { type: "error", message: parsed.message };
+  } catch {
+    /* ignore malformed chunk */
+  }
+  return null;
+}
 
 export type ScanFoundOffer = {
   company: string;

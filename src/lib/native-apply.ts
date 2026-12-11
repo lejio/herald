@@ -1,0 +1,599 @@
+/**
+ * Apply flow driven against the embedded Tauri webview (macOS WKWebView).
+ *
+ * The page lives in a native child webview owned by Rust (`apply_*` commands).
+ * Scan / fill / submit logic is the same self-contained page script used by the
+ * Node bridge (`shared/apply-core.mjs`), injected through the host's evaluate
+ * call so page CSP can't block it. Everything here must stay synchronous
+ * in-page: the host does not await Promises.
+ */
+
+import coreSource from "../../shared/apply-core.mjs?raw";
+import {
+  assertHttpUrl,
+  classifySubmitOutcome,
+  matchProfileValue,
+  type ScanResult,
+  type ScannedField,
+  type SubmitOutcome,
+} from "../../shared/apply-core.mjs";
+import type { ApplyField, ApplySession, ApplySubmitResult, UserProfile } from "../api";
+
+export type NativeBounds = { x: number; y: number; width: number; height: number };
+
+export type ResumeFile = { name: string; mime: string; base64: string };
+
+export type NativeDeps = {
+  invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  listen: <T = unknown>(event: string, cb: (payload: T) => void) => Promise<() => void>;
+  sleep: (ms: number) => Promise<void>;
+  getProfile: () => Promise<Partial<UserProfile>>;
+  /** Resume bytes for upload, or null when none is configured. */
+  getResume: () => Promise<ResumeFile | null>;
+};
+
+const MAX_FIELDS = 80;
+const FIELD_POLL_MS = 500;
+const FIELD_MAX_POLLS = 10;
+const LOAD_TIMEOUT_MS = 20_000;
+const SUBMIT_SETTLE_MS = 1500;
+const REFRESH_MS = 1500;
+
+export class NativeApplyError extends Error {
+  code: string;
+  constructor(message: string, code = "APPLY_ERROR") {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** True inside the Tauri app (the embedded webview is only available there). */
+export function isTauriApp(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+// ---------------------------------------------------------------------------
+// Script injection
+// ---------------------------------------------------------------------------
+
+const CORE_BODY = coreSource.replace(/^export /gm, "");
+
+const CORE_EXPORTS = [
+  "scanApplicationForm",
+  "findApplyEntry",
+  "readSubmitOutcome",
+  "applyFieldValue",
+  "focusFieldElement",
+  "clickElement",
+  "attachFile",
+] as const;
+
+type CoreFn = (typeof CORE_EXPORTS)[number];
+
+/**
+ * Build a self-contained script that runs one core function in the page and
+ * returns `JSON.stringify({ ok, v | e })`. The core is evaluated once per page
+ * load and cached on `window`.
+ */
+export function buildCallScript(fn: CoreFn, args: unknown[]): string {
+  return (
+    "(function(){try{" +
+    "var px=window.__pxApply||(window.__pxApply=(function(){" +
+    CORE_BODY +
+    "\nreturn {" +
+    CORE_EXPORTS.join(",") +
+    "};})());" +
+    `var v=px.${fn}.apply(null,${JSON.stringify(args)});` +
+    "return JSON.stringify({ok:true,v:v===undefined?null:v});" +
+    "}catch(e){return JSON.stringify({ok:false,e:String(e&&e.message||e)});}})()"
+  );
+}
+
+/** Decode the host's reply: the script's string result, JSON-encoded once more. */
+export function parseEvalResult<T>(raw: string): T {
+  if (!raw) {
+    throw new NativeApplyError("The page didn't respond (it may still be loading).", "NO_RESULT");
+  }
+  let inner: unknown;
+  try {
+    inner = JSON.parse(raw);
+  } catch {
+    throw new NativeApplyError("Unreadable response from the page.", "BAD_RESULT");
+  }
+  let parsed: { ok?: boolean; v?: T; e?: string };
+  try {
+    parsed = typeof inner === "string" ? JSON.parse(inner) : (inner as typeof parsed);
+  } catch {
+    throw new NativeApplyError("Unreadable response from the page.", "BAD_RESULT");
+  }
+  if (!parsed || parsed.ok !== true) {
+    throw new NativeApplyError(parsed?.e || "The page script failed.", "SCRIPT_FAILED");
+  }
+  return parsed.v as T;
+}
+
+// ---------------------------------------------------------------------------
+// Controller
+// ---------------------------------------------------------------------------
+
+type Listener = (session: ApplySession) => void;
+
+type PageLoad = { url: string; finished: boolean };
+
+export function defaultNativeDeps(
+  extras: Pick<NativeDeps, "getProfile" | "getResume">,
+): NativeDeps {
+  return {
+    invoke: async (cmd, args) => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke(cmd, args) as never;
+    },
+    listen: async (event, cb) => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen(event, (e) => cb(e.payload as never));
+    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    ...extras,
+  };
+}
+
+const sel = (index: number) => `[data-px-field="${Number(index)}"]`;
+
+export function createNativeApply(deps: NativeDeps) {
+  type State = {
+    id: string;
+    jobId: number | null;
+    url: string;
+    pageUrl: string;
+    title: string;
+    status: ApplySession["status"];
+    message: string | null;
+    fields: ApplyField[];
+    submitLabel: string | null;
+    viewport: { w: number; h: number };
+    submitResult: ApplySubmitResult | null;
+  };
+
+  let counter = 0;
+  /** Token of the webview this controller opened (guards against closing a newer one). */
+  let viewToken: number | null = null;
+  let s: State | null = null;
+  let chain: Promise<unknown> = Promise.resolve();
+  let finishedLoads = 0;
+  let unlisten: (() => void) | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let lastPublished = "";
+  const listeners = new Set<Listener>();
+
+  function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = chain.then(fn);
+    chain = run.catch(() => {});
+    return run;
+  }
+
+  function need(): State {
+    if (!s) throw new NativeApplyError("Apply session not found or expired", "APPLY_GONE");
+    return s;
+  }
+
+  function toApplyField(f: ScannedField): ApplyField {
+    return {
+      index: f.index,
+      kind: f.kind as ApplyField["kind"],
+      label: f.label,
+      name: f.name,
+      required: f.required,
+      value: f.value,
+      options: f.options,
+      // Files can be attached from the saved resume here; passwords never.
+      unsupported: f.kind === "password",
+      rect: f.rect,
+    };
+  }
+
+  function publicState(st: State): ApplySession {
+    return {
+      id: st.id,
+      jobId: st.jobId,
+      url: st.url,
+      pageUrl: st.pageUrl,
+      title: st.title,
+      status: st.status,
+      message: st.message,
+      fields: st.fields,
+      submitLabel: st.submitLabel,
+      viewport: st.viewport,
+      capabilities: { screenshot: false, upload: true },
+      visible: false,
+      embedded: true,
+      notice: null,
+      submitResult: st.submitResult,
+    };
+  }
+
+  async function evalCore<T>(fn: CoreFn, ...args: unknown[]): Promise<T> {
+    const raw = await deps.invoke<string>("apply_eval", {
+      script: buildCallScript(fn, args),
+    });
+    return parseEvalResult<T>(raw);
+  }
+
+  async function rescan(st: State): Promise<ScanResult> {
+    const scan = await evalCore<ScanResult>("scanApplicationForm", MAX_FIELDS);
+    st.fields = scan.fields.map(toApplyField);
+    st.submitLabel = scan.submit;
+    st.title = scan.title;
+    st.pageUrl = scan.url;
+    st.viewport = scan.viewport;
+    return scan;
+  }
+
+  const fillable = (fields: ApplyField[]) =>
+    fields.filter((f) => f.kind !== "file" && f.kind !== "password");
+
+  async function waitForForm(st: State): Promise<boolean> {
+    for (let i = 0; i < FIELD_MAX_POLLS; i++) {
+      try {
+        await rescan(st);
+      } catch {
+        /* page navigating */
+      }
+      if (fillable(st.fields).length >= 2) return true;
+      await deps.sleep(FIELD_POLL_MS);
+    }
+    return fillable(st.fields).length >= 1;
+  }
+
+  /** Wait until another page load finishes (or the timeout passes). */
+  async function waitForLoad(previous: number, timeoutMs = LOAD_TIMEOUT_MS) {
+    const step = 100;
+    for (let waited = 0; waited < timeoutMs; waited += step) {
+      if (finishedLoads > previous) return;
+      await deps.sleep(step);
+    }
+  }
+
+  async function navigate(url: string) {
+    const before = finishedLoads;
+    await deps.invoke("apply_navigate", { url });
+    await waitForLoad(before);
+  }
+
+  async function reachForm(st: State) {
+    if (!(await waitForForm(st))) {
+      let entry = { frameSrc: null as string | null, href: null as string | null, hasControl: false };
+      try {
+        entry = await evalCore("findApplyEntry");
+      } catch {
+        /* ignore */
+      }
+      try {
+        if (entry.frameSrc && /^https?:/i.test(entry.frameSrc)) {
+          await navigate(entry.frameSrc);
+        } else if (entry.href && /^https?:/i.test(entry.href)) {
+          await navigate(entry.href);
+        } else if (entry.hasControl) {
+          await evalCore("clickElement", "[data-px-apply]");
+          await waitForLoad(finishedLoads, 3000);
+        }
+      } catch {
+        /* fall through to the scan below */
+      }
+      if (!(await waitForForm(st))) {
+        st.status = "no_form";
+        st.message =
+          "Couldn't find the application form automatically. Open the original posting to apply.";
+      }
+    }
+  }
+
+  function emit(force = false) {
+    if (!s) return;
+    const state = publicState(s);
+    const hash = JSON.stringify(state);
+    if (!force && hash === lastPublished) return;
+    lastPublished = hash;
+    for (const cb of listeners) cb(state);
+  }
+
+  function stopTimers() {
+    if (timer) clearInterval(timer);
+    timer = null;
+    unlisten?.();
+    unlisten = null;
+  }
+
+  async function close(): Promise<boolean> {
+    const had = s != null;
+    s = null;
+    stopTimers();
+    try {
+      await chain;
+    } catch {
+      /* ignore */
+    }
+    const token = viewToken;
+    viewToken = null;
+    if (token != null) await deps.invoke("apply_close", { token }).catch(() => {});
+    return had;
+  }
+
+  async function start(p: {
+    jobId?: number | null;
+    url: string;
+    bounds: NativeBounds;
+  }): Promise<ApplySession> {
+    let url: string;
+    try {
+      url = assertHttpUrl(p.url);
+    } catch (err) {
+      throw new NativeApplyError(
+        err instanceof Error ? err.message : String(err),
+        "BAD_URL",
+      );
+    }
+    await close();
+    finishedLoads = 0;
+    lastPublished = "";
+
+    const st: State = {
+      id: `native-${++counter}`,
+      jobId: p.jobId ?? null,
+      url,
+      pageUrl: url,
+      title: "",
+      status: "loading",
+      message: null,
+      fields: [],
+      submitLabel: null,
+      viewport: { w: 1280, h: 720 },
+      submitResult: null,
+    };
+    s = st;
+
+    unlisten = await deps.listen<PageLoad>("apply://page-load", (ev) => {
+      if (!ev?.finished) return;
+      finishedLoads += 1;
+      // Pick up whatever the user navigated to or filled in themselves.
+      if (s === st) void refresh().catch(() => {});
+    });
+
+    try {
+      viewToken = await deps.invoke<number>("apply_open", { url, bounds: p.bounds });
+    } catch (err) {
+      if (s === st) s = null;
+      stopTimers();
+      throw new NativeApplyError(
+        typeof err === "string" ? err : err instanceof Error ? err.message : String(err),
+        "APPLY_START_FAILED",
+      );
+    }
+    if (s !== st) {
+      // Closed (e.g. the panel unmounted) while the view was opening.
+      const token = viewToken;
+      viewToken = null;
+      if (token != null) await deps.invoke("apply_close", { token }).catch(() => {});
+      throw new NativeApplyError("Apply session was closed", "APPLY_GONE");
+    }
+
+    try {
+      await enqueue(async () => {
+        await waitForLoad(0);
+        await reachForm(st);
+        if (st.status === "loading") st.status = "ready";
+      });
+    } catch (err) {
+      await close();
+      throw new NativeApplyError(
+        err instanceof Error ? err.message : String(err),
+        "APPLY_START_FAILED",
+      );
+    }
+
+    // Keep the field list in sync with edits made directly in the page.
+    timer = setInterval(() => {
+      void refresh().catch(() => {});
+    }, REFRESH_MS);
+
+    return publicState(st);
+  }
+
+  /** Re-scan the page unless an operation is in flight. */
+  let refreshing = false;
+  async function refresh(): Promise<ApplySession> {
+    const st = need();
+    if (refreshing) return publicState(st);
+    refreshing = true;
+    try {
+      return await enqueue(async () => {
+        if (s !== st) return publicState(st);
+        try {
+          await rescan(st);
+          if (st.status === "no_form" && fillable(st.fields).length >= 1) {
+            st.status = "ready";
+            st.message = null;
+          }
+        } catch {
+          /* keep last known fields */
+        }
+        emit();
+        return publicState(st);
+      });
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  function fieldAt(st: State, index: number): ApplyField {
+    const f = st.fields.find((x) => x.index === Number(index));
+    if (!f) throw new NativeApplyError("Unknown field", "BAD_FIELD");
+    return f;
+  }
+
+  async function applyValue(f: ApplyField, value: string | boolean) {
+    if (f.kind === "password") {
+      throw new NativeApplyError("Password fields can't be filled here.", "UNSUPPORTED");
+    }
+    if (f.kind === "file") {
+      throw new NativeApplyError("Use Upload resume for file fields.", "UNSUPPORTED");
+    }
+    if ((f.kind === "select" || f.kind === "radio") && !f.options?.some((o) => o.value === String(value ?? ""))) {
+      throw new NativeApplyError("That option isn't available", "BAD_OPTION");
+    }
+    const res = await evalCore<{ ok: boolean; reason?: string }>(
+      "applyFieldValue",
+      sel(f.index),
+      f.kind,
+      value,
+    );
+    if (!res.ok) {
+      throw new NativeApplyError(
+        `Couldn't fill “${f.label || f.name || "field"}”${res.reason ? ` (${res.reason})` : ""}.`,
+        "FILL_FAILED",
+      );
+    }
+  }
+
+  async function setField(index: number, value: string | boolean): Promise<ApplySession> {
+    const st = need();
+    return enqueue(async () => {
+      await applyValue(fieldAt(st, index), value);
+      await rescan(st);
+      emit();
+      return publicState(st);
+    });
+  }
+
+  async function focusField(index: number): Promise<ApplySession> {
+    const st = need();
+    return enqueue(async () => {
+      fieldAt(st, index);
+      await evalCore("focusFieldElement", sel(index));
+      await rescan(st);
+      emit();
+      return publicState(st);
+    });
+  }
+
+  /** Fill empty text-like fields from the saved profile. Never overwrites. */
+  async function fillFromProfile(): Promise<ApplySession & { filled: number }> {
+    const st = need();
+    const profile = (await deps.getProfile()) as Record<string, string>;
+    return enqueue(async () => {
+      let filled = 0;
+      for (const f of st.fields) {
+        if (f.value) continue;
+        const v = matchProfileValue(f, profile);
+        if (!v) continue;
+        await applyValue(f, v);
+        filled += 1;
+      }
+      await rescan(st);
+      emit();
+      return { ...publicState(st), filled };
+    });
+  }
+
+  /** Attach the saved resume to a file field. */
+  async function uploadResume(index: number): Promise<ApplySession> {
+    const st = need();
+    const resume = await deps.getResume();
+    if (!resume) {
+      throw new NativeApplyError(
+        "No resume is set. Add one in Settings first.",
+        "NO_RESUME",
+      );
+    }
+    return enqueue(async () => {
+      const f = fieldAt(st, index);
+      if (f.kind !== "file") {
+        throw new NativeApplyError("That isn't a file field", "BAD_FIELD");
+      }
+      const res = await evalCore<{ ok: boolean; reason?: string; method?: string }>(
+        "attachFile",
+        sel(index),
+        resume.name,
+        resume.mime,
+        resume.base64,
+      );
+      if (!res.ok) {
+        throw new NativeApplyError(
+          `The page didn't accept the file${res.reason ? ` (${res.reason})` : ""}. Attach it in the page instead.`,
+          "UPLOAD_FAILED",
+        );
+      }
+      await deps.sleep(400);
+      await rescan(st);
+      emit();
+      return publicState(st);
+    });
+  }
+
+  /**
+   * Click the submit control. Requires `confirm === true`.
+   */
+  async function submit(opts: { confirm?: boolean; force?: boolean } = {}): Promise<ApplySession> {
+    if (opts.confirm !== true) {
+      throw new NativeApplyError("Submitting requires explicit confirmation", "CONFIRM_REQUIRED");
+    }
+    const st = need();
+    return enqueue(async () => {
+      await rescan(st);
+      if (!st.submitLabel) {
+        throw new NativeApplyError("Couldn't find a submit button on this page", "NO_SUBMIT");
+      }
+      const missing = st.fields
+        .filter((f) => f.required && !f.value)
+        .map((f) => f.label || f.name || "field");
+      if (missing.length && !opts.force) {
+        st.submitResult = {
+          outcome: "blocked",
+          message: `Fill the required fields first: ${missing.slice(0, 6).join(", ")}`,
+          missing,
+        };
+        emit();
+        return publicState(st);
+      }
+      const before = st.pageUrl;
+      await evalCore("clickElement", "[data-px-submit]");
+      await deps.sleep(SUBMIT_SETTLE_MS);
+      let outcome: SubmitOutcome;
+      try {
+        outcome = await evalCore<SubmitOutcome>("readSubmitOutcome");
+      } catch {
+        outcome = { url: before, text: "", invalid: [] };
+      }
+      st.submitResult = classifySubmitOutcome({ before, outcome });
+      if (st.submitResult.outcome === "submitted") st.status = "submitted";
+      try {
+        await rescan(st);
+      } catch {
+        /* page navigated away */
+      }
+      emit(true);
+      return publicState(st);
+    });
+  }
+
+  return {
+    start,
+    close,
+    refresh,
+    setField,
+    focusField,
+    fillFromProfile,
+    uploadResume,
+    submit,
+    subscribe(cb: Listener) {
+      listeners.add(cb);
+      return () => {
+        listeners.delete(cb);
+      };
+    },
+    setBounds: (bounds: NativeBounds) => deps.invoke("apply_set_bounds", { bounds }),
+    setVisible: (visible: boolean) => deps.invoke("apply_set_visible", { visible }),
+    hasSession: () => s != null,
+  };
+}
+
+export type NativeApply = ReturnType<typeof createNativeApply>;
