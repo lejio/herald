@@ -3,6 +3,8 @@ import type { ApplyField, ApplySession, InboxJob } from "@/api";
 import { boundsFromRect, useEmbeddedView } from "@/hooks/useEmbeddedView";
 import { createApplyDriver, type ApplyDriver } from "@/lib/apply-driver";
 import { currentPlacement } from "@/lib/apply-window";
+import type { ApplyBridge } from "@/lib/assistant-tools";
+import { fieldStableKey, isResumeLabel } from "../../../shared/apply-core.mjs";
 
 const VISIBLE_PREF_KEY = "px.applyVisibleBrowser";
 
@@ -154,6 +156,8 @@ export function useApplySession(
   useEmbeddedView(placeholderRef, driver, embedded && session != null);
 
   const fields = session?.fields ?? [];
+  const fillIssues = session?.fillIssues ?? [];
+  const canUpload = session?.capabilities?.upload === true;
   const navigable = useMemo(() => fields.filter(isNavigable), [fields]);
   const missingRequired = useMemo(
     () => fields.filter((f) => f.required && !hasValue(f) && isNavigable(f)),
@@ -255,6 +259,123 @@ export function useApplySession(
     [sid, guarded, run, driver, apply],
   );
 
+  /** Write a map of planned answers onto empty fields (and optional resume uploads). */
+  const applyPlannedAnswers = useCallback(
+    async (
+      answers: Record<string, { value: string; needs_confirmation?: boolean }>,
+      opts: { cvId?: string; attachResume?: boolean } = {},
+    ) => {
+      if (!sid) throw new Error("The application page isn't open yet.");
+      let filled = 0;
+      const skipped: string[] = [];
+      // Resolve once by stable key — setField rescans and reshuffles indices.
+      const snapshot = sessionRef.current?.fields ?? [];
+      const jobs = Object.entries(answers).flatMap(([key, item]) => {
+        const index = Number(key);
+        const f = snapshot.find((x) => x.index === index);
+        if (!f || f.kind === "file" || f.kind === "password" || f.unsupported) return [];
+        const raw = item?.value;
+        if (raw == null || String(raw).trim() === "") return [];
+        return [
+          {
+            stable: fieldStableKey(f),
+            label: f.label || f.name || String(index),
+            kind: f.kind,
+            raw: String(raw),
+          },
+        ];
+      });
+      await guarded(async () => {
+        for (const job of jobs) {
+          const f = (sessionRef.current?.fields ?? []).find((x) => fieldStableKey(x) === job.stable);
+          if (!f) {
+            skipped.push(`${job.label}: field gone after form update`);
+            continue;
+          }
+          if (hasValue(f)) {
+            skipped.push(job.label);
+            continue;
+          }
+          const value =
+            job.kind === "checkbox"
+              ? /^(true|yes|1|on|checked)$/i.test(job.raw)
+              : job.raw;
+          try {
+            apply(await run(() => driver.setField(sid, f.index, value)));
+            filled += 1;
+          } catch (err) {
+            skipped.push(`${job.label}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+        if (opts.attachResume !== false) {
+          const resumeField = (sessionRef.current?.fields ?? []).find(
+            (f) =>
+              f.kind === "file" &&
+              !hasValue(f) &&
+              !f.unsupported &&
+              isResumeLabel(f.label || f.name),
+          );
+          if (resumeField && sessionRef.current?.capabilities?.upload) {
+            try {
+              apply(await run(() => driver.uploadResume(sid, resumeField.index, opts.cvId)));
+              filled += 1;
+            } catch {
+              /* leave for manual attach */
+            }
+          }
+        }
+        setInfo(
+          filled
+            ? `Applied ${filled} drafted answer${filled === 1 ? "" : "s"}.`
+            : "No drafted answers could be applied.",
+        );
+      });
+      return { filled, skipped };
+    },
+    [sid, guarded, run, driver, apply],
+  );
+
+  // Awaitable operations for the AI assistant. They share the same serialized
+  // queue as the rail so the two never interleave on the page.
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const assistantBridge = useMemo<ApplyBridge>(() => {
+    const need = () => {
+      const id = sessionRef.current?.id;
+      if (!id) throw new Error("The application page isn't open yet.");
+      return id;
+    };
+    const take = (next: ApplySession) => {
+      sessionRef.current = next;
+      setSession(next);
+      return next;
+    };
+    return {
+      jobId,
+      fields: () => sessionRef.current?.fields ?? [],
+      setField: async (index, value) => {
+        const id = need();
+        const res = await run(() => driver.setField(id, index, value));
+        return take(res.session).fields;
+      },
+      attachCv: async (index, cvId) => {
+        const id = need();
+        take((await run(() => driver.uploadResume(id, index, cvId))).session);
+      },
+      autofill: async () => {
+        const id = need();
+        const res = await run(() => driver.fillFromProfile(id));
+        take(res.session);
+        return res.filled;
+      },
+      focus: async (index) => {
+        const id = need();
+        setCurrent(index);
+        take((await run(() => driver.focusField(id, index))).session);
+      },
+    };
+  }, [jobId, run, driver]);
+
   const sendInput = useCallback(
     (ev: Parameters<ApplyDriver["input"]>[1], after?: () => void) => {
       if (!sid) return;
@@ -292,6 +413,8 @@ export function useApplySession(
     setVisible,
     placement,
     fields,
+    fillIssues,
+    canUpload,
     navigable,
     missingRequired,
     position,
@@ -302,7 +425,9 @@ export function useApplySession(
     fillFromProfile,
     submit,
     attachCv,
+    applyPlannedAnswers,
     sendInput,
+    assistantBridge,
   };
 }
 

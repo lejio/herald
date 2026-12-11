@@ -13,8 +13,9 @@ import {
   Send,
   Sparkles,
   TriangleAlert,
+  Wand2,
 } from "lucide-react";
-import type { ApplyField, CvInfo, InboxJob, UserProfile } from "@/api";
+import { api, type ApplyField, type CvInfo, type InboxJob, type UserProfile } from "@/api";
 import { FieldControl } from "@/components/apply/FieldControl";
 import { CvDropzone } from "@/components/profile/CvLibrary";
 import { Button } from "@/components/ui/button";
@@ -55,18 +56,34 @@ function ProgressBar({ done, total }: { done: number; total: number }) {
   );
 }
 
+function cvOption(c: CvInfo) {
+  return (
+    <option key={c.id} value={c.id}>
+      {c.label}
+      {c.isDefault ? " (default)" : ""}
+    </option>
+  );
+}
+
+type PlannedMap = Record<string, { value: string; needs_confirmation?: boolean }>;
+
 export function ApplyRail(props: ApplyRailProps) {
   const { job, state, profile, cvs, cvId, onCvChange, onCvsChange, confirming, setConfirming } = props;
   const {
-    session, starting, error, info, busy, current, fields, navigable, missingRequired, position,
-    step, goTo, fillFromProfile, submit, attachCv,
+    session, starting, error, info, busy, current, fields, fillIssues, canUpload, navigable,
+    missingRequired, position, step, goTo, fillFromProfile, submit, attachCv, applyPlannedAnswers,
+    setDrafts, setInfo, setError,
   } = state;
   const [listOpen, setListOpen] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const [planned, setPlanned] = useState<PlannedMap | null>(null);
+  const [confirmNeeded, setConfirmNeeded] = useState<Set<number>>(new Set());
 
   const cv = cvs?.find((c) => c.id === cvId) ?? cvs?.find((c) => c.isDefault) ?? cvs?.[0];
   const currentField: ApplyField | undefined = fields.find((f) => f.index === current);
   const result = session?.submitResult ?? null;
   const submitted = session?.status === "submitted";
+  const cvsLoading = cvs === null;
 
   const requiredAll = fields.filter((f) => f.required && !f.unsupported);
   const requiredDone = requiredAll.filter(hasValue).length;
@@ -83,6 +100,73 @@ export function ApplyRail(props: ApplyRailProps) {
     currentField && (currentField.kind === "textarea" || currentField.kind === "text") && answers.length > 0;
 
   const noForm = session?.status === "no_form" || session?.status === "error";
+
+  const draftAnswers = async () => {
+    if (!job.id) return;
+    setPlanning(true);
+    setError(null);
+    try {
+      const res = await api.planApplyAnswers({
+        jobId: job.id,
+        cvId: cv?.id,
+        fields: fields.map((f) => ({
+          index: f.index,
+          kind: f.kind,
+          label: f.label || f.name,
+          required: f.required,
+          options: f.options,
+          value: f.value,
+          filled: hasValue(f),
+          combobox: f.combobox,
+        })),
+      });
+      setPlanned(res.answers);
+      const needs = new Set<number>();
+      for (const [k, v] of Object.entries(res.answers)) {
+        if (v.needs_confirmation) needs.add(Number(k));
+      }
+      setConfirmNeeded(needs);
+      // Prefill rail drafts for text fields so the user can edit before Apply.
+      setDrafts((d) => {
+        const next = { ...d };
+        for (const [k, v] of Object.entries(res.answers)) {
+          const f = fields.find((x) => x.index === Number(k));
+          if (!f || f.kind === "checkbox" || f.kind === "radio" || f.kind === "select") continue;
+          next[Number(k)] = v.value;
+        }
+        return next;
+      });
+      const n = Object.keys(res.answers).length;
+      setInfo(
+        n
+          ? `Drafted ${n} answer${n === 1 ? "" : "s"}. Review, then Apply drafts.`
+          : "Nothing to draft for the empty fields.",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPlanning(false);
+    }
+  };
+
+  const applyDrafts = () => {
+    if (!planned) return;
+    // Merge any in-progress text edits from the rail drafts map.
+    const merged: PlannedMap = { ...planned };
+    for (const [k, v] of Object.entries(merged)) {
+      const idx = Number(k);
+      const f = fields.find((x) => x.index === idx);
+      if (!f) continue;
+      const draft = state.drafts[idx];
+      if (draft != null && f.kind !== "checkbox" && f.kind !== "radio" && f.kind !== "select") {
+        merged[k] = { ...v, value: draft };
+      }
+    }
+    void applyPlannedAnswers(merged, { cvId: cv?.id }).then(() => {
+      setPlanned(null);
+      setConfirmNeeded(new Set());
+    });
+  };
 
   if (submitted || (result && result.outcome !== "blocked")) {
     return <SuccessCard {...props} />;
@@ -162,41 +246,131 @@ export function ApplyRail(props: ApplyRailProps) {
                       : "Fills empty fields it recognizes. Never overwrites."}
                   </p>
                 </div>
-                <Button size="sm" onClick={fillFromProfile} disabled={busy}>
+                <Button size="sm" onClick={fillFromProfile} disabled={busy || planning}>
                   Fill
                 </Button>
               </div>
             </div>
 
-            <div className="rounded-2xl border border-border bg-card p-3.5" data-tour="apply-cv">
-              <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <FileText className="size-4 text-muted-foreground" /> CV to attach
+            <div className="rounded-2xl border border-border bg-card p-3.5" data-tour="apply-draft">
+              <div className="flex items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+                  <Wand2 className="size-[18px]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">Draft answers</p>
+                  <p className="text-xs text-muted-foreground">
+                    Uses your profile, selected CV text, and this job&apos;s details. You review before anything is written.
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => void draftAnswers()} disabled={busy || planning}>
+                  {planning ? <Loader2 className="animate-spin" /> : null}
+                  Draft
+                </Button>
               </div>
-              {cvs && cvs.length > 0 ? (
-                <select
-                  aria-label="CV to attach"
-                  className={selectClass}
-                  value={cv?.id ?? ""}
-                  onChange={(e) => onCvChange(e.target.value)}
-                >
-                  {cvs.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                      {c.isDefault ? " (default)" : ""}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <CvDropzone
-                  compact
-                  label="Add a CV to attach"
-                  onUploaded={(_c, all) => {
-                    onCvsChange(all);
-                    if (all[0]) onCvChange(all[0].id);
-                  }}
-                />
-              )}
+              {planned && Object.keys(planned).length > 0 ? (
+                <div className="mt-3 space-y-2 border-t border-border pt-3">
+                  <p className="text-xs text-muted-foreground">
+                    {Object.keys(planned).length} drafted
+                    {confirmNeeded.size ? ` · ${confirmNeeded.size} need a look` : ""}
+                  </p>
+                  <ul className="max-h-40 space-y-1 overflow-y-auto text-xs">
+                    {Object.entries(planned).map(([k, v]) => {
+                      const f = fields.find((x) => x.index === Number(k));
+                      return (
+                        <li key={k} className="flex gap-2">
+                          <button
+                            type="button"
+                            className="min-w-0 flex-1 truncate text-left hover:underline"
+                            onClick={() => goTo(Number(k))}
+                          >
+                            <span className="font-medium">{f?.label || k}</span>
+                            {v.needs_confirmation ? (
+                              <span className="ml-1 text-amber-700 dark:text-amber-400">needs confirm</span>
+                            ) : null}
+                            <span className="mt-0.5 block truncate text-muted-foreground">{v.value}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={applyDrafts} disabled={busy || planning}>
+                      Apply drafts
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setPlanned(null);
+                        setConfirmNeeded(new Set());
+                      }}
+                    >
+                      Discard
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
+
+            {canUpload ? (
+              <div className="rounded-2xl border border-border bg-card p-3.5" data-tour="apply-cv">
+                <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                  <FileText className="size-4 text-muted-foreground" /> CV to attach
+                </div>
+                {cvsLoading ? (
+                  <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" /> Loading CVs…
+                  </p>
+                ) : cvs && cvs.length > 0 ? (
+                  <select
+                    aria-label="CV to attach"
+                    className={selectClass}
+                    value={cv?.id ?? ""}
+                    onChange={(e) => onCvChange(e.target.value)}
+                  >
+                    {cvs.some((c) => c.favourite) && cvs.some((c) => !c.favourite) ? (
+                      <>
+                        <optgroup label="Favourites">
+                          {cvs.filter((c) => c.favourite).map((c) => cvOption(c))}
+                        </optgroup>
+                        <optgroup label="Other CVs">
+                          {cvs.filter((c) => !c.favourite).map((c) => cvOption(c))}
+                        </optgroup>
+                      </>
+                    ) : (
+                      cvs.map((c) => cvOption(c))
+                    )}
+                  </select>
+                ) : (
+                  <CvDropzone
+                    compact
+                    label="Add a CV to attach"
+                    onUploaded={(c, all) => {
+                      onCvsChange(all);
+                      onCvChange(c.id);
+                    }}
+                  />
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground" data-tour="apply-cv">
+                Attach your CV in the browser window for this session.
+              </p>
+            )}
+
+            {fillIssues.length > 0 ? (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm" role="status">
+                <p className="flex items-center gap-1.5 font-medium">
+                  <TriangleAlert className="size-4" /> Check these fields
+                </p>
+                <ul className="mt-1 list-inside list-disc text-xs text-muted-foreground">
+                  {fillIssues.slice(0, 8).map((issue, i) => (
+                    <li key={`${issue.code}-${issue.field}-${i}`}>{issue.message}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             {currentField ? (
               <motion.div
@@ -250,6 +424,7 @@ export function ApplyRail(props: ApplyRailProps) {
                   state={state}
                   id={`apply-input-${currentField.index}`}
                   cvLabel={cv?.label}
+                  draftHighlight={confirmNeeded.has(currentField.index)}
                   onAttach={(f) => attachCv(f, cv?.id, cv?.label)}
                 />
                 {showAnswers ? (

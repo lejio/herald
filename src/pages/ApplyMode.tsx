@@ -13,29 +13,48 @@ import { api, type InboxJob, type UserProfile } from "@/api";
 import { ApplyRail } from "@/components/apply/ApplyRail";
 import { BridgeStage } from "@/components/apply/BridgeStage";
 import { useApplySession } from "@/components/apply/useApplySession";
+import { useAssistantOptional } from "@/components/assistant/AssistantProvider";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { useCvs } from "@/components/profile/CvLibrary";
 import { Button } from "@/components/ui/button";
 import { isTauriApp } from "@/lib/native-apply";
+import { useDataChanged } from "@/lib/data-events";
 import { useTours } from "@/lib/tours";
 import { cn } from "@/lib/utils";
 
+const RAIL_RATIO_KEY = "px.applyRailRatio";
+/** Legacy pixel width; migrated into a ratio once. */
 const RAIL_WIDTH_KEY = "px.applyRailWidth";
 const RAIL_COLLAPSED_KEY = "px.applyRailCollapsed";
 const RAIL_MIN = 320;
-const RAIL_MAX = 620;
-const RAIL_DEFAULT = 390;
+/** Drag handle between the page and the assist rail (`w-1.5`). */
+const RAIL_GUTTER = 6;
 /** Keep at least this much room for the page itself. */
 const STAGE_MIN = 420;
+/** Fraction of the stage row claimed by the assist rail. */
+const RAIL_RATIO_DEFAULT = 0.32;
+const RAIL_RATIO_MIN = 0.18;
+const RAIL_RATIO_MAX = 0.48;
+const RAIL_RATIO_STEP = 0.02;
 
-function readRailWidth(): number {
+function clampRailRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return RAIL_RATIO_DEFAULT;
+  return Math.min(RAIL_RATIO_MAX, Math.max(RAIL_RATIO_MIN, ratio));
+}
+
+function readRailRatio(): number {
   try {
-    const n = Number(localStorage.getItem(RAIL_WIDTH_KEY));
-    if (Number.isFinite(n) && n >= RAIL_MIN && n <= RAIL_MAX) return n;
+    const stored = Number(localStorage.getItem(RAIL_RATIO_KEY));
+    if (Number.isFinite(stored) && stored > 0 && stored < 1) return clampRailRatio(stored);
+    // Migrate the old fixed-pixel preference into a ratio of a typical window.
+    const legacy = Number(localStorage.getItem(RAIL_WIDTH_KEY));
+    if (Number.isFinite(legacy) && legacy >= RAIL_MIN) {
+      return clampRailRatio(legacy / 1280);
+    }
   } catch {
     /* storage unavailable */
   }
-  return RAIL_DEFAULT;
+  return RAIL_RATIO_DEFAULT;
 }
 
 function readCollapsed(): boolean {
@@ -193,6 +212,12 @@ function Workspace({
   const stageRef = useRef<HTMLDivElement>(null);
   const placeholderRef = useRef<HTMLDivElement>(null);
   const state = useApplySession(job, placeholderRef);
+  const assistant = useAssistantOptional();
+  const bridgeRef = useRef(state.assistantBridge);
+  bridgeRef.current = state.assistantBridge;
+  const registerApply = assistant?.registerApply;
+  // Let the AI assistant read and fill the form that's open here.
+  useEffect(() => registerApply?.(() => bridgeRef.current), [registerApply]);
   const { cvs, setCvs } = useCvs();
   const [cvId, setCvId] = useState<string | undefined>(undefined);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -200,7 +225,7 @@ function Workspace({
   const [marked, setMarked] = useState(false);
   const [markBusy, setMarkBusy] = useState(false);
   const [markError, setMarkError] = useState<string | null>(null);
-  const [railWidth, setRailWidth] = useState(readRailWidth);
+  const [railRatio, setRailRatio] = useState(readRailRatio);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [dragging, setDragging] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -226,6 +251,14 @@ function Workspace({
       cancelled = true;
     };
   }, []);
+
+  // Keep the autofill hints current when the assistant updates the profile.
+  useDataChanged("profile", () => {
+    api
+      .profile()
+      .then((s) => setProfile(s.profile))
+      .catch(() => {});
+  });
 
   const { session } = state;
   const hasForm = (session?.fields.length ?? 0) > 0;
@@ -269,17 +302,21 @@ function Workspace({
     });
   }
 
-  function clampWidth(w: number): number {
-    const total = stageRef.current?.getBoundingClientRect().width ?? window.innerWidth;
-    return Math.round(Math.min(RAIL_MAX, Math.max(RAIL_MIN, Math.min(w, total - STAGE_MIN))));
-  }
-
-  function persistWidth(w: number) {
+  function persistRatio(ratio: number) {
     try {
-      localStorage.setItem(RAIL_WIDTH_KEY, String(w));
+      localStorage.setItem(RAIL_RATIO_KEY, String(ratio));
     } catch {
       /* ignore */
     }
+  }
+
+  function ratioFromPointer(clientX: number): number {
+    const rect = stageRef.current?.getBoundingClientRect();
+    const total = rect?.width ?? window.innerWidth;
+    const usable = total - RAIL_GUTTER;
+    if (usable <= 0) return railRatio;
+    const railPx = (rect?.right ?? window.innerWidth) - clientX;
+    return clampRailRatio(railPx / usable);
   }
 
   function onDragStart(e: React.PointerEvent<HTMLDivElement>) {
@@ -287,17 +324,17 @@ function Workspace({
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
     setDragging(true);
-    const right = stageRef.current?.getBoundingClientRect().right ?? window.innerWidth;
-    const move = (ev: PointerEvent) => setRailWidth(clampWidth(right - ev.clientX));
+    const move = (ev: PointerEvent) => setRailRatio(ratioFromPointer(ev.clientX));
     const up = (ev: PointerEvent) => {
       el.releasePointerCapture(ev.pointerId);
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
       setDragging(false);
-      setRailWidth((w) => {
-        persistWidth(w);
-        return w;
+      setRailRatio((r) => {
+        const next = clampRailRatio(r);
+        persistRatio(next);
+        return next;
       });
     };
     el.addEventListener("pointermove", move);
@@ -308,9 +345,11 @@ function Workspace({
   function onDragKey(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
-    const next = clampWidth(railWidth + (e.key === "ArrowLeft" ? 24 : -24));
-    setRailWidth(next);
-    persistWidth(next);
+    const next = clampRailRatio(
+      railRatio + (e.key === "ArrowLeft" ? RAIL_RATIO_STEP : -RAIL_RATIO_STEP),
+    );
+    setRailRatio(next);
+    persistRatio(next);
   }
 
   async function markApplied(force = false) {
@@ -347,10 +386,12 @@ function Workspace({
           ? 1
           : 2;
 
-  const railVisible = !collapsed;
+  // The assistant sits over the rail, so keep the rail open while it's in use.
+  const assistantOpen = assistant?.open ?? false;
+  const railVisible = !collapsed || assistantOpen;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="apply-mode">
+    <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="apply-mode">
       <header
         className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card/70 px-3 backdrop-blur"
         data-tour="apply-topbar"
@@ -405,9 +446,19 @@ function Workspace({
         </div>
       ) : null}
 
-      <div ref={stageRef} className="flex min-h-0 flex-1">
+      <div
+        ref={stageRef}
+        className="grid min-h-0 flex-1 overflow-hidden"
+        style={{
+          // fr weights keep the stage/rail ratio as the window resizes;
+          // minmax floors protect each pane when the window is narrow.
+          gridTemplateColumns: railVisible
+            ? `minmax(${STAGE_MIN}px, ${1 - railRatio}fr) ${RAIL_GUTTER}px minmax(${RAIL_MIN}px, ${railRatio}fr)`
+            : "minmax(0, 1fr)",
+        }}
+      >
         <div
-          className="relative min-w-0 flex-1 bg-muted/30"
+          className="relative min-h-0 min-w-0 bg-muted/30"
           data-tour="apply-webview"
           data-testid={state.embedded ? "apply-webview-stage" : "apply-stage"}
         >
@@ -430,19 +481,21 @@ function Workspace({
             <div
               role="separator"
               aria-orientation="vertical"
+              aria-valuemin={Math.round(RAIL_RATIO_MIN * 100)}
+              aria-valuemax={Math.round(RAIL_RATIO_MAX * 100)}
+              aria-valuenow={Math.round(railRatio * 100)}
               aria-label="Resize assist panel"
               tabIndex={0}
               onPointerDown={onDragStart}
               onKeyDown={onDragKey}
               className={cn(
-                "relative z-10 w-1.5 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/50 focus-visible:bg-primary/60 focus-visible:outline-none",
+                "relative z-10 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/50 focus-visible:bg-primary/60 focus-visible:outline-none",
                 dragging && "bg-primary/60",
               )}
             />
             <motion.aside
               aria-label="Application assistant"
-              className="flex min-h-0 shrink-0 flex-col bg-card"
-              style={{ width: railWidth }}
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-card"
               initial={{ opacity: 0, x: 16 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18 }}

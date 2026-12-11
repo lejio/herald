@@ -66,6 +66,7 @@ function cv(id: string, label: string, isDefault = false): CvInfo {
     createdAt: "",
     updatedAt: "",
     isDefault,
+    favourite: true,
     tags: [],
     kind: "uploaded",
     origin: null,

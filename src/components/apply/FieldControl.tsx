@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { selectClass } from "@/components/form-kit";
 import { hasValue, type ApplyState } from "@/components/apply/useApplySession";
+import { isResumeLabel } from "../../../shared/apply-core.mjs";
 
 /** The editable control for one application field. */
 export function FieldControl({
@@ -14,6 +15,7 @@ export function FieldControl({
   id,
   cvLabel,
   onAttach,
+  draftHighlight,
 }: {
   f: ApplyField;
   state: ApplyState;
@@ -21,39 +23,52 @@ export function FieldControl({
   /** Label of the CV that "Attach" would use. */
   cvLabel?: string;
   onAttach: (f: ApplyField) => void;
+  /** Planner wants confirmation on this field. */
+  draftHighlight?: boolean;
 }) {
-  const { drafts, setDrafts, commitText, commitValue, goTo, current, embedded, busy, session } = state;
+  const { drafts, setDrafts, commitText, commitValue, goTo, current, busy, session } = state;
   const draft = drafts[f.index];
+  const canUpload = session?.capabilities?.upload === true;
   const common = {
     id,
     onFocus: () => {
       if (current !== f.index) goTo(f.index);
     },
+    className: draftHighlight ? "ring-2 ring-amber-400/70" : undefined,
   };
 
-  if (embedded && f.kind === "file") {
+  if (f.kind === "file") {
+    const resume = isResumeLabel(f.label || f.name);
+    if (canUpload && resume) {
+      return (
+        <div id={id} className="flex flex-wrap items-center gap-3">
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onAttach(f)}>
+            <Upload />
+            {cvLabel ? `Attach ${cvLabel}` : "Attach CV"}
+          </Button>
+          <span className="truncate text-xs text-muted-foreground">
+            {hasValue(f) ? String(f.value) : "No file attached"}
+          </span>
+        </div>
+      );
+    }
     return (
-      <div id={id} className="flex flex-wrap items-center gap-3">
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onAttach(f)}>
-          <Upload />
-          {cvLabel ? `Attach ${cvLabel}` : "Attach CV"}
-        </Button>
-        <span className="truncate text-xs text-muted-foreground">
-          {hasValue(f) ? String(f.value) : "No file attached"}
-        </span>
-      </div>
+      <p id={id} className="text-xs text-muted-foreground">
+        {resume
+          ? canUpload
+            ? "Attach the résumé in the page if the button fails."
+            : session?.visible
+              ? "Attach the CV in the browser window."
+              : "File uploads aren't available here. Attach it on the original posting."
+          : "This isn't a résumé field — attach the file in the page yourself."}
+        {hasValue(f) ? ` Current: ${String(f.value)}` : ""}
+      </p>
     );
   }
   if (f.unsupported) {
     return (
       <p id={id} className="text-xs text-muted-foreground">
-        {f.kind === "file"
-          ? session?.visible
-            ? "Attach the file in the browser window."
-            : "File uploads aren't supported here. Attach it on the original posting."
-          : session?.visible
-            ? "Fill this one in the browser window."
-            : "Can't be filled here."}
+        {session?.visible ? "Fill this one in the browser window." : "Can't be filled here."}
       </p>
     );
   }
@@ -69,6 +84,18 @@ export function FieldControl({
         />
       );
     case "select":
+      if (f.combobox || !(f.options ?? []).length) {
+        return (
+          <Input
+            {...common}
+            type="text"
+            placeholder={f.combobox ? "Type to match an option on the page" : undefined}
+            value={draft ?? String(f.value ?? "")}
+            onChange={(e) => setDrafts((d) => ({ ...d, [f.index]: e.target.value }))}
+            onBlur={() => commitText(f)}
+          />
+        );
+      }
       return (
         <select
           {...common}
