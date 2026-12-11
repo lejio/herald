@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { CompanyJob } from "@/api";
 import {
   buildCalendar,
+  formatCompensation,
   formatTracking,
   jobFilterCounts,
   jobMatchesFilter,
+  normalizeUrl,
   parseTrackingFields,
   relativeDay,
   scoreTone,
@@ -167,5 +169,31 @@ describe("buildCalendar", () => {
     expect(max).toBe(2);
     expect(cells.find((c) => c.key === "2026-12-11")?.count).toBe(2);
     expect(cells.find((c) => c.key === "2026-11-12")?.count).toBe(1);
+  });
+});
+
+describe("normalizeUrl", () => {
+  it("adds a scheme and rejects unsafe or invalid input", () => {
+    expect(normalizeUrl("")).toBe("");
+    expect(normalizeUrl("   ")).toBe("");
+    expect(normalizeUrl("openai.com")).toBe("https://openai.com/");
+    expect(normalizeUrl(" https://jobs.example.com/careers ")).toBe(
+      "https://jobs.example.com/careers",
+    );
+    expect(normalizeUrl("javascript:alert(1)")).toBeNull();
+    expect(normalizeUrl("ftp://example.com")).toBeNull();
+    expect(normalizeUrl("not a url")).toBeNull();
+    expect(normalizeUrl("localhost")).toBeNull();
+  });
+});
+
+describe("formatCompensation", () => {
+  it("shortens plain ranges and leaves other text alone", () => {
+    expect(formatCompensation("266000-400000 USD")).toBe("$266k–$400k");
+    expect(formatCompensation("70000-90000 GBP")).toBe("£70k–£90k");
+    expect(formatCompensation("90000-120000 CHF")).toBe("90k–120k CHF");
+    expect(formatCompensation("120000 - 150000")).toBe("120k–150k");
+    expect(formatCompensation("$150k – $200k + equity")).toBe("$150k – $200k + equity");
+    expect(formatCompensation(undefined)).toBe("");
   });
 });

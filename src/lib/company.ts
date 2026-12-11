@@ -305,3 +305,43 @@ export function buildCalendar(
   }
   return { cells, total, max };
 }
+
+/* ------------------------------------------------------------------ */
+/* URLs                                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Turns user input like "openai.com" into "https://openai.com/". Returns ""
+ * for blank input and null for anything that isn't a valid http(s) URL.
+ */
+export function normalizeUrl(raw?: string | null): string | null {
+  const text = (raw ?? "").trim();
+  if (!text) return "";
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
+  try {
+    const url = new URL(withScheme);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (!url.hostname.includes(".")) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Compensation                                                        */
+/* ------------------------------------------------------------------ */
+
+const CURRENCY_SYMBOLS: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
+
+/** "266000-400000 USD" -> "$266k–$400k". Anything else is returned as-is. */
+export function formatCompensation(raw?: string | null): string {
+  const text = (raw ?? "").trim();
+  const m = text.match(/^(\d{4,7})\s*[-–]\s*(\d{4,7})(?:\s*([A-Za-z]{3}))?$/);
+  if (!m) return text;
+  const code = m[3]?.toUpperCase();
+  const symbol = code ? (CURRENCY_SYMBOLS[code] ?? "") : "";
+  const k = (n: string) => `${symbol}${Math.round(Number(n) / 1000)}k`;
+  const range = `${k(m[1])}–${k(m[2])}`;
+  return code && !symbol ? `${range} ${code}` : range;
+}
