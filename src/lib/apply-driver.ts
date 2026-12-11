@@ -64,9 +64,7 @@ export function createBridgeDriver(): ApplyDriver {
     focusField: (sid, index) => api.focusApplyField(sid, index),
     fillFromProfile: (sid) => api.fillApplyFromProfile(sid),
     submit: (sid, body) => api.submitApply(sid, body),
-    uploadResume: async () => {
-      throw new Error("Attach files in the browser window.");
-    },
+    uploadResume: (sid, index, cvId) => api.uploadApplyResume(sid, index, cvId),
     input: (sid, ev) => api.applyInput(sid, ev),
     stream: (sid, onEvent, signal) => streamApply(sid, onEvent, signal),
   };

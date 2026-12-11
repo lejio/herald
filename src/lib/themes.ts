@@ -1,16 +1,9 @@
 /**
- * Palette / density / font preferences. These sit next to the light/dark/system
- * mode in `theme.ts`. Everything is applied as attributes on <html>, and the
- * actual colors live in `index.css` (`[data-theme="…"]`).
+ * Density / font preferences. Light/dark/system mode lives in `theme.ts`.
+ * The palette is locked to mono and applied as `data-theme` on <html>.
  */
 
-export type PaletteId =
-  | "aurora"
-  | "paper"
-  | "midnight"
-  | "forest"
-  | "sunset"
-  | "mono";
+export type PaletteId = "mono";
 
 export type Density = "comfortable" | "compact";
 export type FontId = "geist" | "jakarta" | "system";
@@ -28,57 +21,12 @@ export type PaletteInfo = {
 
 export const PALETTES: PaletteInfo[] = [
   {
-    id: "aurora",
-    label: "Aurora",
-    tagline: "Soft violet, glassy and calm",
-    preview: {
-      light: ["oklch(0.982 0.014 280)", "oklch(0.997 0.005 280)", "oklch(0.55 0.2 285)", "oklch(0.2 0.02 280)"],
-      dark: ["oklch(0.165 0.014 280)", "oklch(0.205 0.015 280)", "oklch(0.72 0.2 285)", "oklch(0.96 0.007 280)"],
-    },
-  },
-  {
-    id: "paper",
-    label: "Paper",
-    tagline: "Warm editorial, easy on the eyes",
-    preview: {
-      light: ["oklch(0.982 0.012 85)", "oklch(0.997 0.005 85)", "oklch(0.55 0.15 45)", "oklch(0.2 0.018 85)"],
-      dark: ["oklch(0.165 0.012 85)", "oklch(0.205 0.013 85)", "oklch(0.72 0.15 45)", "oklch(0.96 0.006 85)"],
-    },
-  },
-  {
-    id: "midnight",
-    label: "Midnight",
-    tagline: "Deep blue with crisp contrast",
-    preview: {
-      light: ["oklch(0.982 0.02 255)", "oklch(0.997 0.008 255)", "oklch(0.55 0.16 235)", "oklch(0.2 0.03 255)"],
-      dark: ["oklch(0.165 0.02 255)", "oklch(0.205 0.022 255)", "oklch(0.72 0.16 235)", "oklch(0.96 0.01 255)"],
-    },
-  },
-  {
-    id: "forest",
-    label: "Forest",
-    tagline: "Muted greens, grounded and focused",
-    preview: {
-      light: ["oklch(0.982 0.012 160)", "oklch(0.997 0.005 160)", "oklch(0.55 0.13 160)", "oklch(0.2 0.018 160)"],
-      dark: ["oklch(0.165 0.012 160)", "oklch(0.205 0.013 160)", "oklch(0.72 0.13 160)", "oklch(0.96 0.006 160)"],
-    },
-  },
-  {
-    id: "sunset",
-    label: "Sunset",
-    tagline: "Warm coral, rounded and friendly",
-    preview: {
-      light: ["oklch(0.982 0.014 40)", "oklch(0.997 0.006 40)", "oklch(0.55 0.19 25)", "oklch(0.2 0.02 40)"],
-      dark: ["oklch(0.165 0.014 40)", "oklch(0.205 0.015 40)", "oklch(0.72 0.19 25)", "oklch(0.96 0.007 40)"],
-    },
-  },
-  {
     id: "mono",
     label: "Mono",
     tagline: "Pure grayscale, sharp corners",
     preview: {
-      light: ["oklch(0.982 0 0)", "oklch(0.997 0 0)", "oklch(0.25 0 0)", "oklch(0.2 0 0)"],
-      dark: ["oklch(0.165 0 0)", "oklch(0.205 0 0)", "oklch(0.85 0 0)", "oklch(0.96 0 0)"],
+      light: ["oklch(0.982 0 0)", "oklch(0.997 0 0)", "oklch(0.18 0 0)", "oklch(0.2 0 0)"],
+      dark: ["oklch(0.165 0 0)", "oklch(0.205 0 0)", "oklch(0.94 0 0)", "oklch(0.96 0 0)"],
     },
   },
 ];
@@ -98,12 +46,12 @@ export const PALETTE_KEY = "px.palette";
 export const DENSITY_KEY = "px.density";
 export const FONT_KEY = "px.font";
 
-export const DEFAULT_PALETTE: PaletteId = "aurora";
+export const DEFAULT_PALETTE: PaletteId = "mono";
 export const DEFAULT_DENSITY: Density = "comfortable";
 export const DEFAULT_FONT: FontId = "geist";
 
 export function isPalette(v: unknown): v is PaletteId {
-  return PALETTES.some((p) => p.id === v);
+  return v === "mono";
 }
 export function isDensity(v: unknown): v is Density {
   return v === "comfortable" || v === "compact";
@@ -134,7 +82,18 @@ function write(key: string, value: string) {
   }
 }
 
-export const readPalette = () => read(PALETTE_KEY, isPalette, DEFAULT_PALETTE);
+/** Always mono; migrates any previously stored palette id. */
+export const readPalette = (): PaletteId => {
+  const stored = (() => {
+    try {
+      return localStorage.getItem(PALETTE_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  if (stored !== DEFAULT_PALETTE) writePalette(DEFAULT_PALETTE);
+  return DEFAULT_PALETTE;
+};
 export const readDensity = () => read(DENSITY_KEY, isDensity, DEFAULT_DENSITY);
 export const readFont = () => read(FONT_KEY, isFont, DEFAULT_FONT);
 export const writePalette = (v: PaletteId) => write(PALETTE_KEY, v);
@@ -144,7 +103,7 @@ export const writeFont = (v: FontId) => write(FONT_KEY, v);
 export type Look = { palette: PaletteId; density: Density; font: FontId };
 
 export function applyLook(look: Look, root: HTMLElement = document.documentElement) {
-  root.dataset.theme = look.palette;
+  root.dataset.theme = DEFAULT_PALETTE;
   root.dataset.density = look.density;
   root.dataset.font = look.font;
 }

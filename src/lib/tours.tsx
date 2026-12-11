@@ -11,7 +11,7 @@ import {
 import { driver, type DriveStep, type Driver } from "driver.js";
 import "driver.js/dist/driver.css";
 
-export type TourId = "welcome" | "pipeline" | "discover" | "profile" | "apply";
+export type TourId = "welcome" | "pipeline" | "discover" | "cvs" | "profile" | "apply";
 
 type TourDef = {
   id: TourId;
@@ -69,6 +69,15 @@ export const TOURS: TourDef[] = [
         },
       },
       {
+        element: '[data-tour="dock-cvs"]',
+        popover: {
+          title: "CVs",
+          description:
+            "Your master record, your favourite CVs, and a studio that builds a CV for any role and keeps it on the page count you choose.",
+          side: "top",
+        },
+      },
+      {
         element: '[data-tour="dock-palette"]',
         popover: {
           title: "Search and commands",
@@ -79,9 +88,8 @@ export const TOURS: TourDef[] = [
       {
         element: '[data-tour="dock-profile"]',
         popover: {
-          title: "Your profile and CVs",
-          description:
-            "Everything an application asks for, plus all your CV versions. It powers autofill in Apply mode.",
+          title: "Your profile",
+          description: "Everything an application asks for. It powers autofill in Apply mode.",
           side: "top",
         },
       },
@@ -159,6 +167,31 @@ export const TOURS: TourDef[] = [
     ],
   },
   {
+    id: "cvs",
+    title: "CVs tour",
+    description: "Master record, favourites and the studio.",
+    steps: [
+      {
+        element: '[data-tour="cvs-tabs"]',
+        popover: {
+          title: "Three places",
+          description:
+            "Favourites are the CVs you pick from when applying. The master holds every fact about your career. The studio turns the master into a CV.",
+          side: "bottom",
+        },
+      },
+      {
+        element: '[data-tour="cvs-main"]',
+        popover: {
+          title: "Start with the master",
+          description:
+            "Add your roles, projects, education and skills once, or import them from a CV you already have. Generated CVs always read from here, so a fix flows everywhere.",
+          side: "top",
+        },
+      },
+    ],
+  },
+  {
     id: "profile",
     title: "Profile tour",
     description: "Fill it once, apply everywhere.",
@@ -177,15 +210,6 @@ export const TOURS: TourDef[] = [
           title: "Work authorization",
           description:
             "Sponsorship and visa status are asked on almost every application. Answer once here.",
-          side: "top",
-        },
-      },
-      {
-        element: '[data-tour="profile-cvs"]',
-        popover: {
-          title: "CV library",
-          description:
-            "Keep several versions. Pick the right one per application in Apply mode.",
           side: "top",
         },
       },
@@ -367,6 +391,8 @@ export function tourForSection(section: string): TourId | null {
       return "pipeline";
     case "discover":
       return "discover";
+    case "cvs":
+      return "cvs";
     case "profile":
       return "profile";
     case "apply":

@@ -37,7 +37,10 @@ describe("routing", () => {
       "#/sources/boards",
       "#/sources/companies/acme",
       "#/profile",
-      "#/profile/cvs",
+      "#/profile/memory",
+      "#/cvs",
+      "#/cvs/master",
+      "#/cvs/studio",
       "#/settings",
       "#/settings/storage",
       "#/preferences",
@@ -46,10 +49,23 @@ describe("routing", () => {
     }
   });
 
+  it("keeps old CV links working", () => {
+    expect(parseHash("#/profile/cvs")).toEqual({ section: "cvs" });
+    expect(parseHash("#/cv/studio")).toEqual({ section: "cvs", part: "studio" });
+    expect(routeToHash(parseHash("#/cvs/favourites"))).toBe("#/cvs");
+    expect(parseHash("#/cvs/nope")).toEqual({ section: "cvs", part: undefined });
+  });
+
   it("parses the apply route", () => {
     const route = parseHash("#/apply/123");
     expect(route).toEqual({ section: "apply", jobId: "123" });
     expect(routeToHash(route)).toBe("#/apply/123");
     expect(parseHash("#/apply")).toEqual({ section: "pipeline", status: "inbox" });
+  });
+
+  it("round-trips the home cover route", () => {
+    const route = parseHash("#/home");
+    expect(route).toEqual({ section: "home" });
+    expect(routeToHash(route)).toBe("#/home");
   });
 });

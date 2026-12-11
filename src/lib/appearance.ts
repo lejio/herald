@@ -12,7 +12,6 @@ import {
   readPalette,
   writeDensity,
   writeFont,
-  writePalette,
   type Density,
   type FontId,
   type PaletteId,
@@ -49,9 +48,8 @@ function commit(next: Appearance) {
 
 export function setAppearance(patch: Partial<Appearance>) {
   const cur = load();
-  const next = { ...cur, ...patch };
+  const next = { ...cur, ...patch, palette: cur.palette };
   if (patch.mode) writeStoredTheme(next.mode);
-  if (patch.palette) writePalette(next.palette);
   if (patch.density) writeDensity(next.density);
   if (patch.font) writeFont(next.font);
   commit(next);
@@ -82,7 +80,6 @@ export function useAppearance() {
   return {
     ...value,
     setMode: (mode: Theme) => setAppearance({ mode }),
-    setPalette: (palette: PaletteId) => setAppearance({ palette }),
     setDensity: (density: Density) => setAppearance({ density }),
     setFont: (font: FontId) => setAppearance({ font }),
   };

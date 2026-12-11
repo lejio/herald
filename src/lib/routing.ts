@@ -17,9 +17,13 @@ export const PROFILE_SECTIONS = [
   "background",
   "selfid",
   "answers",
-  "cvs",
+  "memory",
 ] as const;
 export type ProfileSection = (typeof PROFILE_SECTIONS)[number];
+
+/** The CVs area: your curated library, the master record, and the studio. */
+export const CV_PARTS = ["favourites", "master", "studio"] as const;
+export type CvPart = (typeof CV_PARTS)[number];
 
 export const SETTINGS_SECTIONS = [
   "general",
@@ -33,11 +37,13 @@ export const SETTINGS_SECTIONS = [
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type AppRoute =
+  | { section: "home" }
   | { section: "pipeline"; status: JobStatus }
   | { section: "discover"; sub: DiscoverSub }
   | { section: "discover"; sub: "run"; runId: string }
   | { section: "sources"; kind: SourceKind; slug?: string }
   | { section: "preferences" }
+  | { section: "cvs"; part?: CvPart }
   | { section: "profile"; part?: ProfileSection }
   | { section: "settings"; part: SettingsSection }
   | { section: "apply"; jobId: string };
@@ -86,6 +92,8 @@ export function parseHash(hash = window.location.hash): AppRoute {
   const second = parts[1];
 
   switch (section) {
+    case "home":
+      return { section: "home" };
     case "pipeline":
     case "jobs": {
       const status = pick(JOB_STATUSES, second) ?? "inbox";
@@ -118,7 +126,12 @@ export function parseHash(hash = window.location.hash): AppRoute {
     case "preferences":
     case "filters":
       return { section: "preferences" };
+    case "cvs":
+    case "cv":
+      return { section: "cvs", part: pick(CV_PARTS, second) };
     case "profile":
+      // CVs used to live on the profile page.
+      if ((second || "").toLowerCase() === "cvs") return { section: "cvs" };
       return { section: "profile", part: pick(PROFILE_SECTIONS, second) };
     case "settings":
       return {
@@ -136,6 +149,8 @@ export function parseHash(hash = window.location.hash): AppRoute {
 
 export function routeToHash(route: AppRoute): string {
   switch (route.section) {
+    case "home":
+      return "#/home";
     case "pipeline":
       return `#/pipeline/${route.status}`;
     case "discover":
@@ -149,6 +164,8 @@ export function routeToHash(route: AppRoute): string {
         : `#/sources/${route.kind}`;
     case "preferences":
       return "#/preferences";
+    case "cvs":
+      return route.part && route.part !== "favourites" ? `#/cvs/${route.part}` : "#/cvs";
     case "profile":
       return route.part ? `#/profile/${route.part}` : "#/profile";
     case "settings":

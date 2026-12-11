@@ -94,6 +94,17 @@ describe("buildCallScript / parseEvalResult", () => {
     ).toThrow("boom");
   });
 
+  it("attachFile fails closed when the drop target has no file input", () => {
+    document.body.innerHTML = `<div id="dz">drop here</div>`;
+    const tiny = btoa("hi");
+    const res = parseEvalResult<{ ok: boolean; reason?: string }>(
+      JSON.stringify(window.eval(buildCallScript("attachFile", ["#dz", "a.pdf", "application/pdf", tiny]))),
+    );
+    expect(res.ok).toBe(false);
+    // jsdom lacks DataTransfer; real browsers fail with "drop did not attach".
+    expect(res.reason).toMatch(/drop did not attach|DataTransfer|build:/i);
+  });
+
   it("applies select / checkbox / radio values with change events", () => {
     document.body.innerHTML = `
       <select data-px-field="0"><option value="a">A</option><option value="b">B</option></select>
@@ -263,13 +274,24 @@ describe("createNativeApply", () => {
 
   describe("resume upload", () => {
     const fileField = field({ index: 2, kind: "file", label: "Resume/CV", name: "resume" });
+    let attached = false;
     const handler: Handler = (fn) => {
-      if (fn === "scanApplicationForm") return scan([...TWO_FIELDS, fileField]);
-      if (fn === "attachFile") return { ok: true, method: "input" };
+      if (fn === "scanApplicationForm") {
+        const f = attached ? { ...fileField, value: "cv.pdf" } : fileField;
+        return scan([...TWO_FIELDS, f]);
+      }
+      if (fn === "attachFile") {
+        attached = true;
+        return { ok: true, method: "input" };
+      }
+      if (fn === "verifyFill") {
+        return { mismatches: [], requiredEmpty: [], unverified: [], filesMissing: [] };
+      }
       return null;
     };
 
     it("lets file fields be attached (not marked unsupported)", async () => {
+      attached = false;
       const { deps } = makeDeps(handler);
       const api = createNativeApply(deps);
       const session = await api.start({ url: "https://jobs.example.com/7", bounds: BOUNDS });
@@ -279,6 +301,7 @@ describe("createNativeApply", () => {
     });
 
     it("explains when no resume has been saved", async () => {
+      attached = false;
       const { deps, calls } = makeDeps(handler);
       const api = createNativeApply(deps);
       await api.start({ url: "https://jobs.example.com/7", bounds: BOUNDS });
@@ -288,6 +311,7 @@ describe("createNativeApply", () => {
     });
 
     it("sends the saved resume bytes to the file field", async () => {
+      attached = false;
       const { deps, calls } = makeDeps(handler, {
         getResume: async () => ({ name: "cv.pdf", mime: "application/pdf", base64: "JVBERi0x" }),
       });
@@ -304,7 +328,21 @@ describe("createNativeApply", () => {
       await api.close();
     });
 
+    it("refuses non-résumé file fields", async () => {
+      attached = false;
+      const cover = field({ index: 2, kind: "file", label: "Cover letter", name: "cover" });
+      const { deps } = makeDeps(
+        (fn) => (fn === "scanApplicationForm" ? scan([...TWO_FIELDS, cover]) : handler(fn, [])),
+        { getResume: async () => ({ name: "cv.pdf", mime: "application/pdf", base64: "AA==" }) },
+      );
+      const api = createNativeApply(deps);
+      await api.start({ url: "https://jobs.example.com/7", bounds: BOUNDS });
+      await expect(api.uploadResume(2)).rejects.toThrow(/doesn.t look like a résumé/i);
+      await api.close();
+    });
+
     it("tells the user to attach manually when the page rejects the file", async () => {
+      attached = false;
       const { deps } = makeDeps(
         (fn) => (fn === "attachFile" ? { ok: false, reason: "assign: nope" } : handler(fn, [])),
         { getResume: async () => ({ name: "cv.pdf", mime: "application/pdf", base64: "AA==" }) },

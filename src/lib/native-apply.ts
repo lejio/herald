@@ -12,12 +12,17 @@ import coreSource from "../../shared/apply-core.mjs?raw";
 import {
   assertHttpUrl,
   classifySubmitOutcome,
+  fieldStableKey,
+  intendedByIndex,
+  isResumeLabel,
   matchProfileValue,
+  pickComboboxOption,
   type ScanResult,
   type ScannedField,
   type SubmitOutcome,
+  type VerifyFillResult,
 } from "../../shared/apply-core.mjs";
-import type { ApplyField, ApplySession, ApplySubmitResult, UserProfile } from "../api";
+import type { ApplyField, ApplyFillIssue, ApplySession, ApplySubmitResult, UserProfile } from "../api";
 
 export type NativeBounds = { x: number; y: number; width: number; height: number };
 
@@ -66,7 +71,28 @@ const CORE_EXPORTS = [
   "focusFieldElement",
   "clickElement",
   "attachFile",
+  "verifyFill",
+  "listOpenComboboxOptions",
+  "clickComboboxOption",
+  "openCombobox",
 ] as const;
+
+function issuesFromVerify(v: VerifyFillResult): ApplyFillIssue[] {
+  const out: ApplyFillIssue[] = [];
+  for (const field of v.mismatches) {
+    out.push({ code: "fill-mismatch", message: `“${field}” didn't keep the value we set.`, field });
+  }
+  for (const field of v.requiredEmpty) {
+    out.push({ code: "required-empty", message: `Required field “${field}” is still empty.`, field });
+  }
+  for (const field of v.unverified) {
+    out.push({ code: "fill-unverified", message: `Couldn't verify “${field}” on the page.`, field });
+  }
+  for (const field of v.filesMissing) {
+    out.push({ code: "file-missing", message: `No file attached to “${field}”.`, field });
+  }
+  return out;
+}
 
 type CoreFn = (typeof CORE_EXPORTS)[number];
 
@@ -152,6 +178,9 @@ export function createNativeApply(deps: NativeDeps) {
     submitLabel: string | null;
     viewport: { w: number; h: number };
     submitResult: ApplySubmitResult | null;
+    fillIssues: ApplyFillIssue[];
+    /** Values we last wrote, keyed by fieldStableKey (survives rescan). */
+    intended: Record<string, string>;
   };
 
   let counter = 0;
@@ -185,6 +214,7 @@ export function createNativeApply(deps: NativeDeps) {
       required: f.required,
       value: f.value,
       options: f.options,
+      combobox: f.combobox || undefined,
       // Files can be attached from the saved resume here; passwords never.
       unsupported: f.kind === "password",
       rect: f.rect,
@@ -208,7 +238,24 @@ export function createNativeApply(deps: NativeDeps) {
       embedded: true,
       notice: null,
       submitResult: st.submitResult,
+      fillIssues: st.fillIssues,
     };
+  }
+
+  async function runVerify(st: State) {
+    try {
+      const answers = intendedByIndex(st.fields, st.intended);
+      const v = await evalCore<VerifyFillResult>("verifyFill", st.fields, answers, {
+        onlyAttempted: true,
+      });
+      st.fillIssues = issuesFromVerify(v);
+    } catch {
+      /* keep previous issues */
+    }
+  }
+
+  function remember(st: State, f: ApplyField, value: string) {
+    st.intended[fieldStableKey(f)] = value;
   }
 
   async function evalCore<T>(fn: CoreFn, ...args: unknown[]): Promise<T> {
@@ -348,6 +395,8 @@ export function createNativeApply(deps: NativeDeps) {
       submitLabel: null,
       viewport: { w: 1280, h: 720 },
       submitResult: null,
+      fillIssues: [],
+      intended: {},
     };
     s = st;
 
@@ -430,21 +479,75 @@ export function createNativeApply(deps: NativeDeps) {
     return f;
   }
 
-  async function applyValue(f: ApplyField, value: string | boolean) {
+  async function applyCombobox(f: ApplyField, value: string) {
+    const opened = await evalCore<boolean>("openCombobox", sel(f.index));
+    if (!opened) throw new NativeApplyError(`Couldn't open “${f.label || "field"}”.`, "FILL_FAILED");
+    // Type to filter without Enter (Enter can submit).
+    await deps.invoke("apply_eval", {
+      script: buildCallScript("focusFieldElement", [sel(f.index)]),
+    }).catch(() => {});
+    // Clear then type via page script to avoid host keyboard focus issues.
+    await evalCore("applyFieldValue", sel(f.index), "text", "");
+    if (value) {
+      const typed = value.slice(0, 80);
+      await evalCore("applyFieldValue", sel(f.index), "text", typed);
+      await deps.sleep(120);
+    }
+    const options = await evalCore<string[]>("listOpenComboboxOptions");
+    const pick = pickComboboxOption(options, value);
+    if (pick < 0) {
+      await evalCore("clickElement", "body").catch(() => {});
+      throw new NativeApplyError(
+        `No safe match for “${value}” in “${f.label || "field"}”.`,
+        "BAD_OPTION",
+      );
+    }
+    const clicked = await evalCore<boolean>("clickComboboxOption", pick);
+    if (!clicked) {
+      throw new NativeApplyError(`Couldn't select “${value}”.`, "FILL_FAILED");
+    }
+    await deps.sleep(80);
+  }
+
+  async function applyValue(st: State, f: ApplyField, value: string | boolean) {
     if (f.kind === "password") {
       throw new NativeApplyError("Password fields can't be filled here.", "UNSUPPORTED");
     }
     if (f.kind === "file") {
       throw new NativeApplyError("Use Upload resume for file fields.", "UNSUPPORTED");
     }
-    if ((f.kind === "select" || f.kind === "radio") && !f.options?.some((o) => o.value === String(value ?? ""))) {
+    // react-select and other menus: no native <option> list (or flagged combobox).
+    if (f.kind === "select" && (f.combobox || !(f.options && f.options.length))) {
+      await applyCombobox(f, String(value ?? ""));
+      remember(st, f, String(value ?? ""));
+      return;
+    }
+    if (
+      (f.kind === "select" || f.kind === "radio") &&
+      f.options?.length &&
+      !f.options.some(
+        (o) =>
+          o.value === String(value ?? "") ||
+          o.label === String(value ?? "") ||
+          o.label.toLowerCase() === String(value ?? "").toLowerCase(),
+      )
+    ) {
       throw new NativeApplyError("That option isn't available", "BAD_OPTION");
+    }
+    let write: string | boolean = value;
+    if ((f.kind === "select" || f.kind === "radio") && f.options?.length) {
+      const raw = String(value ?? "");
+      const hit =
+        f.options.find((o) => o.value === raw) ||
+        f.options.find((o) => o.label === raw) ||
+        f.options.find((o) => o.label.toLowerCase() === raw.toLowerCase());
+      if (hit) write = hit.value;
     }
     const res = await evalCore<{ ok: boolean; reason?: string }>(
       "applyFieldValue",
       sel(f.index),
       f.kind,
-      value,
+      write,
     );
     if (!res.ok) {
       throw new NativeApplyError(
@@ -452,13 +555,15 @@ export function createNativeApply(deps: NativeDeps) {
         "FILL_FAILED",
       );
     }
+    remember(st, f, String(write ?? ""));
   }
 
   async function setField(index: number, value: string | boolean): Promise<ApplySession> {
     const st = need();
     return enqueue(async () => {
-      await applyValue(fieldAt(st, index), value);
+      await applyValue(st, fieldAt(st, index), value);
       await rescan(st);
+      await runVerify(st);
       emit();
       return publicState(st);
     });
@@ -481,14 +586,43 @@ export function createNativeApply(deps: NativeDeps) {
     const profile = (await deps.getProfile()) as Record<string, string>;
     return enqueue(async () => {
       let filled = 0;
-      for (const f of st.fields) {
-        if (f.value) continue;
-        const v = matchProfileValue(f, profile);
+      const failed: string[] = [];
+      // Snapshot targets by stable key so a mid-fill remount doesn't skip them.
+      const targets = st.fields
+        .filter((f) => !f.value && f.kind !== "file" && f.kind !== "password")
+        .map((f) => ({ key: fieldStableKey(f), index: f.index, kind: f.kind, label: f.label, name: f.name, options: f.options, combobox: f.combobox, value: f.value, required: f.required }));
+      for (const t of targets) {
+        const v = matchProfileValue(t, profile);
         if (!v) continue;
-        await applyValue(f, v);
-        filled += 1;
+        // Prefer the live field with the same identity after prior writes.
+        const live =
+          st.fields.find((f) => fieldStableKey(f) === t.key) ||
+          st.fields.find((f) => f.index === t.index) ||
+          (t as ApplyField);
+        try {
+          await applyValue(st, live, v);
+          filled += 1;
+        } catch (err) {
+          failed.push(t.label || t.name || String(t.index));
+          st.fillIssues = [
+            ...(st.fillIssues || []),
+            {
+              code: "fill-unverified",
+              message: `Couldn't set “${t.label || t.name || t.index}”: ${err instanceof Error ? err.message : String(err)}`,
+              field: t.label || undefined,
+            },
+          ];
+        }
       }
       await rescan(st);
+      await runVerify(st);
+      if (failed.length && !st.fillIssues.length) {
+        st.fillIssues = failed.map((field) => ({
+          code: "fill-unverified" as const,
+          message: `Couldn't set “${field}”.`,
+          field,
+        }));
+      }
       emit();
       return { ...publicState(st), filled };
     });
@@ -509,6 +643,12 @@ export function createNativeApply(deps: NativeDeps) {
       if (f.kind !== "file") {
         throw new NativeApplyError("That isn't a file field", "BAD_FIELD");
       }
+      if (!isResumeLabel(f.label || f.name)) {
+        throw new NativeApplyError(
+          "That upload doesn't look like a résumé/CV field. Attach the file in the page instead.",
+          "NOT_RESUME",
+        );
+      }
       const res = await evalCore<{ ok: boolean; reason?: string; method?: string }>(
         "attachFile",
         sel(index),
@@ -522,8 +662,19 @@ export function createNativeApply(deps: NativeDeps) {
           "UPLOAD_FAILED",
         );
       }
+      remember(st, f, resume.name);
       await deps.sleep(400);
       await rescan(st);
+      const after =
+        st.fields.find((x) => fieldStableKey(x) === fieldStableKey(f)) ||
+        st.fields.find((x) => x.index === index);
+      if (!after?.value) {
+        throw new NativeApplyError(
+          "The page didn't keep the file. Attach it in the page instead.",
+          "UPLOAD_FAILED",
+        );
+      }
+      await runVerify(st);
       emit();
       return publicState(st);
     });
