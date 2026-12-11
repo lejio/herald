@@ -1,6 +1,7 @@
 import { motion, AnimatePresence } from "motion/react";
 import {
   Compass,
+  FileText,
   KanbanSquare,
   Search,
   Settings2,
@@ -12,7 +13,7 @@ import { formatChord } from "@/lib/shortcuts";
 import type { SectionId } from "@/lib/routing";
 
 export type DockItem = {
-  id: Exclude<SectionId, "apply" | "profile" | "settings">;
+  id: Exclude<SectionId, "home" | "apply" | "profile" | "settings">;
   label: string;
   icon: typeof Compass;
   badge?: number;
@@ -41,7 +42,7 @@ export function Dock({
   active: SectionId;
   inboxCount: number;
   displayName: string;
-  onGo: (target: "pipeline" | "discover" | "sources" | "preferences" | "profile" | "settings") => void;
+  onGo: (target: "pipeline" | "discover" | "sources" | "preferences" | "cvs" | "profile" | "settings") => void;
   onPalette: () => void;
 }) {
   const items: DockItem[] = [
@@ -49,6 +50,7 @@ export function Dock({
     { id: "discover", label: "Discover", icon: Compass, tour: "dock-discover" },
     { id: "sources", label: "Sources", icon: Globe2, tour: "dock-sources" },
     { id: "preferences", label: "Preferences", icon: SlidersHorizontal, tour: "dock-preferences" },
+    { id: "cvs", label: "CVs", icon: FileText, tour: "dock-cvs" },
   ];
   const mod = formatChord({ key: "k", meta: true }).join("");
   const name = initials(displayName);

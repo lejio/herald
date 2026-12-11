@@ -22,7 +22,7 @@
             window.matchMedia("(prefers-color-scheme: dark)").matches);
         if (dark) root.classList.add("dark");
         root.style.colorScheme = dark ? "dark" : "light";
-        root.dataset.theme = get("px.palette", "aurora");
+        root.dataset.theme = "mono";
         root.dataset.density = get("px.density", "comfortable");
         root.dataset.font = get("px.font", "geist");
       })();

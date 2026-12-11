@@ -16,7 +16,6 @@ import {
   User,
 } from "lucide-react";
 import { api, emptyProfile, type UserProfile } from "@/api";
-import { ThemePreview } from "@/components/settings/AppearanceSettings";
 import { CvDropzone, useCvs } from "@/components/profile/CvLibrary";
 import { ChoiceField, Field, FormGrid, SelectField, TextField } from "@/components/form-kit";
 import { TagInput } from "@/components/TagInput";
@@ -25,9 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Segmented } from "@/components/ui/segmented";
 import { useAppearance } from "@/lib/appearance";
 import { YES_NO, WORK_STATUS } from "@/lib/profile-options";
-import { resolvedTheme, type Theme } from "@/lib/theme";
-import { PALETTES } from "@/lib/themes";
-import { cn } from "@/lib/utils";
+import { type Theme } from "@/lib/theme";
 
 type StepId = "welcome" | "cv" | "about" | "authorization" | "wants" | "sources" | "theme" | "done";
 
@@ -188,7 +185,6 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
     }
   }
 
-  const resolved = resolvedTheme(appearance.mode);
   const displayName = profile.preferredName || profile.firstName;
   const canSkip = step.id === "cv" || step.id === "wants" || step.id === "sources" || step.id === "theme";
 
@@ -354,11 +350,10 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
           <StepShell
             icon={<Palette className="size-6" />}
             title="Make it yours"
-            description="Pick a look. You can fine-tune density and fonts later in Settings."
+            description="Choose light or dark. You can fine-tune density and fonts later in Settings."
           >
             <Segmented<Theme>
               ariaLabel="Mode"
-              className="mb-5"
               value={appearance.mode}
               onChange={appearance.setMode}
               items={[
@@ -367,27 +362,6 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
                 { id: "system", label: "System" },
               ]}
             />
-            <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Theme">
-              {PALETTES.map((p) => {
-                const on = appearance.palette === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => appearance.setPalette(p.id)}
-                    className={cn(
-                      "rounded-2xl border bg-card p-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                      on ? "border-primary ring-2 ring-primary/30" : "border-border hover:border-primary/40",
-                    )}
-                  >
-                    <ThemePreview palette={p} mode={resolved} className="h-16" />
-                    <p className="mt-2 px-1 text-sm font-semibold">{p.label}</p>
-                  </button>
-                );
-              })}
-            </div>
           </StepShell>
         );
       case "done":

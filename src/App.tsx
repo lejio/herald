@@ -7,10 +7,12 @@ import { SourcesPage } from "./pages/SourcesPage";
 import { PreferencesPage } from "./pages/PreferencesPage";
 import { DiscoverSection } from "./pages/DiscoverSection";
 import { JobsPage } from "./pages/JobsPage";
+import { CvsPage } from "./pages/CvsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ApplyMode } from "./pages/ApplyMode";
 import { OnboardingWizard } from "./pages/OnboardingWizard";
+import { HomeCover, type HomeQuickLink } from "./pages/HomeCover";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_ROUTE,
@@ -22,8 +24,8 @@ import {
 } from "@/lib/routing";
 import { slugifyHint } from "@/lib/slug";
 import { useAppearance } from "@/lib/appearance";
-import { PALETTES } from "@/lib/themes";
 import { NAV_TARGETS, useAppShortcuts } from "@/hooks/useAppShortcuts";
+import { useIdleCover } from "@/hooks/useIdleCover";
 import {
   CommandPalette,
   shortcutsToPalette,
@@ -31,6 +33,13 @@ import {
 } from "@/components/CommandPalette";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 import { TourProvider, tourForSection, useTours } from "@/lib/tours";
+import { AssistantProvider } from "@/components/assistant/AssistantProvider";
+import { AssistantMount } from "@/components/assistant/AssistantMount";
+
+function initialContentRoute(): AppRoute {
+  const initial = parseHash();
+  return initial.section === "home" ? DEFAULT_ROUTE : initial;
+}
 
 export default function App() {
   return (
@@ -42,6 +51,7 @@ export default function App() {
 
 function AppInner() {
   const [route, setRoute] = useState<AppRoute>(() => parseHash());
+  const [contentRoute, setContentRoute] = useState<AppRoute>(initialContentRoute);
   const [bootError, setBootError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
@@ -54,8 +64,11 @@ function AppInner() {
   const [scanOpenSignal, setScanOpenSignal] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const searchFocusRef = useRef<(() => void) | null>(null);
+  const assistantToggleRef = useRef<(() => void) | null>(null);
   const routeRef = useRef(route);
   routeRef.current = route;
+  const contentRouteRef = useRef(contentRoute);
+  contentRouteRef.current = contentRoute;
 
   useEffect(() => {
     const onHash = () => setRoute(parseHash());
@@ -63,6 +76,10 @@ function AppInner() {
     if (!window.location.hash) navigate(DEFAULT_ROUTE);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  useEffect(() => {
+    if (route.section !== "home") setContentRoute(route);
+  }, [route]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,10 +108,49 @@ function AppInner() {
     };
   }, []);
 
-  const go = useCallback((next: AppRoute) => {
-    setRoute(next);
-    navigate(next);
-  }, []);
+  const inApply =
+    route.section === "apply" || contentRoute.section === "apply";
+  const idleEnabled =
+    !booting && onboardingCompleted && !inApply;
+  const { visible: idleVisible, dismiss: dismissIdle } = useIdleCover({
+    enabled: idleEnabled,
+    paused: paletteOpen || helpOpen,
+  });
+
+  const coverVisible = idleVisible || route.section === "home";
+
+  const go = useCallback(
+    (next: AppRoute) => {
+      if (next.section !== "home") dismissIdle();
+      setRoute(next);
+      navigate(next);
+    },
+    [dismissIdle],
+  );
+
+  const dismissCover = useCallback(() => {
+    dismissIdle();
+    if (routeRef.current.section === "home") {
+      const back = contentRouteRef.current;
+      const next = back.section === "home" ? DEFAULT_ROUTE : back;
+      setRoute(next);
+      navigate(next);
+    }
+  }, [dismissIdle]);
+
+  useEffect(() => {
+    if (!coverVisible) return;
+    let cancelled = false;
+    api
+      .jobs("inbox")
+      .then((res) => {
+        if (!cancelled) setJobBadge(res.counts?.inbox ?? 0);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [coverVisible]);
 
   function cycleMode() {
     const order = ["dark", "light", "system"] as const;
@@ -107,8 +163,32 @@ function AppInner() {
     setScanOpenSignal((n) => n + 1);
   }, [go]);
 
+  const startApplying = useCallback(async () => {
+    try {
+      const res = await api.jobs("inbox");
+      setJobBadge(res.counts?.inbox ?? 0);
+      const first = res.jobs.find(
+        (j) => (j.status ?? "inbox") === "inbox" && j.id != null,
+      );
+      if (first?.id != null) {
+        go({ section: "apply", jobId: String(first.id) });
+      } else {
+        go(NAV_TARGETS.pipeline);
+      }
+    } catch {
+      go(NAV_TARGETS.pipeline);
+    }
+  }, [go]);
+
+  const onHomeNavigate = useCallback(
+    (target: HomeQuickLink) => {
+      go(NAV_TARGETS[target]);
+    },
+    [go],
+  );
+
   const shortcuts = useAppShortcuts({
-    route,
+    route: contentRoute,
     go,
     openPalette: () => setPaletteOpen(true),
     openHelp: () => setHelpOpen(true),
@@ -116,10 +196,18 @@ function AppInner() {
     cycleMode,
     focusSearch: () => searchFocusRef.current?.(),
     startScan,
+    toggleAssistant: () => assistantToggleRef.current?.(),
   });
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const extras: PaletteCommand[] = [
+      {
+        id: "action-home",
+        label: "Show home cover",
+        group: "Actions",
+        keywords: "idle clock screensaver cover",
+        run: () => go({ section: "home" }),
+      },
       {
         id: "action-scan",
         label: "Start a scan…",
@@ -129,11 +217,18 @@ function AppInner() {
         run: startScan,
       },
       {
+        id: "action-memory",
+        label: "View assistant memory",
+        group: "Actions",
+        keywords: "ai remember learned",
+        run: () => go({ section: "profile", part: "memory" }),
+      },
+      {
         id: "action-profile-cvs",
         label: "Manage my CVs",
         group: "Actions",
         keywords: "resume upload variants",
-        run: () => go({ section: "profile", part: "cvs" }),
+        run: () => go({ section: "cvs" }),
       },
       {
         id: "action-storage",
@@ -155,7 +250,7 @@ function AppInner() {
         group: "Help",
         keywords: "guide help explain",
         run: () => {
-          const id = tourForSection(routeRef.current.section);
+          const id = tourForSection(contentRouteRef.current.section);
           if (id) tours.start(id);
         },
       },
@@ -164,13 +259,6 @@ function AppInner() {
         label: `Mode: ${mode[0].toUpperCase()}${mode.slice(1)}`,
         group: "Appearance",
         run: () => appearance.setMode(mode),
-      })),
-      ...PALETTES.map((p) => ({
-        id: `palette-${p.id}`,
-        label: `Theme: ${p.label}`,
-        group: "Appearance",
-        keywords: p.tagline,
-        run: () => appearance.setPalette(p.id),
       })),
     ];
     return shortcutsToPalette(shortcuts, extras);
@@ -225,33 +313,42 @@ function AppInner() {
   }
 
   const displayName = profileDisplayName(profile);
-  const inApply = route.section === "apply";
-  const isPipeline = route.section === "pipeline";
-  const wide = route.section === "discover" || route.section === "sources";
+  const page = contentRoute;
+  const pageInApply = page.section === "apply";
+  const isPipeline = page.section === "pipeline";
+  const wide =
+    page.section === "discover" ||
+    page.section === "sources" ||
+    (page.section === "cvs" && page.part === "studio");
 
   return (
+    <AssistantProvider route={page} go={go} onProfileSaved={(next) => setProfile(next)}>
     <div className="ambient min-h-screen bg-background text-foreground">
       <main
         className={cn(
           isPipeline && "flex h-screen flex-col overflow-hidden px-5 pt-5 pb-24",
-          inApply && "h-screen",
+          // Same flex height chain as pipeline so the embedded apply webview
+          // tracks window resize vertically.
+          pageInApply && "flex h-screen flex-col overflow-hidden",
           !isPipeline &&
-            !inApply &&
+            !pageInApply &&
             cn("mx-auto px-6 pt-8 pb-32", wide ? "max-w-7xl" : "max-w-5xl"),
         )}
       >
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            key={route.section}
-            initial={{ opacity: 0, y: inApply ? 0 : 10 }}
+            key={page.section}
+            initial={{ opacity: 0, y: pageInApply ? 0 : 10 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: inApply ? 0 : -6 }}
+            exit={{ opacity: 0, y: pageInApply ? 0 : -6 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
-            className={cn((isPipeline || inApply) && "flex min-h-0 flex-1 flex-col")}
+            className={cn(
+              (isPipeline || pageInApply) && "flex h-full min-h-0 flex-1 flex-col",
+            )}
           >
-            {route.section === "pipeline" && (
+            {page.section === "pipeline" && (
               <JobsPage
-                status={route.status}
+                status={page.status}
                 onStatusChange={(status: JobStatus) =>
                   go({ section: "pipeline", status })
                 }
@@ -282,10 +379,10 @@ function AppInner() {
                 onGoActivity={() => go({ section: "discover", sub: "activity" })}
               />
             )}
-            {route.section === "discover" && (
+            {page.section === "discover" && (
               <DiscoverSection
-                sub={route.sub}
-                runId={route.sub === "run" ? route.runId : undefined}
+                sub={page.sub}
+                runId={page.sub === "run" ? page.runId : undefined}
                 onSubChange={(sub: DiscoverSub) => go({ section: "discover", sub })}
                 onOpenRun={(runId: string) =>
                   go({ section: "discover", sub: "run", runId })
@@ -296,10 +393,10 @@ function AppInner() {
                 refreshSignal={refreshSignal}
               />
             )}
-            {route.section === "sources" && (
+            {page.section === "sources" && (
               <SourcesPage
-                kind={route.kind}
-                slug={route.slug}
+                kind={page.kind}
+                slug={page.slug}
                 onKindChange={(kind) => go({ section: "sources", kind })}
                 onOpenSlug={(slug) =>
                   go({ section: "sources", kind: "companies", slug })
@@ -311,16 +408,17 @@ function AppInner() {
                 }}
               />
             )}
-            {route.section === "preferences" && <PreferencesPage />}
-            {route.section === "profile" && (
+            {page.section === "preferences" && <PreferencesPage />}
+            {page.section === "cvs" && <CvsPage part={page.part} />}
+            {page.section === "profile" && (
               <ProfilePage
-                part={route.part}
+                part={page.part}
                 onSaved={(next) => setProfile(next)}
               />
             )}
-            {route.section === "settings" && (
+            {page.section === "settings" && (
               <SettingsPage
-                part={route.part}
+                part={page.part}
                 onPartChange={(part) => go({ section: "settings", part })}
                 onRedoSetup={() => setOnboardingCompleted(false)}
                 onReset={() => {
@@ -329,9 +427,9 @@ function AppInner() {
                 }}
               />
             )}
-            {route.section === "apply" && (
+            {page.section === "apply" && (
               <ApplyMode
-                jobId={route.jobId}
+                jobId={page.jobId}
                 onExit={() => go(NAV_TARGETS.pipeline)}
                 onInboxCountChange={setJobBadge}
                 onApplyNext={(jobId) =>
@@ -344,8 +442,8 @@ function AppInner() {
       </main>
 
       <Dock
-        visible={!inApply}
-        active={route.section}
+        visible={!pageInApply && !coverVisible}
+        active={page.section}
         inboxCount={jobBadge}
         displayName={displayName}
         onGo={(target) => go(NAV_TARGETS[target])}
@@ -361,7 +459,23 @@ function AppInner() {
         onOpenChange={setHelpOpen}
         shortcuts={shortcuts}
       />
+      {!coverVisible ? (
+        <AssistantMount
+          toggleRef={assistantToggleRef}
+          onOpenAiSettings={() => go({ section: "settings", part: "ai" })}
+          onOpenMemory={() => go({ section: "profile", part: "memory" })}
+        />
+      ) : null}
+      <HomeCover
+        visible={coverVisible}
+        inboxCount={jobBadge}
+        displayName={displayName}
+        onDismiss={dismissCover}
+        onStartApplying={() => void startApplying()}
+        onNavigate={onHomeNavigate}
+      />
       <Toaster />
     </div>
+    </AssistantProvider>
   );
 }

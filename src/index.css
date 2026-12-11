@@ -58,12 +58,12 @@
 }
 
 :root {
-    /* Palette inputs: each theme only sets these (see [data-theme] below). */
-    --h: 275;      /* surface hue */
-    --sc: 0.012;   /* surface chroma */
-    --ah: 278;     /* accent hue */
-    --ac: 0.19;    /* accent chroma */
-    --radius: 0.8rem;
+    /* Mono palette inputs (locked; data-theme="mono" mirrors these). */
+    --h: 260;      /* surface hue */
+    --sc: 0;       /* surface chroma */
+    --ah: 260;     /* accent hue */
+    --ac: 0;       /* accent chroma */
+    --radius: 0.4rem;
     --app-font: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
 
     --background: oklch(0.982 var(--sc) var(--h));
@@ -72,8 +72,8 @@
     --card-foreground: var(--foreground);
     --popover: oklch(0.998 calc(var(--sc) * 0.3) var(--h));
     --popover-foreground: var(--foreground);
-    --primary: oklch(0.55 var(--ac) var(--ah));
-    --primary-foreground: oklch(0.99 0.005 var(--ah));
+    --primary: oklch(0.18 var(--ac) var(--ah));
+    --primary-foreground: oklch(0.99 0 0);
     --secondary: oklch(0.955 calc(var(--sc) * 1.3) var(--h));
     --secondary-foreground: oklch(0.28 calc(var(--sc) * 1.5) var(--h));
     --muted: oklch(0.955 calc(var(--sc) * 1.3) var(--h));
@@ -83,7 +83,7 @@
     --destructive: oklch(0.577 0.235 27);
     --border: oklch(0.915 calc(var(--sc) * 1.1) var(--h));
     --input: oklch(0.9 calc(var(--sc) * 1.1) var(--h));
-    --ring: oklch(0.62 calc(var(--ac) * 0.85) var(--ah));
+    --ring: oklch(0.28 calc(var(--ac) * 0.85) var(--ah));
     --chart-1: oklch(0.7 var(--ac) var(--ah));
     --chart-2: oklch(0.6 var(--ac) calc(var(--ah) + 40));
     --chart-3: oklch(0.5 var(--ac) calc(var(--ah) + 80));
@@ -114,8 +114,8 @@
     --foreground: oklch(0.96 calc(var(--sc) * 0.5) var(--h));
     --card: oklch(0.205 calc(var(--sc) * 1.1) var(--h));
     --popover: oklch(0.22 calc(var(--sc) * 1.1) var(--h));
-    --primary: oklch(0.72 var(--ac) var(--ah));
-    --primary-foreground: oklch(0.18 calc(var(--ac) * 0.4) var(--ah));
+    --primary: oklch(0.94 var(--ac) var(--ah));
+    --primary-foreground: oklch(0.14 0 0);
     --secondary: oklch(0.265 calc(var(--sc) * 1.2) var(--h));
     --secondary-foreground: oklch(0.96 calc(var(--sc) * 0.5) var(--h));
     --muted: oklch(0.255 calc(var(--sc) * 1.2) var(--h));
@@ -125,7 +125,7 @@
     --destructive: oklch(0.704 0.191 22);
     --border: oklch(1 0 0 / 9%);
     --input: oklch(1 0 0 / 13%);
-    --ring: oklch(0.68 calc(var(--ac) * 0.8) var(--ah));
+    --ring: oklch(0.88 calc(var(--ac) * 0.8) var(--ah));
     --status-inbox: oklch(0.72 0.12 250);
     --status-applied: oklch(0.72 0.12 160);
     --status-interview: oklch(0.78 0.12 80);
@@ -135,13 +135,7 @@
     --status-live: oklch(0.72 0.16 145);
 }
 
-/* ---- Palettes: each only tweaks hue / chroma / radius / font. ---- */
-[data-theme="aurora"] { --h: 280; --sc: 0.014; --ah: 285; --ac: 0.2; --radius: 0.85rem; }
-[data-theme="paper"]  { --h: 85;  --sc: 0.012; --ah: 45;  --ac: 0.15; --radius: 0.5rem; }
-[data-theme="midnight"] { --h: 255; --sc: 0.02; --ah: 235; --ac: 0.16; --radius: 0.7rem; }
-[data-theme="forest"] { --h: 160; --sc: 0.012; --ah: 160; --ac: 0.13; --radius: 0.75rem; }
-[data-theme="sunset"] { --h: 40;  --sc: 0.014; --ah: 25;  --ac: 0.19; --radius: 1rem; }
-[data-theme="mono"]   { --h: 260; --sc: 0;     --ah: 260; --ac: 0;    --radius: 0.4rem; }
+[data-theme="mono"] { --h: 260; --sc: 0; --ah: 260; --ac: 0; --radius: 0.4rem; }
 
 html[data-font="geist"]   { --app-font: 'Geist Variable', ui-sans-serif, system-ui, sans-serif; }
 html[data-font="jakarta"] { --app-font: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif; }
