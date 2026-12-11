@@ -81,7 +81,7 @@ export function TrackingCard({
               : "Custom limits for this company."}
           </p>
           <div className="flex items-center gap-1">
-            <Button type="button" variant="ghost" size="xs" onClick={() => navigate({ section: "settings" })}>
+            <Button type="button" variant="ghost" size="xs" onClick={() => navigate({ section: "settings", part: "tracking" })}>
               Defaults
               <ArrowUpRight />
             </Button>

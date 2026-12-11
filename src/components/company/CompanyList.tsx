@@ -109,7 +109,7 @@ function CompanyRow({ company: c }: { company: CompanySummary }) {
   return (
     <li>
       <a
-        href={routeToHash({ section: "companies", slug: c.slug })}
+        href={routeToHash({ section: "sources", kind: "companies", slug: c.slug })}
         className={cn(
           "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 outline-none transition-colors hover:bg-muted/40 focus-visible:bg-muted/50",
           COLUMNS,

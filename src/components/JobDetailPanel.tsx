@@ -34,7 +34,7 @@ export function JobActions({
   onSetStatus: (status: JobStatus) => void;
   onEvaluate: () => void;
   onRemove: () => void;
-  /** Opens the Obscura-backed apply flow in the side panel. */
+  /** Opens the focused apply view. */
   onApply?: () => void;
 }) {
   return (
@@ -47,6 +47,7 @@ export function JobActions({
           disabled={busy}
           onClick={onApply}
           className="gap-1"
+          data-tour="pipeline-apply"
         >
           Apply
           <Kbd className="h-4 min-w-4 border-primary-foreground/25 bg-primary-foreground/10 text-primary-foreground">
