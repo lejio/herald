@@ -1,5 +1,5 @@
 import { render } from "@testing-library/react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boundsFromRect, useEmbeddedView } from "./useEmbeddedView";
 
@@ -43,16 +43,13 @@ function Harness({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEmbeddedView(ref, host, true);
-  return (
-    <div
-      ref={(el) => {
-        ref.current = el;
-        if (el) {
-          el.getBoundingClientRect = () => ({ ...rect, right: 0, bottom: 0, x: 0, y: 0, toJSON() {} }) as DOMRect;
-        }
-      }}
-    />
-  );
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.getBoundingClientRect = () =>
+      ({ ...rect, right: 0, bottom: 0, x: 0, y: 0, toJSON() {} }) as DOMRect;
+  }, [rect]);
+  return <div ref={ref} />;
 }
 
 describe("boundsFromRect", () => {
@@ -128,5 +125,41 @@ describe("useEmbeddedView", () => {
     await frame();
     await frame();
     expect(setBounds.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("flushes the latest bounds after an in-flight resize", async () => {
+    let resolveFirst!: () => void;
+    const setBounds = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          // First call hangs until the test releases it; later calls resolve on the next macrotask.
+          if (setBounds.mock.calls.length === 1) {
+            resolveFirst = resolve;
+            return;
+          }
+          queueMicrotask(resolve);
+        }),
+    );
+    const host = { setBounds, setVisible: vi.fn().mockResolvedValue(undefined) };
+    const { rerender } = render(
+      <Harness host={host} rect={{ left: 0, top: 0, width: 300, height: 200 }} />,
+    );
+
+    await frame();
+    expect(setBounds).toHaveBeenCalledTimes(1);
+    expect(setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 300, height: 200 });
+
+    rerender(<Harness host={host} rect={{ left: 0, top: 0, width: 400, height: 200 }} />);
+    await frame();
+    rerender(<Harness host={host} rect={{ left: 0, top: 0, width: 500, height: 220 }} />);
+    await frame();
+    expect(setBounds).toHaveBeenCalledTimes(1);
+
+    resolveFirst();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(setBounds.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 500, height: 220 });
   });
 });

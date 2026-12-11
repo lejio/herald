@@ -50,9 +50,36 @@ export function useEmbeddedView(
     let stopped = false;
     let sentKey = "";
     let inFlight = false;
+    let pending: NativeBounds | null = null;
     let shown: boolean | null = null;
     let overlay = false;
     let lastOverlayCheck = -Infinity;
+
+    const flush = (b: NativeBounds) => {
+      const key = `${b.x},${b.y},${b.width},${b.height}`;
+      if (key === sentKey) return;
+      if (inFlight) {
+        pending = b;
+        return;
+      }
+      inFlight = true;
+      host
+        .setBounds?.(b)
+        .then(() => {
+          sentKey = key;
+        })
+        .catch(() => {
+          /* webview not open yet — retry next frame */
+        })
+        .finally(() => {
+          inFlight = false;
+          if (pending) {
+            const next = pending;
+            pending = null;
+            flush(next);
+          }
+        });
+    };
 
     const tick = (now: number) => {
       if (stopped) return;
@@ -65,24 +92,7 @@ export function useEmbeddedView(
         }
         const visible = rect.width > MIN_SIZE && rect.height > MIN_SIZE && !overlay;
 
-        if (visible) {
-          const b = boundsFromRect(rect);
-          const key = `${b.x},${b.y},${b.width},${b.height}`;
-          if (key !== sentKey && !inFlight) {
-            inFlight = true;
-            host
-              .setBounds?.(b)
-              .then(() => {
-                sentKey = key;
-              })
-              .catch(() => {
-                /* webview not open yet */
-              })
-              .finally(() => {
-                inFlight = false;
-              });
-          }
-        }
+        if (visible) flush(boundsFromRect(rect));
         if (visible !== shown) {
           shown = visible;
           void host.setVisible?.(visible)?.catch(() => {});

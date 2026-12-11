@@ -8,6 +8,7 @@ export const NAV_TARGETS = {
   discover: { section: "discover", sub: "scans" },
   sources: { section: "sources", kind: "companies" },
   preferences: { section: "preferences" },
+  cvs: { section: "cvs" },
   profile: { section: "profile" },
   settings: { section: "settings", part: "general" },
 } as const satisfies Record<string, AppRoute>;
@@ -23,9 +24,10 @@ type Handlers = {
   cycleMode: () => void;
   focusSearch: () => void;
   startScan: () => void;
+  toggleAssistant?: () => void;
 };
 
-/** Global shortcuts: Cmd-1..5, Cmd-,, g-then-key, palette, help. */
+/** Global shortcuts: Cmd-1..6, Cmd-,, g-then-key, palette, help. */
 export function useAppShortcuts(h: Handlers) {
   const ref = useRef(h);
   ref.current = h;
@@ -53,6 +55,14 @@ export function useAppShortcuts(h: Handlers) {
         keys: [{ key: "k", meta: true }],
         allowInInput: true,
         run: () => ref.current.openPalette(),
+      },
+      {
+        id: "assistant",
+        label: "Ask the assistant",
+        group: "General",
+        keys: [{ key: "j", meta: true }],
+        allowInInput: true,
+        run: () => ref.current.toggleAssistant?.(),
       },
       {
         id: "help",
@@ -98,6 +108,7 @@ export function useAppShortcuts(h: Handlers) {
       nav("Go to Sources", "nav-sources", [{ key: "3", meta: true }], "sources"),
       nav("Go to Preferences", "nav-preferences", [{ key: "4", meta: true }], "preferences"),
       nav("Go to Profile", "nav-profile", [{ key: "5", meta: true }], "profile"),
+      nav("Go to CVs", "nav-cvs", [{ key: "6", meta: true }], "cvs"),
       nav("Go to Settings", "nav-settings", [{ key: ",", meta: true }], "settings"),
     ];
   }, []);
@@ -111,6 +122,7 @@ export function useAppShortcuts(h: Handlers) {
       s: "sources",
       f: "preferences",
       u: "profile",
+      c: "cvs",
       ",": "settings",
     };
     function onKeyDown(e: KeyboardEvent) {

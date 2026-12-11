@@ -51,6 +51,14 @@ export function useAutosave<T>(save: (value: T) => Promise<void>, delay = 700) {
     [delay, flush],
   );
 
+  /** Drop a queued save (used when fresher data arrives from elsewhere). */
+  const cancel = useCallback(() => {
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = null;
+    pending.current = null;
+    if (mounted.current && !saving.current) setStatus("idle");
+  }, []);
+
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -65,5 +73,5 @@ export function useAutosave<T>(save: (value: T) => Promise<void>, delay = 700) {
     };
   }, []);
 
-  return { status, error, schedule, flush };
+  return { status, error, schedule, flush, cancel };
 }
