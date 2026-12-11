@@ -302,32 +302,201 @@ export function assertHttpUrl(url) {
 }
 
 /**
- * Map a detected field to a profile value, or "" when there's no safe match.
- * @param {{ kind: string, label?: string, name?: string, autocomplete?: string }} field
- * @param {Record<string, string>} profile
+ * Map an application field to a value from the saved profile.
+ *
+ * Text-like fields get a string; select / radio fields get the `value` of the
+ * option that matches the profile answer (sponsorship, work authorization,
+ * voluntary self-ID, ...). Returns "" whenever there's no safe match, and
+ * never guesses for open-ended questions unless an Answer-bank entry matches.
+ *
+ * Pure and self-contained: it is also serialized into pages with the rest of
+ * this file, so helpers must live inside the function.
  */
 export function matchProfileValue(field, profile) {
   if (!field || !profile) return "";
-  if (!["text", "email", "tel", "url", "textarea"].includes(field.kind)) return "";
+  const kind = field.kind;
+  const TEXT = ["text", "email", "tel", "url", "textarea", "number", "date"];
+  const CHOICE = ["select", "radio"];
+  if (!TEXT.includes(kind) && !CHOICE.includes(kind)) return "";
+
   const hay = `${field.label || ""} ${field.name || ""} ${field.autocomplete || ""}`
     .toLowerCase()
     .replace(/[_-]+/g, " ");
   const has = (re) => re.test(hay);
+  const addr = profile.address || {};
+  const auth = profile.authorization || {};
+  const bg = profile.background || {};
+  const self = profile.selfId || {};
+  const edu = (bg.education && bg.education[0]) || {};
   const full = [profile.firstName, profile.middleName, profile.lastName]
     .filter(Boolean)
     .join(" ");
+
+  // ---- select / radio: choose the matching option's value -----------------
+  if (CHOICE.includes(kind)) {
+    const options = (field.options || []).filter(
+      (o) => o && o.value !== "" && !/^\s*(select|choose|please|--|pick)/i.test(o.label || ""),
+    );
+    if (!options.length) return "";
+    const text = (o) => `${o.label || ""} ${o.value || ""}`.toLowerCase();
+    const find = (test) => {
+      const o = options.find((opt) => test(text(opt), (opt.label || "").toLowerCase().trim()));
+      return o ? o.value : "";
+    };
+    const DECLINE = /decline|prefer not|do not (wish|want)|don.?t (wish|want)|not to (say|disclose|answer|identify)|rather not|choose not/;
+    const yesNo = (v) =>
+      v === "yes"
+        ? find((t, l) => /^yes\b/.test(l) || (/\byes\b/.test(l) && !/\bno\b/.test(l)))
+        : v === "no"
+          ? find((t, l) => /^no\b/.test(l) || /\b(not|don.?t|do not|n.t)\b/.test(l))
+          : "";
+    const yesNoDecline = (v) =>
+      v === DECLINE_KEY ? find((t) => DECLINE.test(t)) : yesNo(v);
+    const DECLINE_KEY = "decline";
+
+    if (has(/sponsor/) || has(/require.*(work )?(visa|permit)|(visa|work permit).*(require|need)/)) {
+      const future = has(/future|later|down the (line|road)|ever require|at any time/);
+      const now = has(/\bnow\b|currently|at this time|present/);
+      if (future && now) {
+        // "now or in the future": yes when either applies.
+        const either =
+          auth.requiresSponsorship === "yes" || auth.futureSponsorship === "yes"
+            ? "yes"
+            : auth.requiresSponsorship === "no" || auth.futureSponsorship === "no"
+              ? "no"
+              : "";
+        return yesNo(either);
+      }
+      return yesNo(future ? auth.futureSponsorship : auth.requiresSponsorship);
+    }
+    if (
+      has(/(legally |lawfully )?(authori[sz]ed|eligible|permitted|legal right|right) to work|work authori[sz]ation|eligib\w* to work/)
+    ) {
+      return yesNo(auth.authorizedToWork);
+    }
+    if (has(/relocat/)) return yesNo(profile.willingToRelocate);
+    if (has(/hispanic|latin[oax]/)) return yesNoDecline(self.hispanic);
+    if (has(/veteran|military service/)) {
+      if (self.veteran === DECLINE_KEY) return find((t) => DECLINE.test(t));
+      if (self.veteran === "veteran") {
+        return find((t, l) => /veteran/.test(t) && !/\bnot\b|n.t a/.test(t) && !DECLINE.test(t));
+      }
+      if (self.veteran === "not-veteran") return find((t) => /\bnot\b|n.t a|^no\b/.test(t) && !DECLINE.test(t));
+      return "";
+    }
+    if (has(/disabilit/)) {
+      if (self.disability === DECLINE_KEY) return find((t) => DECLINE.test(t));
+      if (self.disability === "yes") return find((t, l) => /^yes|have a disability|i have/.test(l) && !/\bno\b|don.?t|do not|not have/.test(l));
+      if (self.disability === "no") return find((t, l) => /^no\b|don.?t have|do not have|not have a|no,? i/.test(l));
+      return "";
+    }
+    if (has(/lgbt|sexual orientation|gender identity and/)) return yesNoDecline(self.lgbtq);
+    if (has(/\bgender\b|\bsex\b/)) {
+      const g = self.gender;
+      if (g === DECLINE_KEY) return find((t) => DECLINE.test(t));
+      if (g === "woman") return find((t, l) => /^(female|woman)\b/.test(l));
+      if (g === "man") return find((t, l) => /^(male|man)\b/.test(l));
+      if (g === "non-binary") return find((t) => /non.?binary|genderqueer|gender non/.test(t));
+      if (g === "self-describe") return find((t) => /another|self.?describe|different|other/.test(t));
+      return "";
+    }
+    if (has(/\brace\b|ethnic/)) {
+      const r = self.race;
+      if (r === DECLINE_KEY) return find((t) => DECLINE.test(t));
+      if (r === "american-indian") return find((t) => /american indian|alaska/.test(t));
+      if (r === "asian") return find((t) => /\basian\b/.test(t));
+      if (r === "black") return find((t) => /black|african american/.test(t));
+      if (r === "pacific-islander") return find((t) => /pacific|hawaiian/.test(t));
+      if (r === "white") return find((t) => /\bwhite\b|caucasian/.test(t));
+      if (r === "two-or-more") return find((t) => /two or more|multiple|more than one|mixed/.test(t));
+      return "";
+    }
+    const byText = (want) => {
+      const w = String(want || "").toLowerCase().trim();
+      return w ? find((t, l) => l === w || t.includes(w)) : "";
+    };
+    if (has(/citizenship|nationality/)) return byText(self.citizenship);
+    if (has(/country of (origin|birth)/)) return byText(self.countryOfOrigin);
+    if (has(/\bcountry\b/)) return byText(addr.country);
+    if (has(/\b(state|province|region)\b/)) return byText(addr.region);
+    if (has(/pronoun/)) return byText(profile.pronouns);
+    if (has(/work (mode|arrangement|preference)|remote|on.?site|hybrid/)) {
+      return byText(bg.workMode === "onsite" ? "on-site" : bg.workMode);
+    }
+    if (has(/employment type|job type|type of (employment|work)/)) return byText(bg.employmentType);
+    return "";
+  }
+
+  // ---- text-like fields ---------------------------------------------------
+  if (kind === "number" || kind === "date") {
+    if (kind === "number") {
+      if (has(/salary|compensation|pay expectation|expected pay/)) {
+        return String(bg.desiredSalary || "").replace(/[^\d.]/g, "");
+      }
+      if (has(/years? of .*experience|experience.*years|years of exp/)) return bg.yearsExperience || "";
+      return "";
+    }
+    if (has(/start date|available to start|availability|earliest/)) return auth.startDate || "";
+    return "";
+  }
 
   if (has(/linked ?in/)) return profile.linkedin || "";
   if (has(/git ?hub/)) return profile.github || "";
   if (has(/e ?mail/)) return profile.email || "";
   if (has(/phone|mobile|\btel\b|telephone/)) return profile.phone || "";
+  if (has(/preferred (first )?name|nick ?name|goes by/)) return profile.preferredName || profile.firstName || "";
   if (has(/first name|given name|\bfname\b/)) return profile.firstName || "";
   if (has(/last name|family name|surname|\blname\b/)) return profile.lastName || "";
   if (has(/middle name/)) return profile.middleName || "";
   if (has(/\b(full|legal|your|candidate) name\b|^\s*name\s*$/)) return full;
-  if (has(/website|portfolio|personal (site|page)|\burl\b/)) return profile.website || "";
+  if (has(/pronoun/)) return profile.pronouns || "";
+  if (has(/portfolio/)) return profile.portfolio || profile.website || "";
+  if (has(/website|personal (site|page)|\burl\b/)) return profile.website || profile.portfolio || "";
+  if (has(/zip|postal/)) return addr.postalCode || "";
+  if (has(/address line 2|address 2|apt|suite|unit\b/)) return addr.line2 || "";
+  if (has(/street|address line 1|address 1|^\s*address\s*$|mailing address/)) return addr.line1 || "";
+  if (has(/\bstate\b|province|\bregion\b/) && !has(/united states/)) return addr.region || "";
+  if (has(/\bcountry\b/)) return addr.country || "";
+  if (has(/\bcity\b/) && addr.city) return addr.city;
   if (has(/\b(current )?(location|city)\b|where are you (located|based)/)) {
-    return profile.location || "";
+    return profile.location || addr.city || "";
+  }
+  if (has(/current (company|employer)|present (company|employer)|\bemployer\b/)) return bg.currentCompany || "";
+  if (has(/current (job )?(title|role|position)|job title/)) return bg.currentTitle || "";
+  if (has(/salary|compensation|pay expectation|expected pay/)) return bg.desiredSalary || "";
+  if (has(/years? of .*experience|experience.*years/)) return bg.yearsExperience || "";
+  if (has(/school|university|college|institution/)) return edu.school || "";
+  if (has(/\bdegree\b/)) return edu.degree || "";
+  if (has(/major|field of study|discipline/)) return edu.field || "";
+  if (has(/\bgpa\b|grade point/)) return edu.gpa || "";
+  if (has(/graduation|graduated/)) return edu.graduation || "";
+  if (has(/notice period/)) return auth.noticePeriod || "";
+  if (has(/start date|available to start|availability|earliest/)) return auth.startDate || "";
+
+  // Answer bank: only for open-ended questions, and only on a strong match.
+  if ((kind === "textarea" || kind === "text") && Array.isArray(profile.answers)) {
+    const STOP = new Set(["what", "why", "how", "tell", "about", "your", "you", "are", "the", "this", "that", "with", "have", "does", "please", "describe", "would", "will", "our", "for", "and", "from", "role", "position"]);
+    const words = (str) =>
+      String(str || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9 ]+/g, " ")
+        .split(/\s+/)
+        .filter((w) => w.length > 2 && !STOP.has(w));
+    const have = new Set(words(field.label));
+    let best = "";
+    let bestScore = 0;
+    for (const a of profile.answers) {
+      if (!a || !a.answer || !a.question) continue;
+      const q = words(a.question);
+      if (!q.length) continue;
+      const hit = q.filter((w) => have.has(w)).length;
+      const score = hit / q.length;
+      if (hit >= 2 && score >= 0.6 && score > bestScore) {
+        best = a.answer;
+        bestScore = score;
+      }
+    }
+    return best;
   }
   return "";
 }

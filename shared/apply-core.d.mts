@@ -40,8 +40,14 @@ export function findApplyEntry(): {
 export function readSubmitOutcome(): SubmitOutcome;
 export function assertHttpUrl(url: string): string;
 export function matchProfileValue(
-  field: { kind: string; label?: string; name?: string; autocomplete?: string },
-  profile: Record<string, string>,
+  field: {
+    kind: string;
+    label?: string;
+    name?: string;
+    autocomplete?: string;
+    options?: { value: string; label: string }[];
+  },
+  profile: Record<string, any>,
 ): string;
 export function classifySubmitOutcome(p: {
   before: string;
