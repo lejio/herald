@@ -14,6 +14,7 @@ export type ScannedField = {
   value: string | boolean;
   options?: { value: string; label: string }[];
   unsupported?: boolean;
+  combobox?: boolean;
   rect: { x: number; y: number; w: number; h: number };
 };
 
@@ -31,6 +32,19 @@ export type SubmitClassification = {
   message: string;
 };
 
+export type VerifyFillResult = {
+  mismatches: string[];
+  requiredEmpty: string[];
+  unverified: string[];
+  filesMissing: string[];
+};
+
+export type FillIssue = {
+  code: "fill-mismatch" | "required-empty" | "fill-unverified" | "file-missing";
+  message: string;
+  field?: string;
+};
+
 export function scanApplicationForm(maxFields: number): ScanResult;
 export function findApplyEntry(): {
   frameSrc: string | null;
@@ -39,6 +53,29 @@ export function findApplyEntry(): {
 };
 export function readSubmitOutcome(): SubmitOutcome;
 export function assertHttpUrl(url: string): string;
+export function fieldStableKey(f: { kind?: string; name?: string; label?: string }): string;
+export function intendedByIndex(
+  fields: Array<{ index: number; kind?: string; name?: string; label?: string }>,
+  intendedByKey: Record<string, string>,
+): Record<string, string>;
+export function pickComboboxOption(optionTexts: string[], value: string): number;
+export function isResumeLabel(label: string | undefined): boolean;
+export function verifyFill(
+  fields: Array<{
+    index: number;
+    kind: string;
+    label: string;
+    name?: string;
+    required?: boolean;
+    combobox?: boolean;
+    options?: { value: string; label: string }[];
+  }>,
+  answers: Record<string, string>,
+  opts?: { onlyAttempted?: boolean },
+): VerifyFillResult;
+export function listOpenComboboxOptions(): string[];
+export function clickComboboxOption(index: number): boolean;
+export function openCombobox(selector: string): boolean;
 export function matchProfileValue(
   field: {
     kind: string;

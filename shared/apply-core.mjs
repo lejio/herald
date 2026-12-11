@@ -111,7 +111,9 @@ export function scanApplicationForm(maxFields) {
   const SKIP_TYPES = new Set(["hidden", "submit", "button", "image", "reset"]);
   const fields = [];
   const seenRadio = new Map();
-  const els = Array.from(document.querySelectorAll("input,select,textarea"));
+  const els = Array.from(
+    document.querySelectorAll('input,select,textarea,[role="combobox"]'),
+  );
   for (const el of els) {
     if (fields.length >= maxFields) break;
     const tag = el.tagName.toLowerCase();
@@ -119,11 +121,23 @@ export function scanApplicationForm(maxFields) {
     if (SKIP_TYPES.has(type)) continue;
     if (el.disabled) continue;
     const isFile = type === "file";
-    if (!isFile && !isVisible(el)) continue;
+    const isCombobox =
+      el.getAttribute("role") === "combobox" ||
+      (tag === "input" && /select__|react-select/i.test(el.className || ""));
+    // react-select renders a dummy autosize <input> beside the real combobox.
+    if (
+      tag === "input" &&
+      el.getAttribute("role") !== "combobox" &&
+      el.closest('[class*="select__"], .select-shell') &&
+      el.closest('[role="combobox"]')
+    ) {
+      continue;
+    }
+    if (!isFile && !isVisible(el) && !isCombobox) continue;
     // Skip search / honeypot-looking inputs.
     const nm = (el.getAttribute("name") || "") + " " + (el.getAttribute("id") || "");
     if (/honeypot|captcha|g-recaptcha|hcaptcha/i.test(nm)) continue;
-    if (el.getAttribute("tabindex") === "-1" && !isFile && !isVisible(el)) continue;
+    if (el.getAttribute("tabindex") === "-1" && !isFile && !isVisible(el) && !isCombobox) continue;
 
     const rect = el.getBoundingClientRect();
     const base = {
@@ -162,27 +176,43 @@ export function scanApplicationForm(maxFields) {
     }
 
     const rawLabel = labelOf(el);
+    let kind =
+      type === "select"
+        ? "select"
+        : type === "textarea"
+          ? "textarea"
+          : type === "checkbox"
+            ? "checkbox"
+            : isFile
+              ? "file"
+              : ["email", "tel", "url", "number", "date", "month", "time", "password"].includes(type)
+                ? type
+                : "text";
+    if (isCombobox && kind !== "file" && kind !== "password") kind = "select";
     const f = {
       ...base,
       index: fields.length,
-      kind:
-        type === "select"
-          ? "select"
-          : type === "textarea"
-            ? "textarea"
-            : type === "checkbox"
-              ? "checkbox"
-              : isFile
-                ? "file"
-                : ["email", "tel", "url", "number", "date", "month", "time", "password"].includes(type)
-                  ? type
-                  : "text",
+      kind,
       label: stripStar(rawLabel),
       required: requiredOf(el, rawLabel),
       value: "",
     };
-    if (f.kind === "select") {
-      f.options = Array.from(el.options).map((o) => ({
+    if (isCombobox && f.kind === "select") {
+      f.combobox = true;
+      f.options = [];
+      // Displayed value lives on a sibling, not the input.
+      const shell =
+        el.closest(
+          '[class*="select-shell" i], [class*="select__container" i], [class*="select__control" i], [class*="value-container" i]',
+        ) ||
+        el.parentElement?.parentElement ||
+        el.parentElement;
+      const sv = shell?.querySelector(
+        '.select__single-value, [class*="single-value" i], [class*="singleValue" i]',
+      );
+      f.value = clean(sv?.textContent || el.getAttribute("aria-valuetext") || el.value || "");
+    } else if (f.kind === "select") {
+      f.options = Array.from(el.options || []).map((o) => ({
         value: o.value,
         label: clean(o.textContent),
       }));
@@ -302,6 +332,229 @@ export function assertHttpUrl(url) {
 }
 
 /**
+ * Stable identity for a field across rescans (indices reshuffle when the ATS
+ * re-renders). Used to keep "intended" answers aligned with the live form.
+ * @param {{ kind?: string, name?: string, label?: string }} f
+ */
+export function fieldStableKey(f) {
+  return `${f?.kind || ""}\0${f?.name || ""}\0${f?.label || ""}`;
+}
+
+/**
+ * Rebuild an index→value map from stable-key intended answers after a rescan.
+ * @param {Array<{ index: number, kind?: string, name?: string, label?: string }>} fields
+ * @param {Record<string, string>} intendedByKey
+ */
+export function intendedByIndex(fields, intendedByKey) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  if (!intendedByKey) return out;
+  for (const f of fields || []) {
+    const v = intendedByKey[fieldStableKey(f)];
+    if (v != null && String(v).trim() !== "") out[String(f.index)] = String(v);
+  }
+  return out;
+}
+
+/**
+ * Exact-then-unambiguous whole-word option picker for combobox menus.
+ * Returns the option index, or -1 when nothing is safe to click.
+ * @param {string[]} optionTexts
+ * @param {string} value
+ */
+export function pickComboboxOption(optionTexts, value) {
+  const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const want = norm(value);
+  if (!want) return -1;
+  const texts = optionTexts.map(norm);
+  const exact = texts.indexOf(want);
+  if (exact >= 0) return exact;
+  const esc = want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const word = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}($|[^\\p{L}\\p{N}])`, "u");
+  const hits = texts.flatMap((t, i) => (word.test(t) ? [i] : []));
+  return hits.length === 1 ? hits[0] : -1;
+}
+
+const RESUME_LABEL_RX =
+  /resume|résumé|\bcv\b|curr[ií]cul(?:um|o)|lebenslauf|резюме|życiorys|özgeçmiş|履歴書|職務経歴書|简历|簡歷|履歷|이력서|السيرة الذاتية|रिज्यूमे|बायोडाटा|riwayat hidup/iu;
+
+/** @param {string | undefined} label */
+export function isResumeLabel(label) {
+  return RESUME_LABEL_RX.test(label || "");
+}
+
+/**
+ * Read the form back after a fill. Self-contained for page.evaluate.
+ * @param {{ index: number, kind: string, label: string, name?: string, required?: boolean, combobox?: boolean, options?: { value: string, label: string }[] }[]} fields
+ * @param {Record<string, string>} answers map of index → intended value
+ * @param {{ onlyAttempted?: boolean }} [opts] when true, required-empty only for fields we tried to fill
+ * @returns {{ mismatches: string[], requiredEmpty: string[], unverified: string[], filesMissing: string[] }}
+ */
+export function verifyFill(fields, answers, opts) {
+  const onlyAttempted = !!(opts && opts.onlyAttempted);
+  const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const mismatches = [];
+  const requiredEmpty = [];
+  const unverified = [];
+  const filesMissing = [];
+  const blankish = (part) =>
+    !part || /^(?:please\s+select|select|choose)(?:\.{3}|…)?$|^--$/i.test(part);
+  const matchesWant = (want, ...parts) => {
+    const w = norm(want);
+    if (!w) return false;
+    return parts.some((p) => {
+      const t = norm(p);
+      return t && (t === w || t.includes(w) || w.includes(t));
+    });
+  };
+
+  for (const f of fields || []) {
+    const intended = answers?.[String(f.index)] ?? answers?.[f.index];
+    const attempted = typeof intended === "string" && intended.trim() !== "";
+    const els = Array.from(document.querySelectorAll(`[data-px-field="${f.index}"]`));
+    const el = els[0];
+    const label = f.label || f.name || `field ${f.index}`;
+
+    if (!el) {
+      if (attempted) unverified.push(label);
+      else if (f.required && !onlyAttempted) requiredEmpty.push(label);
+      continue;
+    }
+
+    if (f.kind === "file") {
+      const has = !!(el.files && el.files.length > 0);
+      if (!has && (attempted || (f.required && !onlyAttempted))) {
+        filesMissing.push(label);
+      }
+      continue;
+    }
+
+    if (f.kind === "checkbox") {
+      const on = Boolean(el.checked);
+      const wantOn = /^(true|yes|1|on|checked)$/i.test(String(intended ?? "").trim());
+      if (attempted && wantOn !== on) mismatches.push(label);
+      if (f.required && !on && (!onlyAttempted || attempted)) requiredEmpty.push(label);
+      continue;
+    }
+
+    if (f.kind === "radio") {
+      const chosen = els.find((n) => n.checked);
+      const actual = chosen ? chosen.value || "" : "";
+      const optLabel =
+        (f.options || []).find((o) => o && String(o.value) === String(actual))?.label ||
+        (chosen && chosen.labels && chosen.labels[0] && chosen.labels[0].textContent) ||
+        "";
+      if (attempted) {
+        if (!chosen || !matchesWant(intended, actual, optLabel)) mismatches.push(label);
+      } else if (f.required && !chosen && !onlyAttempted) {
+        requiredEmpty.push(label);
+      }
+      continue;
+    }
+
+    if (f.combobox) {
+      const shell =
+        el.closest(
+          '[class*="select-shell" i], [class*="select__container" i], [class*="select__control" i], [class*="value-container" i]',
+        ) ||
+        el.parentElement?.parentElement ||
+        el.parentElement;
+      const sv = shell?.querySelector(
+        '.select__single-value, [class*="single-value" i], [class*="singleValue" i]',
+      );
+      const ph = shell?.querySelector('.select__placeholder, [class*="placeholder" i]');
+      const actual = (sv?.textContent || "").trim();
+      const intendedText = typeof intended === "string" ? intended : "";
+      if (actual) {
+        if (attempted && !matchesWant(intendedText, actual)) mismatches.push(label);
+      } else if (ph && ph.getClientRects().length > 0) {
+        if (attempted) mismatches.push(label);
+        else if (f.required && !onlyAttempted) requiredEmpty.push(label);
+      } else if (attempted) {
+        unverified.push(label);
+      } else if (f.required && !onlyAttempted) {
+        requiredEmpty.push(label);
+      }
+      continue;
+    }
+
+    if (f.kind === "select" || el.tagName === "SELECT") {
+      const sel = el;
+      const opt = sel.selectedOptions && sel.selectedOptions[0];
+      const value = String(sel.value || "").trim();
+      const texts = [value, opt && opt.textContent, opt && opt.value]
+        .map((part) => String(part || "").replace(/\s+/g, " ").trim())
+        .filter((part) => !blankish(part));
+      if (attempted) {
+        if (!texts.some((part) => matchesWant(intended, part))) mismatches.push(label);
+      } else if (f.required && !onlyAttempted && (blankish(value) || texts.length === 0)) {
+        requiredEmpty.push(label);
+      }
+      continue;
+    }
+
+    const actual = String(el.value || "");
+    if (attempted) {
+      if (!matchesWant(intended, actual)) mismatches.push(label);
+    } else if (f.required && !onlyAttempted && !norm(actual)) {
+      requiredEmpty.push(label);
+    }
+  }
+
+  return { mismatches, requiredEmpty, unverified, filesMissing };
+}
+
+/**
+ * Visible option labels in an open listbox / menu (combobox fill step).
+ * @returns {string[]}
+ */
+export function listOpenComboboxOptions() {
+  const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const nodes = Array.from(
+    document.querySelectorAll(
+      '[role="option"], [role="listbox"] [role="option"], .select__option, [class*="option" i]',
+    ),
+  ).filter((n) => {
+    const st = window.getComputedStyle(n);
+    return st.display !== "none" && st.visibility !== "hidden" && n.getClientRects().length > 0;
+  });
+  const out = [];
+  const seen = new Set();
+  for (const n of nodes) {
+    const t = clean(n.textContent);
+    if (!t || seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    out.push(t);
+    n.setAttribute("data-px-option", String(out.length - 1));
+  }
+  return out;
+}
+
+/**
+ * Click the open option at `index` (tagged by listOpenComboboxOptions).
+ * @param {number} index
+ */
+export function clickComboboxOption(index) {
+  const el = document.querySelector(`[data-px-option="${Number(index)}"]`);
+  if (!el) return false;
+  el.click();
+  return true;
+}
+
+/**
+ * Open a combobox field and clear its filter text.
+ * @param {string} selector
+ */
+export function openCombobox(selector) {
+  const el = document.querySelector(selector);
+  if (!el) return false;
+  el.scrollIntoView({ block: "center" });
+  el.click();
+  if (typeof el.focus === "function") el.focus();
+  return true;
+}
+
+/**
  * Map an application field to a value from the saved profile.
  *
  * Text-like fields get a string; select / radio fields get the `value` of the
@@ -337,7 +590,37 @@ export function matchProfileValue(field, profile) {
     const options = (field.options || []).filter(
       (o) => o && o.value !== "" && !/^\s*(select|choose|please|--|pick)/i.test(o.label || ""),
     );
-    if (!options.length) return "";
+    // Comboboxes often have no enumerable options until opened — return a
+    // human Yes/No / profile string the combobox filler can type-filter.
+    const yesNoWord = (v) => (v === "yes" ? "Yes" : v === "no" ? "No" : "");
+    if (!options.length) {
+      if (has(/sponsor/) || has(/require.*(work )?(visa|permit)|(visa|work permit).*(require|need)/)) {
+        const future = has(/future|later|down the (line|road)|ever require|at any time/);
+        const now = has(/\bnow\b|currently|at this time|present/);
+        if (future && now) {
+          const either =
+            auth.requiresSponsorship === "yes" || auth.futureSponsorship === "yes"
+              ? "yes"
+              : auth.requiresSponsorship === "no" || auth.futureSponsorship === "no"
+                ? "no"
+                : "";
+          return yesNoWord(either);
+        }
+        return yesNoWord(future ? auth.futureSponsorship : auth.requiresSponsorship);
+      }
+      if (
+        has(/(legally |lawfully )?(authori[sz]ed|eligible|permitted|legal right|right) to work|work authori[sz]ation|eligib\w* to work/)
+      ) {
+        return yesNoWord(auth.authorizedToWork);
+      }
+      if (has(/years? of .*experience|experience.*years|length of .*experience|professional experience/)) {
+        return bg.yearsExperience || "";
+      }
+      if (has(/\b(current )?(location|city)\b|city,\s*state|where are you (located|based)/)) {
+        return profile.location || [addr.city, addr.region].filter(Boolean).join(", ") || "";
+      }
+      return "";
+    }
     const text = (o) => `${o.label || ""} ${o.value || ""}`.toLowerCase();
     const find = (test) => {
       const o = options.find((opt) => test(text(opt), (opt.label || "").toLowerCase().trim()));
@@ -353,6 +636,10 @@ export function matchProfileValue(field, profile) {
     const yesNoDecline = (v) =>
       v === DECLINE_KEY ? find((t) => DECLINE.test(t)) : yesNo(v);
     const DECLINE_KEY = "decline";
+    const byText = (want) => {
+      const w = String(want || "").toLowerCase().trim();
+      return w ? find((t, l) => l === w || t.includes(w)) : "";
+    };
 
     if (has(/sponsor/) || has(/require.*(work )?(visa|permit)|(visa|work permit).*(require|need)/)) {
       const future = has(/future|later|down the (line|road)|ever require|at any time/);
@@ -373,6 +660,15 @@ export function matchProfileValue(field, profile) {
       has(/(legally |lawfully )?(authori[sz]ed|eligible|permitted|legal right|right) to work|work authori[sz]ation|eligib\w* to work/)
     ) {
       return yesNo(auth.authorizedToWork);
+    }
+    if (has(/years? of .*experience|experience.*years|length of .*experience|professional experience/)) {
+      const want = String(bg.yearsExperience || "").trim();
+      if (!want) return "";
+      const esc = want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return (
+        byText(want) ||
+        find((t, l) => t.includes(want.toLowerCase()) || l.includes(want.toLowerCase()) || new RegExp(`\\b${esc}\\b`, "i").test(t))
+      );
     }
     if (has(/relocat/)) return yesNo(profile.willingToRelocate);
     if (has(/hispanic|latin[oax]/)) return yesNoDecline(self.hispanic);
@@ -411,10 +707,6 @@ export function matchProfileValue(field, profile) {
       if (r === "two-or-more") return find((t) => /two or more|multiple|more than one|mixed/.test(t));
       return "";
     }
-    const byText = (want) => {
-      const w = String(want || "").toLowerCase().trim();
-      return w ? find((t, l) => l === w || t.includes(w)) : "";
-    };
     if (has(/citizenship|nationality/)) return byText(self.citizenship);
     if (has(/country of (origin|birth)/)) return byText(self.countryOfOrigin);
     if (has(/\bcountry\b/)) return byText(addr.country);
@@ -458,8 +750,13 @@ export function matchProfileValue(field, profile) {
   if (has(/\bstate\b|province|\bregion\b/) && !has(/united states/)) return addr.region || "";
   if (has(/\bcountry\b/)) return addr.country || "";
   if (has(/\bcity\b/) && addr.city) return addr.city;
-  if (has(/\b(current )?(location|city)\b|where are you (located|based)/)) {
-    return profile.location || addr.city || "";
+  if (has(/\b(current )?(location|city)\b|city,\s*state|where are you (located|based)/)) {
+    return (
+      profile.location ||
+      [addr.city, addr.region].filter(Boolean).join(", ") ||
+      addr.city ||
+      ""
+    );
   }
   if (has(/current (company|employer)|present (company|employer)|\bemployer\b/)) return bg.currentCompany || "";
   if (has(/current (job )?(title|role|position)|job title/)) return bg.currentTitle || "";
@@ -563,7 +860,20 @@ export function applyFieldValue(selector, kind, value) {
 
   if (kind === "radio") {
     const want = String(value == null ? "" : value);
-    const el = els.find((n) => n.value === want);
+    const wantLower = want.toLowerCase();
+    const labelOf = (n) => {
+      if (n.labels && n.labels[0]) return String(n.labels[0].textContent || "").replace(/\s+/g, " ").trim();
+      const wrap = n.closest("label");
+      return wrap ? String(wrap.textContent || "").replace(/\s+/g, " ").trim() : "";
+    };
+    const el =
+      els.find((n) => n.value === want) ||
+      els.find((n) => String(n.value).toLowerCase() === wantLower) ||
+      els.find((n) => labelOf(n).toLowerCase() === wantLower) ||
+      els.find((n) => {
+        const l = labelOf(n).toLowerCase();
+        return l.startsWith(wantLower) || (wantLower.length > 2 && l.includes(wantLower));
+      });
     if (!el) return { ok: false, reason: "no such option" };
     if (!el.checked) el.click();
     return { ok: true };
@@ -578,10 +888,19 @@ export function applyFieldValue(selector, kind, value) {
   if (kind === "select") {
     const want = String(value == null ? "" : value);
     if (!el.options) return { ok: false, reason: "not a select" };
-    if (!Array.from(el.options).some((o) => o.value === want)) {
-      return { ok: false, reason: "no such option" };
-    }
-    setNative(el, want);
+    const opts = Array.from(el.options);
+    const hit =
+      opts.find((o) => o.value === want) ||
+      opts.find((o) => String(o.textContent || "").replace(/\s+/g, " ").trim() === want) ||
+      opts.find(
+        (o) =>
+          String(o.textContent || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase() === want.toLowerCase(),
+      );
+    if (!hit) return { ok: false, reason: "no such option" };
+    setNative(el, hit.value);
     fire(el, ["input", "change"]);
     return { ok: true };
   }
@@ -661,10 +980,33 @@ export function attachFile(selector, name, mime, b64) {
     }
     target.dispatchEvent(new Event("input", { bubbles: true }));
     target.dispatchEvent(new Event("change", { bubbles: true }));
-    return { ok: target.files && target.files.length === 1, method: "input" };
+    return {
+      ok: !!(target.files && target.files.length === 1),
+      method: "input",
+      reason: target.files && target.files.length === 1 ? undefined : "files did not stick",
+    };
   }
 
-  // Dropzone widgets: synthesize the drag-and-drop sequence.
+  // Dropzone widgets: find a nested file input if any, else synthesize DnD.
+  const nested =
+    (target.querySelector && target.querySelector("input[type=file]")) ||
+    (target.closest &&
+      target.closest("form, [class*='upload' i], [class*='drop' i]")?.querySelector("input[type=file]"));
+  if (nested && isFileInput(nested)) {
+    try {
+      nested.files = dt.files;
+    } catch (err) {
+      return { ok: false, reason: "assign: " + (err && err.message ? err.message : String(err)) };
+    }
+    nested.dispatchEvent(new Event("input", { bubbles: true }));
+    nested.dispatchEvent(new Event("change", { bubbles: true }));
+    return {
+      ok: !!(nested.files && nested.files.length === 1),
+      method: "nested-input",
+      reason: nested.files && nested.files.length === 1 ? undefined : "files did not stick",
+    };
+  }
+
   for (const type of ["dragenter", "dragover", "drop"]) {
     let ev;
     try {
@@ -675,5 +1017,10 @@ export function attachFile(selector, name, mime, b64) {
     }
     target.dispatchEvent(ev);
   }
-  return { ok: true, method: "drop" };
+  // Drop path: only succeed if a nearby file input now holds a file.
+  const nearby = Array.from(
+    document.querySelectorAll("input[type=file]"),
+  ).find((n) => n.files && n.files.length > 0 && n.files[0].name === name);
+  if (nearby) return { ok: true, method: "drop" };
+  return { ok: false, reason: "drop did not attach a file", method: "drop" };
 }
