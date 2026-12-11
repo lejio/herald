@@ -279,6 +279,36 @@ export async function withPage(fn) {
   }
 }
 
+/**
+ * Open a fresh anonymous BrowserContext + page and keep it open until the
+ * caller invokes `close()`. Use for long-lived flows (e.g. apply) where
+ * `withPage` would dispose the page as soon as the callback returns.
+ * @returns {Promise<{ page: Page, close: () => Promise<void> }>}
+ */
+export async function openPage() {
+  if (!activeSession) {
+    throw new Error("No Obscura session — call startSession() first");
+  }
+  const context = await activeSession.browser.createBrowserContext();
+  let page;
+  try {
+    page = await context.newPage();
+  } catch (err) {
+    await context.close().catch(() => {});
+    throw err;
+  }
+  let closed = false;
+  return {
+    page,
+    async close() {
+      if (closed) return;
+      closed = true;
+      await page.close().catch(() => {});
+      await context.close().catch(() => {});
+    },
+  };
+}
+
 // Allow `node bridge/obscura-browser.mjs` smoke check of binary resolution.
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   console.log(resolveObscuraBin());

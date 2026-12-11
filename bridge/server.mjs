@@ -28,6 +28,8 @@ import {
 import { listRunningActivities } from "./running.mjs";
 import { handleLogoRequest } from "./logo.mjs";
 import { getJobDetail } from "./job-details.mjs";
+import { applyManager, ApplyError } from "./apply-session.mjs";
+import { normalizePlacement } from "./visible-browser.mjs";
 import {
   dbInfo,
   listInboxJobs,
@@ -41,6 +43,14 @@ import {
   completeOnboarding,
   resetOnboarding,
 } from "./profile.mjs";
+import {
+  ResumeError,
+  getResumeInfo,
+  publicResume,
+  readResume,
+  removeResume,
+  saveResume,
+} from "./resume.mjs";
 import {
   listCompanies,
   getCompany,
@@ -116,6 +126,17 @@ function sse(res) {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
   return writeEvent;
+}
+
+/** Map ApplyError to an HTTP response. Returns false for unknown errors. */
+function sendApplyError(res, err) {
+  if (!(err instanceof ApplyError)) return false;
+  if (res.headersSent) {
+    res.end();
+    return true;
+  }
+  send(res, err.status, { error: err.message, code: err.code });
+  return true;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -333,6 +354,43 @@ const server = http.createServer(async (req, res) => {
       await ensureDataLayout();
       send(res, 200, getProfileState());
       return;
+    }
+
+    // --- Saved resume (attached to application file inputs) ---
+    if (path === "/api/profile/resume") {
+      await ensureDataLayout();
+      try {
+        if (req.method === "GET") {
+          if (url.searchParams.get("content") === "1") {
+            const full = await readResume();
+            if (!full) {
+              send(res, 404, { error: "No resume saved" });
+              return;
+            }
+            send(res, 200, full);
+            return;
+          }
+          send(res, 200, { resume: publicResume(await getResumeInfo()) });
+          return;
+        }
+        if (req.method === "PUT") {
+          const body = await readJson(req);
+          const meta = await saveResume({ name: body?.name, base64: body?.base64 });
+          send(res, 200, { resume: publicResume(meta) });
+          return;
+        }
+        if (req.method === "DELETE") {
+          await removeResume();
+          send(res, 200, { resume: null });
+          return;
+        }
+      } catch (err) {
+        if (err instanceof ResumeError) {
+          send(res, err.status, { error: err.message });
+          return;
+        }
+        throw err;
+      }
     }
 
     if (req.method === "PUT" && path === "/api/profile") {
@@ -588,6 +646,118 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // --- Apply sessions (Obscura-backed) ---
+    if (req.method === "POST" && /^\/api\/jobs\/\d+\/apply\/session$/.test(path)) {
+      await ensureDataLayout();
+      const id = Number(path.split("/")[3]);
+      const job = listInboxJobs({ includeDone: true }).find((j) => j.id === id);
+      if (!job) {
+        send(res, 404, { error: "Job not found" });
+        return;
+      }
+      const body = await readJson(req);
+      try {
+        send(res, 200, {
+          session: await applyManager.start({
+            jobId: id,
+            url: job.url,
+            visible: body.visible === true,
+            placement: normalizePlacement(body.placement),
+          }),
+        });
+      } catch (err) {
+        if (sendApplyError(res, err)) return;
+        throw err;
+      }
+      return;
+    }
+
+    {
+      const m = path.match(/^\/api\/apply\/([\w-]+)(?:\/(stream|input|focus|field|fill-profile|submit))?$/);
+      if (m) {
+        const sid = m[1];
+        const action = m[2] || "";
+        try {
+          if (req.method === "DELETE" && !action) {
+            await applyManager.close(sid);
+            send(res, 200, { ok: true });
+            return;
+          }
+          if (req.method === "GET" && !action) {
+            send(res, 200, { session: applyManager.state(sid) });
+            return;
+          }
+          if (req.method === "GET" && action === "stream") {
+            applyManager.state(sid); // 404 before opening the stream
+            const writeEvent = sse(res);
+            let closed = false;
+            req.on("close", () => {
+              closed = true;
+            });
+            let lastState = "";
+            let lastFrame = "";
+            while (!closed) {
+              try {
+                const state = await applyManager.refresh(sid);
+                const hash = JSON.stringify(state);
+                if (hash !== lastState) {
+                  lastState = hash;
+                  writeEvent("state", { session: state });
+                }
+                if (state.capabilities.screenshot) {
+                  const f = await applyManager.frame(sid);
+                  if (f && f.frame !== lastFrame) {
+                    lastFrame = f.frame;
+                    writeEvent("frame", f);
+                  }
+                }
+              } catch (err) {
+                writeEvent("error", { message: err?.message || String(err) });
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 1500));
+            }
+            res.end();
+            return;
+          }
+          if (req.method === "POST" && action) {
+            const body = await readJson(req);
+            if (action === "input") {
+              send(res, 200, { session: await applyManager.input(sid, body) });
+              return;
+            }
+            if (action === "focus") {
+              send(res, 200, { session: await applyManager.focusField(sid, body.index) });
+              return;
+            }
+            if (action === "field") {
+              send(res, 200, {
+                session: await applyManager.setField(sid, body.index, body.value),
+              });
+              return;
+            }
+            if (action === "fill-profile") {
+              const { filled, ...session } = await applyManager.fillFromProfile(sid);
+              send(res, 200, { session, filled });
+              return;
+            }
+            if (action === "submit") {
+              send(res, 200, {
+                session: await applyManager.submit(sid, {
+                  confirm: body.confirm === true,
+                  force: body.force === true,
+                }),
+              });
+              return;
+            }
+          }
+        } catch (err) {
+          if (sendApplyError(res, err)) return;
+          throw err;
+        }
+      }
+    }
+
     if (req.method === "GET" && path.startsWith("/api/evaluations/")) {
       const id = Number(path.split("/")[3]);
       send(res, 200, { evaluation: getEvaluation(id) });
@@ -642,6 +812,16 @@ server.on("error", async (err) => {
     process.exit(1);
   }
 });
+
+// Don't orphan the Obscura child process when the bridge stops.
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.once(sig, () => {
+    applyManager
+      .closeAll()
+      .catch(() => {})
+      .finally(() => process.exit(0));
+  });
+}
 
 server.listen(PORT, HOST, () => {
   console.log(`Project X bridge on http://${HOST}:${PORT}`);

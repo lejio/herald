@@ -112,6 +112,17 @@ export async function verifyInboxJobs({ urls, verifier, onLog } = {}) {
     err.code = "VERIFY_BUSY";
     throw err;
   }
+  if (!verifier) {
+    // The Obscura session is shared; an open apply panel holds it.
+    const { hasActiveApplySession } = await import("./apply-session.mjs");
+    if (hasActiveApplySession()) {
+      const err = new Error(
+        "An application is open in the apply panel. Close it before verifying.",
+      );
+      err.code = "VERIFY_BUSY";
+      throw err;
+    }
+  }
   verifyInFlight = true;
   try {
     await ensureDataLayout();
