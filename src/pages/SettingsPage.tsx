@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { api } from "@/api";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PageHeader } from "@/components/PageHeader";
+import { ResumeSettings } from "@/components/ResumeSettings";
 import { TrackingDefaultsForm } from "@/components/company/TrackingDefaultsForm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -132,6 +133,15 @@ export function SettingsPage({ theme, onThemeChange, onRedoSetup }: Props) {
           these limits unless you change them in its own settings.
         </p>
         <TrackingDefaultsForm />
+      </section>
+
+      <section className="mt-10 space-y-3 border-t border-border pt-6">
+        <h2 className="text-sm font-medium">Resume</h2>
+        <p className="max-w-xl text-sm text-muted-foreground">
+          Stays on this machine. The apply panel attaches it to a form's file
+          upload when you press Attach resume.
+        </p>
+        <ResumeSettings />
       </section>
 
       <section className="mt-10 space-y-3 border-t border-border pt-6">

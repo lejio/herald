@@ -11,10 +11,9 @@ import type {
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { Kbd } from "@/components/Kbd";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 
 export const JOB_ACTIONS: { status: JobStatus; label: string; kbd: string }[] = [
-  { status: "applied", label: "Apply", kbd: "A" },
+  { status: "applied", label: "Mark applied", kbd: "⇧A" },
   { status: "interview", label: "Interview", kbd: "I" },
   { status: "rejected", label: "Reject", kbd: "R" },
   { status: "accepted", label: "Accept", kbd: "C" },
@@ -28,35 +27,45 @@ export function JobActions({
   onSetStatus,
   onEvaluate,
   onRemove,
+  onApply,
 }: {
   job: InboxJob;
   busy: boolean;
   onSetStatus: (status: JobStatus) => void;
   onEvaluate: () => void;
   onRemove: () => void;
+  /** Opens the Obscura-backed apply flow in the side panel. */
+  onApply?: () => void;
 }) {
   return (
     <div className="flex flex-wrap gap-1">
+      {onApply && job.status !== "applied" ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="default"
+          disabled={busy}
+          onClick={onApply}
+          className="gap-1"
+        >
+          Apply
+          <Kbd className="h-4 min-w-4 border-primary-foreground/25 bg-primary-foreground/10 text-primary-foreground">
+            A
+          </Kbd>
+        </Button>
+      ) : null}
       {JOB_ACTIONS.filter((a) => a.status !== job.status).map((a) => (
         <Button
           key={a.status}
           type="button"
           size="xs"
-          variant={a.status === "applied" ? "default" : "outline"}
+          variant="outline"
           disabled={busy}
           onClick={() => onSetStatus(a.status)}
           className="gap-1"
         >
           {a.label}
-          <Kbd
-            className={cn(
-              "h-4 min-w-4",
-              a.status === "applied" &&
-                "border-primary-foreground/25 bg-primary-foreground/10 text-primary-foreground",
-            )}
-          >
-            {a.kbd}
-          </Kbd>
+          <Kbd className="h-4 min-w-4">{a.kbd}</Kbd>
         </Button>
       ))}
       <Button
@@ -220,6 +229,7 @@ export function JobDetailPanel({
   onSetStatus,
   onEvaluate,
   onRemove,
+  onApply,
 }: {
   job: InboxJob;
   detail: JobDetail | null;
@@ -234,6 +244,7 @@ export function JobDetailPanel({
   onSetStatus: (status: JobStatus) => void;
   onEvaluate: () => void;
   onRemove: () => void;
+  onApply?: () => void;
 }) {
   // Section open/closed overrides; panel is keyed by job so this resets per job.
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
@@ -290,6 +301,7 @@ export function JobDetailPanel({
           onSetStatus={onSetStatus}
           onEvaluate={onEvaluate}
           onRemove={onRemove}
+          onApply={onApply}
         />
       </div>
 

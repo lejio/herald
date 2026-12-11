@@ -129,8 +129,22 @@ describe("JobDetailPanel", () => {
     const { onClose, onSetStatus } = renderPanel();
     await user.click(screen.getByRole("button", { name: /close details/i }));
     expect(onClose).toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: /^apply/i }));
+    await user.click(screen.getByRole("button", { name: /^mark applied/i }));
     expect(onSetStatus).toHaveBeenCalledWith("applied");
+  });
+
+  it("opens the apply flow from the primary Apply button without changing status", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+    const { onSetStatus } = renderPanel({ onApply });
+    await user.click(screen.getByRole("button", { name: /^apply/i }));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onSetStatus).not.toHaveBeenCalled();
+  });
+
+  it("hides Apply for jobs already marked applied", () => {
+    renderPanel({ onApply: vi.fn(), job: { ...job, status: "applied" } });
+    expect(screen.queryByRole("button", { name: /^apply/i })).toBeNull();
   });
 });
 

@@ -13,6 +13,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { ApplyPanel } from "@/components/ApplyPanel";
 import { JobActions, JobDetailPanel } from "@/components/JobDetailPanel";
 import { PageHeader } from "@/components/PageHeader";
 import { SubNav } from "@/components/SubNav";
@@ -25,6 +26,7 @@ import {
   type JobStatus as RouteStatus,
 } from "@/lib/routing";
 import { useShortcuts } from "@/hooks/useShortcuts";
+import { isTauriApp } from "@/lib/native-apply";
 import type { ShortcutDef } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +38,11 @@ const SPLIT_MIN_DETAIL = 320;
 const SPLIT_MIN_LIST = 320;
 const SPLIT_GUTTER = 12;
 const SPLIT_DEFAULT = 480;
+/**
+ * The apply form needs more room than the job description; the embedded
+ * in-app browser needs more still.
+ */
+const APPLY_MIN_WIDTH = isTauriApp() ? 760 : 560;
 const SPLIT_KEY_STEP = 24;
 
 function readStoredDetailWidth(): number {
@@ -87,6 +94,7 @@ export function JobsPage({
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [applyOpen, setApplyOpen] = useState(false);
   const [detail, setDetail] = useState<JobDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -341,6 +349,24 @@ export function JobsPage({
     }
   }
 
+  function openApply(job: InboxJob) {
+    if (!job.id) {
+      setError("This job can't be applied to from here (no id).");
+      return;
+    }
+    setDetailOpen(true);
+    setApplyOpen(true);
+  }
+
+  // The apply session belongs to one job: leave it when the job or pane changes.
+  useEffect(() => {
+    setApplyOpen(false);
+  }, [selectedId, status]);
+
+  useEffect(() => {
+    if (!detailOpen) setApplyOpen(false);
+  }, [detailOpen]);
+
   function moveSelection(delta: number) {
     if (!filtered.length) return;
     const key = selected ? jobKey(selected) : null;
@@ -374,7 +400,7 @@ export function JobsPage({
         label: "Toggle job details",
         group: "Jobs",
         keys: [{ key: "Enter" }],
-        when: () => Boolean(selected),
+        when: () => Boolean(selected) && !applyOpen,
         run: () => setDetailOpen((open) => !open),
       },
       {
@@ -383,7 +409,11 @@ export function JobsPage({
         group: "Jobs",
         keys: [{ key: "Escape" }],
         when: () => detailOpen,
-        run: () => setDetailOpen(false),
+        run: () => {
+          // Esc backs out of the apply flow first, then the details.
+          if (applyOpen) setApplyOpen(false);
+          else setDetailOpen(false);
+        },
       },
       {
         id: "jobs-detail-scroll-down",
@@ -421,9 +451,17 @@ export function JobsPage({
       },
       {
         id: "jobs-apply",
-        label: "Mark applied",
+        label: "Apply (open application)",
         group: "Jobs",
         keys: [{ key: "a" }],
+        when: () => Boolean(selected) && selected?.status !== "applied",
+        run: withSelected((job) => openApply(job)),
+      },
+      {
+        id: "jobs-mark-applied",
+        label: "Mark applied",
+        group: "Jobs",
+        keys: [{ key: "a", shift: true }],
         run: withSelected((job) => {
           void setStatus(job, "applied");
         }),
@@ -491,7 +529,7 @@ export function JobsPage({
         run: () => onStatusChange(s),
       })),
     ];
-  }, [filtered, selected, detailOpen, onStatusChange, onOpenCompany]);
+  }, [filtered, selected, detailOpen, applyOpen, onStatusChange, onOpenCompany]);
 
   useShortcuts(jobShortcuts);
 
@@ -566,7 +604,7 @@ export function JobsPage({
     <div className="flex flex-col lg:min-h-0 lg:flex-1">
       <PageHeader
         title="Jobs"
-        description="Keyboard triage · j/k move · ⏎ details · a apply · e evaluate"
+        description="Keyboard triage · j/k move · ⏎ details · a apply · ⇧a mark applied · e evaluate"
         meta={
           <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
             {filtered.length}
@@ -659,7 +697,7 @@ export function JobsPage({
         )}
         style={
           {
-            "--split-cols": `minmax(0,1fr) ${SPLIT_GUTTER}px min(${detailWidth}px, calc(100% - ${SPLIT_MIN_LIST + SPLIT_GUTTER}px))`,
+            "--split-cols": `minmax(0,1fr) ${SPLIT_GUTTER}px min(${applyOpen ? Math.max(detailWidth, APPLY_MIN_WIDTH) : detailWidth}px, calc(100% - ${SPLIT_MIN_LIST + SPLIT_GUTTER}px))`,
           } as React.CSSProperties
         }
       >
@@ -814,28 +852,38 @@ export function JobsPage({
             className="console-panel lg:h-full"
             aria-label="Job details"
           >
-            <JobDetailPanel
-              key={jobKey(selected)}
-              job={selected}
-              detail={selectedJobId == null ? null : detail}
-              loading={detailLoading}
-              error={
-                selectedJobId == null
-                  ? "Details aren't available for this job."
-                  : detailError
-              }
-              busy={busy}
-              evalLog={evalLog}
-              scrollRef={detailScrollRef}
-              onClose={() => setDetailOpen(false)}
-              onRefresh={() => {
-                if (selectedJobId != null) void refreshDetail(selectedJobId);
-              }}
-              onOpenCompany={onOpenCompany}
-              onSetStatus={(next) => void setStatus(selected, next)}
-              onEvaluate={() => void evaluate(selected)}
-              onRemove={() => void remove(selected)}
-            />
+            {applyOpen ? (
+              <ApplyPanel
+                key={`apply-${jobKey(selected)}`}
+                job={selected}
+                onClose={() => setApplyOpen(false)}
+                onMarkApplied={() => void setStatus(selected, "applied")}
+              />
+            ) : (
+              <JobDetailPanel
+                key={jobKey(selected)}
+                job={selected}
+                detail={selectedJobId == null ? null : detail}
+                loading={detailLoading}
+                error={
+                  selectedJobId == null
+                    ? "Details aren't available for this job."
+                    : detailError
+                }
+                busy={busy}
+                evalLog={evalLog}
+                scrollRef={detailScrollRef}
+                onClose={() => setDetailOpen(false)}
+                onRefresh={() => {
+                  if (selectedJobId != null) void refreshDetail(selectedJobId);
+                }}
+                onOpenCompany={onOpenCompany}
+                onSetStatus={(next) => void setStatus(selected, next)}
+                onEvaluate={() => void evaluate(selected)}
+                onRemove={() => void remove(selected)}
+                onApply={() => openApply(selected)}
+              />
+            )}
           </aside>
           </>
         ) : (
@@ -888,6 +936,7 @@ export function JobsPage({
                 onSetStatus={(next) => void setStatus(selected, next)}
                 onEvaluate={() => void evaluate(selected)}
                 onRemove={() => void remove(selected)}
+                onApply={() => openApply(selected)}
               />
 
               <div className="flex flex-wrap gap-2 border-t border-border pt-2 text-[10px] text-muted-foreground">
