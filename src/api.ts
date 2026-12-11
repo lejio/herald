@@ -216,9 +216,14 @@ export type CompanySummary = {
   notes: string;
   aliases: string[];
   tracked: boolean;
+  /** True when the company follows the global tracking defaults. */
+  useDefaults: boolean;
+  /** Effective limits (defaults or the company's own overrides). */
   lifetimeLimit: number;
   periodLimit: number | null;
   periodDays: number;
+  /** The company's own stored limits, kept while it follows the defaults. */
+  customLimits: TrackingDefaults;
   blacklisted: boolean;
   counts: {
     inbox: number;
@@ -231,7 +236,38 @@ export type CompanySummary = {
     periodApplied: number;
   };
   atLimit: boolean;
+  bestScore: number | null;
   lastApplied?: string | null;
+};
+
+export type TrackingDefaults = {
+  lifetimeLimit: number;
+  periodLimit: number | null;
+  periodDays: number;
+};
+
+export type CompanyJob = InboxJob & {
+  /** Fit score (0–5) from the latest evaluation, when one exists. */
+  score?: number;
+  verdict?: string;
+};
+
+export type CompanyHistoryEvent = {
+  id: number;
+  from?: string | null;
+  to: JobStatus;
+  note?: string | null;
+  at: string;
+  role?: string;
+  url?: string;
+};
+
+export type CompanyDetail = CompanySummary & {
+  defaults: TrackingDefaults;
+  jobs: CompanyJob[];
+  history: CompanyHistoryEvent[];
+  activity: { weekStart: string; applied: number }[];
+  evidence?: { silenceDays?: number | null; responsiveness?: string };
 };
 
 export type UserProfile = {
@@ -497,12 +533,19 @@ export const api = {
       `/api/companies${q ? `?q=${encodeURIComponent(q)}` : ""}`,
     ),
   company: (slug: string) =>
-    json<{ company: CompanySummary & Record<string, unknown> }>(
+    json<{ company: CompanyDetail }>(
       `/api/companies/${encodeURIComponent(slug)}`,
     ),
   upsertCompany: (body: Record<string, unknown>) =>
-    json<{ company: CompanySummary }>("/api/companies", {
+    json<{ company: CompanyDetail }>("/api/companies", {
       method: "POST",
+      body: JSON.stringify(body),
+    }),
+  trackingDefaults: () =>
+    json<{ tracking: TrackingDefaults }>("/api/settings/tracking"),
+  updateTrackingDefaults: (body: Partial<TrackingDefaults>) =>
+    json<{ tracking: TrackingDefaults }>("/api/settings/tracking", {
+      method: "PUT",
       body: JSON.stringify(body),
     }),
   importCompass: () =>
@@ -511,7 +554,7 @@ export const api = {
       body: "{}",
     }),
   blacklistCompany: (slug: string, blacklisted = true) =>
-    json<{ company: CompanySummary }>(
+    json<{ company: CompanyDetail }>(
       `/api/companies/${encodeURIComponent(slug)}/blacklist`,
       {
         method: "POST",
