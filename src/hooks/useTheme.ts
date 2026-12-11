@@ -1,28 +1,7 @@
-import { useEffect, useState } from "react";
-import {
-  applyTheme,
-  readStoredTheme,
-  type Theme,
-  writeStoredTheme,
-} from "@/lib/theme";
+import { useAppearance } from "@/lib/appearance";
 
+/** Light / dark / system mode (palette, density and font: `useAppearance`). */
 export function useTheme() {
-  const [theme, setThemeState] = useState<Theme>(() => readStoredTheme());
-
-  useEffect(() => {
-    applyTheme(theme);
-    writeStoredTheme(theme);
-
-    if (theme !== "system") return;
-
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => applyTheme("system");
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, [theme]);
-
-  return {
-    theme,
-    setTheme: setThemeState,
-  };
+  const { mode, setMode } = useAppearance();
+  return { theme: mode, setTheme: setMode };
 }

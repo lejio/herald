@@ -13,6 +13,8 @@ export const OVERLAY_SELECTOR = [
   '[data-slot="dropdown-menu-sub-content"]',
   '[data-slot="popover-content"]',
   '[data-slot="select-content"]',
+  // Guided tours dim the page; the page itself can't be seen through them.
+  ".driver-popover",
 ].join(",");
 
 const MIN_SIZE = 8;
