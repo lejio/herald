@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Plus, Search } from "lucide-react";
 import {
@@ -8,9 +8,9 @@ import {
   type TrackingDefaults,
 } from "../api";
 import { ErrorBanner } from "@/components/ErrorBanner";
-import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { trackingUsage } from "@/lib/company";
 import {
@@ -33,25 +33,25 @@ import {
   TrackingCard,
 } from "@/components/company/CompanySidebar";
 
-type Props = {
-  slug?: string;
-  onOpenSlug: (slug: string) => void;
-  onClearSlug: () => void;
-};
-
-export function CompaniesPage({ slug, onOpenSlug, onClearSlug }: Props) {
-  return slug ? (
-    <CompanyDetailView key={slug} slug={slug} onBack={onClearSlug} />
-  ) : (
-    <CompanyListView onOpenSlug={onOpenSlug} />
-  );
-}
 
 /* ------------------------------------------------------------------ */
 /* List                                                                */
 /* ------------------------------------------------------------------ */
 
-function CompanyListView({ onOpenSlug }: { onOpenSlug: (slug: string) => void }) {
+export function CompanyListView({
+  onOpenSlug,
+  registerSearchFocus,
+}: {
+  onOpenSlug: (slug: string) => void;
+  registerSearchFocus?: (fn: () => void) => void;
+}) {
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    registerSearchFocus?.(() => {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    });
+  }, [registerSearchFocus]);
   const [companies, setCompanies] = useState<CompanySummary[] | null>(null);
   const [defaults, setDefaults] = useState<TrackingDefaults | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -116,26 +116,23 @@ function CompanyListView({ onOpenSlug }: { onOpenSlug: (slug: string) => void })
   const following = companies?.filter((c) => c.tracked && !c.blacklisted).length ?? 0;
 
   return (
-    <div className="mx-auto w-full max-w-6xl">
-      <PageHeader
-        title="Companies"
-        description={
-          companies
+    <div className="w-full">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          {companies
             ? `${companies.length} companies · ${following} following`
-            : "Loading…"
-        }
-        actions={
-          <>
-            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={importCompass}>
-              Import from Compass
-            </Button>
-            <Button type="button" size="sm" onClick={() => setCreating(true)} disabled={!defaults}>
-              <Plus />
-              Track company
-            </Button>
-          </>
-        }
-      />
+            : "Loading…"}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={importCompass}>
+            Import from Compass
+          </Button>
+          <Button type="button" size="sm" onClick={() => setCreating(true)} disabled={!defaults}>
+            <Plus />
+            Track company
+          </Button>
+        </div>
+      </div>
       <ErrorBanner message={error} />
       {notice ? (
         <div
@@ -147,40 +144,23 @@ function CompanyListView({ onOpenSlug }: { onOpenSlug: (slug: string) => void })
       ) : null}
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="tablist"
-          aria-label="Filter companies"
-          className="inline-flex max-w-full overflow-x-auto rounded-lg bg-muted p-0.5"
-        >
-          {COMPANY_FILTERS.map(({ id, label }) => {
-            const active = filter === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setFilter(id)}
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
-                  active
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-                {companies ? (
-                  <span className="text-muted-foreground/80 tabular-nums">{counts[id]}</span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
+        <Segmented
+          size="sm"
+          ariaLabel="Filter companies"
+          value={filter}
+          onChange={setFilter}
+          items={COMPANY_FILTERS.map(({ id, label }) => ({
+            id,
+            label,
+            badge: companies ? counts[id] : undefined,
+          }))}
+        />
 
         <div className="flex w-full items-center gap-2 sm:w-auto">
           <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
+              ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search companies…"
@@ -256,7 +236,7 @@ function ListSkeleton() {
 /* Detail                                                              */
 /* ------------------------------------------------------------------ */
 
-function CompanyDetailView({ slug, onBack }: { slug: string; onBack: () => void }) {
+export function CompanyDetailView({ slug, onBack }: { slug: string; onBack: () => void }) {
   const [company, setCompany] = useState<CompanyDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -288,7 +268,7 @@ function CompanyDetailView({ slug, onBack }: { slug: string; onBack: () => void 
 
   if (!company) {
     return (
-      <div className="mx-auto w-full max-w-6xl">
+      <div className="w-full">
         <Button type="button" variant="ghost" size="sm" onClick={onBack} className="mb-4">
           Companies
         </Button>
@@ -307,7 +287,7 @@ function CompanyDetailView({ slug, onBack }: { slug: string; onBack: () => void 
         : null;
 
   return (
-    <div className="mx-auto w-full max-w-6xl">
+    <div className="w-full">
       <CompanyHeader
         company={company}
         onBack={onBack}

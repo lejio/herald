@@ -77,7 +77,7 @@ describe("ActivityPage", () => {
     render(<ActivityPage />);
     expect(await screen.findByText("Portals scan")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Verification" }));
+    await user.click(screen.getByRole("tab", { name: "Verification" }));
     await waitFor(() =>
       expect(screen.queryByText("Portals scan")).toBeNull(),
     );
@@ -129,14 +129,14 @@ describe("ActivityPage", () => {
     render(<ActivityPage />);
     await screen.findByText(/No activity yet/i);
 
-    await user.click(screen.getByRole("button", { name: "Verification" }));
+    await user.click(screen.getByRole("tab", { name: "Verification" }));
     await waitFor(() =>
       expect(mocks.activity).toHaveBeenLastCalledWith(
         expect.objectContaining({ kind: "verify_run,job_expired" }),
       ),
     );
 
-    await user.click(screen.getByRole("button", { name: "All" }));
+    await user.click(screen.getByRole("tab", { name: "All" }));
     await waitFor(() =>
       expect(mocks.activity).toHaveBeenLastCalledWith(
         expect.objectContaining({ kind: undefined }),

@@ -6,11 +6,12 @@ import {
   type ScanRequest,
   type ScanSession,
 } from "../api";
-import { SubNav } from "@/components/SubNav";
-import type { ScanSub } from "@/lib/routing";
+import { Segmented } from "@/components/ui/segmented";
+import type { DiscoverSub } from "@/lib/routing";
 import { ScanPage } from "./ScanPage";
 import { ScanDetailPage } from "./ScanDetailPage";
 import { SchedulePage } from "./SchedulePage";
+import { ActivityPage } from "./ActivityPage";
 
 type LogRow = { stream: string; line: string };
 
@@ -52,7 +53,7 @@ function applySession(
   }
 }
 
-export function ScanSection({
+export function DiscoverSection({
   sub,
   runId,
   onSubChange,
@@ -62,9 +63,9 @@ export function ScanSection({
   openScanSignal,
   refreshSignal,
 }: {
-  sub: ScanSub | "run";
+  sub: DiscoverSub | "run";
   runId?: string;
-  onSubChange: (sub: ScanSub) => void;
+  onSubChange: (sub: DiscoverSub) => void;
   onOpenRun: (runId: string) => void;
   onGoJobs: () => void;
   onInboxCountChange?: (count: number) => void;
@@ -208,19 +209,22 @@ export function ScanSection({
     setRunning(false);
   }
 
-  const navActive = sub === "run" ? "history" : sub;
+  const navActive: DiscoverSub = sub === "run" ? "scans" : sub;
 
   return (
     <>
-      <SubNav
-        activeId={navActive}
-        onSelect={(id) => onSubChange(id as ScanSub)}
-        items={[
-          { id: "history", label: "History" },
-          { id: "schedule", label: "Schedule" },
-        ]}
-      />
-      {sub === "history" && (
+      <div className="mb-5" data-tour="discover-tabs">
+        <Segmented
+          value={navActive}
+          onChange={onSubChange}
+          items={[
+            { id: "scans", label: "Scans" },
+            { id: "schedules", label: "Schedules" },
+            { id: "activity", label: "Activity" },
+          ]}
+        />
+      </div>
+      {sub === "scans" && (
         <ScanPage
           running={running}
           onStartScan={startScan}
@@ -238,14 +242,15 @@ export function ScanSection({
           receipt={receipt}
           liveError={liveError}
           scanType={scanType}
-          onBack={() => onSubChange("history")}
+          onBack={() => onSubChange("scans")}
           onStop={stopScan}
           onGoInbox={onGoJobs}
           onOffersChange={setOffers}
           onInboxCountChange={onInboxCountChange}
         />
       )}
-      {sub === "schedule" && <SchedulePage />}
+      {sub === "schedules" && <SchedulePage />}
+      {sub === "activity" && <ActivityPage refreshSignal={refreshSignal} />}
     </>
   );
 }

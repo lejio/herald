@@ -13,7 +13,6 @@ import {
 import { api, PortalEntry, PortalsResponse } from "../api";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { ErrorBanner } from "@/components/ErrorBanner";
-import { PageHeader } from "@/components/PageHeader";
 import { Kbd } from "@/components/Kbd";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,7 +27,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import type { ShortcutDef } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -114,12 +112,15 @@ function SortIcon({ active, dir }: { active: boolean; dir: "asc" | "desc" }) {
 }
 
 export function PortalsPage({
+  kind: activeKind,
   refreshSignal,
   registerSearchFocus,
 }: {
+  /** Which list to show: career pages (tracked companies) or job boards. */
+  kind: Kind;
   refreshSignal?: number;
   registerSearchFocus?: (fn: () => void) => void;
-} = {}) {
+}) {
   const [data, setData] = useState<PortalsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -127,7 +128,6 @@ export function PortalsPage({
   const [showForm, setShowForm] = useState(false);
   const [query, setQuery] = useState("");
   const [enabledOnly, setEnabledOnly] = useState(false);
-  const [activeKind, setActiveKind] = useState<Kind>("tracked_companies");
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const [sortByKind, setSortByKind] = useState<Record<Kind, SortState>>({
     tracked_companies: defaultSort,
@@ -276,22 +276,6 @@ export function PortalsPage({
           setForm({ ...emptyForm(), kind: activeKind });
           setShowForm(true);
         },
-      },
-      {
-        id: "portals-companies",
-        label: "Companies tab",
-        group: "Portals",
-        keys: [{ key: "1" }],
-        when: () => !showForm,
-        run: () => setActiveKind("tracked_companies"),
-      },
-      {
-        id: "portals-boards",
-        label: "Job boards tab",
-        group: "Portals",
-        keys: [{ key: "2" }],
-        when: () => !showForm,
-        run: () => setActiveKind("job_boards"),
       },
     ],
     [showForm, focusedIndex, data, activeKind, visibleIndexes],
@@ -665,16 +649,12 @@ export function PortalsPage({
 
   return (
     <>
-      <PageHeader
-        title="Portals"
-        description="Coverage console · j/k move · e toggle · / search"
-        meta={
-          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-            {enabledCount} enabled
-          </span>
-        }
-        actions={
-          <>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          <span className="tabular-nums text-foreground">{enabledCount}</span> sources enabled across
+          pages and boards
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
               variant="ghost"
@@ -758,9 +738,8 @@ export function PortalsPage({
                 N
               </Kbd>
             </Button>
-          </>
-        }
-      />
+        </div>
+      </div>
       <ErrorBanner message={error} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -769,7 +748,7 @@ export function PortalsPage({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search…"
-          className="h-7 max-w-xs text-xs"
+          className="h-9 max-w-xs"
           aria-label="Search portals"
         />
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -784,21 +763,7 @@ export function PortalsPage({
         </span>
       </div>
 
-      <Tabs
-        value={activeKind}
-        onValueChange={(value) => setActiveKind(value as Kind)}
-      >
-        <TabsList>
-          <TabsTrigger value="tracked_companies">Companies</TabsTrigger>
-          <TabsTrigger value="job_boards">Job boards</TabsTrigger>
-        </TabsList>
-        <TabsContent value="tracked_companies">
-          {renderSection("tracked_companies")}
-        </TabsContent>
-        <TabsContent value="job_boards">
-          {renderSection("job_boards")}
-        </TabsContent>
-      </Tabs>
+      {renderSection(activeKind)}
 
       <Dialog
         open={showForm}

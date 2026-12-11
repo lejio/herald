@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, ShieldCheck } from "lucide-react";
+import { Inbox, Loader2, Search, ShieldCheck } from "lucide-react";
 import {
   api,
   runEvaluateStream,
@@ -13,10 +13,10 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { ErrorBanner } from "@/components/ErrorBanner";
-import { ApplyPanel } from "@/components/ApplyPanel";
 import { JobActions, JobDetailPanel } from "@/components/JobDetailPanel";
 import { PageHeader } from "@/components/PageHeader";
-import { SubNav } from "@/components/SubNav";
+import { Segmented } from "@/components/ui/segmented";
+import { EmptyState } from "@/components/form-kit";
 import { Kbd, KbdHint } from "@/components/Kbd";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +26,6 @@ import {
   type JobStatus as RouteStatus,
 } from "@/lib/routing";
 import { useShortcuts } from "@/hooks/useShortcuts";
-import { isTauriApp } from "@/lib/native-apply";
 import type { ShortcutDef } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -38,11 +37,6 @@ const SPLIT_MIN_DETAIL = 320;
 const SPLIT_MIN_LIST = 320;
 const SPLIT_GUTTER = 12;
 const SPLIT_DEFAULT = 480;
-/**
- * The apply form needs more room than the job description; the embedded
- * in-app browser needs more still.
- */
-const APPLY_MIN_WIDTH = isTauriApp() ? 760 : 560;
 const SPLIT_KEY_STEP = 24;
 
 function readStoredDetailWidth(): number {
@@ -67,8 +61,9 @@ export function JobsPage({
   refreshSignal,
   registerSearchFocus,
   onGoScan,
-  onGoPortals,
+  onGoSources,
   onGoActivity,
+  onApply,
 }: {
   onGoActivity?: () => void;
   status: RouteStatus;
@@ -78,7 +73,9 @@ export function JobsPage({
   refreshSignal?: number;
   registerSearchFocus?: (fn: () => void) => void;
   onGoScan?: () => void;
-  onGoPortals?: () => void;
+  onGoSources?: () => void;
+  /** Open the focused apply view for a job. */
+  onApply?: (jobId: number) => void;
 }) {
   const [jobs, setJobs] = useState<InboxJob[]>([]);
   const [counts, setCounts] = useState<JobCounts | null>(null);
@@ -94,7 +91,6 @@ export function JobsPage({
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [applyOpen, setApplyOpen] = useState(false);
   const [detail, setDetail] = useState<JobDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -354,18 +350,8 @@ export function JobsPage({
       setError("This job can't be applied to from here (no id).");
       return;
     }
-    setDetailOpen(true);
-    setApplyOpen(true);
+    onApply?.(job.id);
   }
-
-  // The apply session belongs to one job: leave it when the job or pane changes.
-  useEffect(() => {
-    setApplyOpen(false);
-  }, [selectedId, status]);
-
-  useEffect(() => {
-    if (!detailOpen) setApplyOpen(false);
-  }, [detailOpen]);
 
   function moveSelection(delta: number) {
     if (!filtered.length) return;
@@ -400,7 +386,7 @@ export function JobsPage({
         label: "Toggle job details",
         group: "Jobs",
         keys: [{ key: "Enter" }],
-        when: () => Boolean(selected) && !applyOpen,
+        when: () => Boolean(selected),
         run: () => setDetailOpen((open) => !open),
       },
       {
@@ -409,11 +395,7 @@ export function JobsPage({
         group: "Jobs",
         keys: [{ key: "Escape" }],
         when: () => detailOpen,
-        run: () => {
-          // Esc backs out of the apply flow first, then the details.
-          if (applyOpen) setApplyOpen(false);
-          else setDetailOpen(false);
-        },
+        run: () => setDetailOpen(false),
       },
       {
         id: "jobs-detail-scroll-down",
@@ -529,7 +511,7 @@ export function JobsPage({
         run: () => onStatusChange(s),
       })),
     ];
-  }, [filtered, selected, detailOpen, applyOpen, onStatusChange, onOpenCompany]);
+  }, [filtered, selected, detailOpen, onStatusChange, onOpenCompany]);
 
   useShortcuts(jobShortcuts);
 
@@ -603,8 +585,9 @@ export function JobsPage({
   return (
     <div className="flex flex-col lg:min-h-0 lg:flex-1">
       <PageHeader
-        title="Jobs"
-        description="Keyboard triage · j/k move · ⏎ details · a apply · ⇧a mark applied · e evaluate"
+        eyebrow="Pipeline"
+        title="Your jobs"
+        description="Triage with j / k, open details with Enter, press a to apply."
         meta={
           <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
             {filtered.length}
@@ -635,22 +618,24 @@ export function JobsPage({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search…"
-              className="h-7 w-48 text-xs"
+              className="h-9 w-56"
               aria-label="Search jobs"
             />
           </>
         }
       />
-      <SubNav
-        activeId={status}
-        onSelect={(id) => onStatusChange(id as RouteStatus)}
-        items={JOB_STATUSES.map((s, i) => ({
-          id: s,
-          label: JOB_STATUS_LABELS[s],
-          badge: counts?.[s],
-          kbd: String(i + 1),
-        }))}
-      />
+      <div className="mb-4" data-tour="pipeline-tabs">
+        <Segmented
+          ariaLabel="Job status"
+          value={status}
+          onChange={(id) => onStatusChange(id as RouteStatus)}
+          items={JOB_STATUSES.map((s) => ({
+            id: s,
+            label: JOB_STATUS_LABELS[s],
+            badge: counts?.[s],
+          }))}
+        />
+      </div>
       <ErrorBanner message={error} />
       {verifySummary ? (
         <div
@@ -697,35 +682,49 @@ export function JobsPage({
         )}
         style={
           {
-            "--split-cols": `minmax(0,1fr) ${SPLIT_GUTTER}px min(${applyOpen ? Math.max(detailWidth, APPLY_MIN_WIDTH) : detailWidth}px, calc(100% - ${SPLIT_MIN_LIST + SPLIT_GUTTER}px))`,
+            "--split-cols": `minmax(0,1fr) ${SPLIT_GUTTER}px min(${detailWidth}px, calc(100% - ${SPLIT_MIN_LIST + SPLIT_GUTTER}px))`,
           } as React.CSSProperties
         }
       >
-        <div className="console-panel min-h-[420px] overscroll-contain lg:h-full lg:overflow-y-auto!">
+        <div
+          className="console-panel min-h-[420px] overscroll-contain lg:h-full lg:overflow-y-auto!"
+          data-tour="pipeline-list"
+        >
           {filtered.length === 0 ? (
-            <div className="flex h-full min-h-[420px] flex-col items-center justify-center gap-3 px-6 text-center">
-              <p className="text-sm text-muted-foreground">
-                No jobs in {JOB_STATUS_LABELS[status].toLowerCase()}.
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button type="button" size="sm" onClick={onGoScan}>
-                  Start scan
-                  <Kbd className="ml-1 border-primary-foreground/20 bg-primary-foreground/10 text-primary-foreground">
-                    N
-                  </Kbd>
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={onGoPortals}
-                >
-                  Manage portals
-                </Button>
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Tip: press <Kbd>?</Kbd> for all shortcuts
-              </p>
+            <div className="flex h-full min-h-[420px] items-center justify-center p-6">
+              <EmptyState
+                className="w-full max-w-md border-0 bg-transparent"
+                icon={query ? <Search className="size-5" /> : <Inbox className="size-5" />}
+                title={
+                  query
+                    ? "No matches"
+                    : isInbox
+                      ? "Your inbox is empty"
+                      : `Nothing in ${JOB_STATUS_LABELS[status].toLowerCase()} yet`
+                }
+                description={
+                  query
+                    ? "Try a different search."
+                    : isInbox
+                      ? "Run a scan to pull in jobs that match your preferences."
+                      : "Jobs you move here will show up in this list."
+                }
+                action={
+                  query ? undefined : (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <Button type="button" onClick={onGoScan}>
+                        Start a scan
+                        <Kbd className="ml-1 border-primary-foreground/20 bg-primary-foreground/10 text-primary-foreground">
+                          N
+                        </Kbd>
+                      </Button>
+                      <Button type="button" variant="outline" onClick={onGoSources}>
+                        Manage sources
+                      </Button>
+                    </div>
+                  )
+                }
+              />
             </div>
           ) : (
             <>
@@ -851,15 +850,9 @@ export function JobsPage({
           <aside
             className="console-panel lg:h-full"
             aria-label="Job details"
+            data-tour="pipeline-detail"
           >
-            {applyOpen ? (
-              <ApplyPanel
-                key={`apply-${jobKey(selected)}`}
-                job={selected}
-                onClose={() => setApplyOpen(false)}
-                onMarkApplied={() => void setStatus(selected, "applied")}
-              />
-            ) : (
+            {(
               <JobDetailPanel
                 key={jobKey(selected)}
                 job={selected}

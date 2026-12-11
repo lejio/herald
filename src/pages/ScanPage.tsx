@@ -5,6 +5,8 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { PageHeader } from "@/components/PageHeader";
 import { Kbd } from "@/components/Kbd";
 import { ScanParamsFields } from "@/components/ScanParamsFields";
+import { Radar } from "lucide-react";
+import { EmptyState } from "@/components/form-kit";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -150,8 +152,9 @@ export function ScanPage({
   return (
     <>
       <PageHeader
-        title="Scan"
-        description="Discovery runs · press N to start"
+        eyebrow="Discover"
+        title="Scans"
+        description="Each scan pulls fresh jobs from your sources into the pipeline. Press N to start one."
         meta={
           hasLive ? (
             <span className="font-mono text-[10px] text-status-live">live</span>
@@ -164,10 +167,10 @@ export function ScanPage({
         actions={
           <Button
             type="button"
-            size="sm"
             onClick={() => setDialogOpen(true)}
             disabled={hasLive}
             className="gap-1.5"
+            data-tour="scan-start"
           >
             {hasLive ? "Scanning…" : "Scan now"}
             {!hasLive ? (
@@ -181,22 +184,20 @@ export function ScanPage({
       <ErrorBanner message={error} />
 
       {rows.length === 0 ? (
-        <div className="console-panel flex min-h-[280px] flex-col items-center justify-center gap-3 px-6 text-center">
-          <p className="text-sm text-muted-foreground">
-            No scans yet. Kick off discovery across portals and boards.
-          </p>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setDialogOpen(true)}
-            className="gap-1.5"
-          >
-            Scan now
-            <Kbd className="h-4 min-w-4 border-primary-foreground/25 bg-primary-foreground/10 text-primary-foreground">
-              N
-            </Kbd>
-          </Button>
-        </div>
+        <EmptyState
+          className="min-h-[280px]"
+          icon={<Radar className="size-5" />}
+          title="No scans yet"
+          description="Run your first scan to pull matching jobs from your companies, career pages and job boards."
+          action={
+            <Button type="button" onClick={() => setDialogOpen(true)} className="gap-1.5">
+              Start a scan
+              <Kbd className="h-4 min-w-4 border-primary-foreground/25 bg-primary-foreground/10 text-primary-foreground">
+                N
+              </Kbd>
+            </Button>
+          }
+        />
       ) : (
         <div className="console-panel">
           <table className="w-full table-fixed border-collapse text-xs">

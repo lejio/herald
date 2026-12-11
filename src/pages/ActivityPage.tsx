@@ -8,7 +8,7 @@ import {
 } from "../api";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PageHeader } from "@/components/PageHeader";
-import { SubNav } from "@/components/SubNav";
+import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -190,9 +190,12 @@ export function ActivityPage({ refreshSignal }: { refreshSignal?: number }) {
           </>
         }
       />
-      <SubNav
-        activeId={filter}
-        onSelect={setFilter}
+      <Segmented
+        className="mb-4"
+        size="sm"
+        ariaLabel="Activity filter"
+        value={filter}
+        onChange={setFilter}
         items={FILTERS.map((f) => ({ id: f.id, label: f.label }))}
       />
       <ErrorBanner message={error} />

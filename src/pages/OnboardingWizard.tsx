@@ -1,115 +1,173 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
-  api,
-  emptyProfile,
-  type PortalsResponse,
-  type UserProfile,
-} from "@/api";
-import { ProfileForm } from "@/components/ProfileForm";
-import { WizardChrome } from "@/components/onboarding/WizardChrome";
+  ArrowLeft,
+  ArrowRight,
+  Briefcase,
+  Check,
+  Compass,
+  FileText,
+  Loader2,
+  Map as MapIcon,
+  Palette,
+  PartyPopper,
+  ShieldCheck,
+  Sparkles,
+  User,
+} from "lucide-react";
+import { api, emptyProfile, type UserProfile } from "@/api";
+import { ThemePreview } from "@/components/settings/AppearanceSettings";
+import { CvDropzone, useCvs } from "@/components/profile/CvLibrary";
+import { ChoiceField, Field, FormGrid, SelectField, TextField } from "@/components/form-kit";
 import { TagInput } from "@/components/TagInput";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Segmented } from "@/components/ui/segmented";
+import { useAppearance } from "@/lib/appearance";
+import { YES_NO, WORK_STATUS } from "@/lib/profile-options";
+import { resolvedTheme, type Theme } from "@/lib/theme";
+import { PALETTES } from "@/lib/themes";
+import { cn } from "@/lib/utils";
+
+type StepId = "welcome" | "cv" | "about" | "authorization" | "wants" | "sources" | "theme" | "done";
+
+const STEPS: { id: StepId; label: string }[] = [
+  { id: "welcome", label: "Welcome" },
+  { id: "cv", label: "Your CV" },
+  { id: "about", label: "About you" },
+  { id: "authorization", label: "Work authorization" },
+  { id: "wants", label: "What you want" },
+  { id: "sources", label: "Sources" },
+  { id: "theme", label: "Make it yours" },
+  { id: "done", label: "Ready" },
+];
+
+export type OnboardingResult = { startTour?: boolean; startScan?: boolean };
 
 type Props = {
   initialProfile?: UserProfile;
-  onComplete: (profile: UserProfile) => void;
+  onComplete: (profile: UserProfile, opts?: OnboardingResult) => void;
 };
 
-export function OnboardingWizard({ initialProfile, onComplete }: Props) {
-  const [step, setStep] = useState(1);
-  const [profile, setProfile] = useState<UserProfile>(
-    initialProfile || emptyProfile(),
+type Wants = { positive: string[]; allow: string[]; salaryMin: string };
+
+function StepShell({
+  icon,
+  title,
+  description,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div>
+      <span className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+        {icon}
+      </span>
+      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
+      <p className="mt-2 max-w-lg text-muted-foreground">{description}</p>
+      {children ? <div className="mt-7">{children}</div> : null}
+    </div>
   );
+}
+
+export function OnboardingWizard({ initialProfile, onComplete }: Props) {
+  const [stepIndex, setStepIndex] = useState(0);
+  const [direction, setDirection] = useState(1);
+  const [profile, setProfile] = useState<UserProfile>(initialProfile || emptyProfile());
+  const [wants, setWants] = useState<Wants>({ positive: [], allow: [], salaryMin: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [importSummary, setImportSummary] = useState<string | null>(null);
-  const [draft, setDraft] = useState({
-    positive: [] as string[],
-    allow: [] as string[],
-    salaryMin: "",
-    maxAge: "",
-  });
+  const [startTour, setStartTour] = useState(true);
+  const [startScan, setStartScan] = useState(true);
+  const { cvs, setCvs } = useCvs();
+  const appearance = useAppearance();
+  const restored = useRef(false);
 
+  // Resume where the user left off, and pick up any partially saved data.
   useEffect(() => {
-    if (initialProfile) setProfile(initialProfile);
-  }, [initialProfile]);
-
-  useEffect(() => {
-    api
-      .portals()
-      .then((data: PortalsResponse) => {
-        setDraft({
-          positive: [...(data.title_filter?.positive || [])],
-          allow: [...(data.location_filter?.allow || [])],
-          salaryMin:
-            data.salary_filter?.min != null
-              ? String(data.salary_filter.min)
-              : "",
-          maxAge:
-            data.max_posting_age_days != null
-              ? String(data.max_posting_age_days)
-              : "",
-        });
-      })
-      .catch(() => {
-        /* filters optional during setup */
-      });
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [state, portals] = await Promise.all([api.profile(), api.portals().catch(() => null)]);
+        if (cancelled) return;
+        setProfile(state.profile);
+        if (portals) {
+          setWants({
+            positive: [...(portals.title_filter?.positive || [])],
+            allow: [...(portals.location_filter?.allow || [])],
+            salaryMin: portals.salary_filter?.min ? String(portals.salary_filter.min) : "",
+          });
+        }
+        const saved = state.onboardingStep ?? 0;
+        if (!restored.current && saved > 0) {
+          setStepIndex(Math.min(saved, STEPS.length - 1));
+        }
+      } catch {
+        /* start fresh */
+      } finally {
+        restored.current = true;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  async function saveProfileAndContinue() {
-    setBusy(true);
+  const step = STEPS[stepIndex];
+  const set = <K extends keyof UserProfile>(key: K, value: UserProfile[K]) =>
+    setProfile((p) => ({ ...p, [key]: value }));
+
+  function go(to: number) {
+    setDirection(to > stepIndex ? 1 : -1);
+    setStepIndex(to);
     setError(null);
-    try {
-      const state = await api.updateProfile(profile);
-      setProfile(state.profile);
-      setStep(3);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
+    void api.setOnboardingStep(to).catch(() => {});
   }
 
-  async function saveFiltersAndContinue(skip: boolean) {
+  async function persist(): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
-      if (!skip) {
+      if (step.id === "about" || step.id === "authorization") {
+        const state = await api.updateProfile(profile);
+        setProfile(state.profile);
+      } else if (step.id === "wants") {
         await api.updateFilters({
-          title_filter: { positive: draft.positive },
-          location_filter: { allow: draft.allow },
+          title_filter: { positive: wants.positive },
+          location_filter: { allow: wants.allow },
           salary_filter: {
-            min: draft.salaryMin ? Number(draft.salaryMin) : 0,
+            min: wants.salaryMin ? Number(wants.salaryMin) : 0,
             currency: "USD",
           },
-          max_posting_age_days: draft.maxAge ? Number(draft.maxAge) : null,
         });
       }
-      setStep(4);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  async function importPortalsAndContinue(skip: boolean) {
+  async function next() {
+    if (!(await persist())) return;
+    go(Math.min(STEPS.length - 1, stepIndex + 1));
+  }
+
+  async function importStock() {
     setBusy(true);
     setError(null);
     try {
-      if (!skip) {
-        const data = await api.importPortals();
-        const companies = data.counts?.tracked_companies?.total ?? 0;
-        const boards = data.counts?.job_boards?.total ?? 0;
-        setImportSummary(
-          `Imported ${companies} companies and ${boards} job boards.`,
-        );
-      } else {
-        setImportSummary(null);
-      }
-      setStep(5);
+      const data = await api.importPortals();
+      const companies = data.counts?.tracked_companies?.total ?? 0;
+      const boards = data.counts?.job_boards?.total ?? 0;
+      setImportSummary(`Added ${companies} career pages and ${boards} job boards.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -122,7 +180,7 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
     setError(null);
     try {
       const state = await api.completeOnboarding();
-      onComplete(state.profile);
+      onComplete(state.profile, { startTour, startScan });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -130,189 +188,322 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
     }
   }
 
-  if (step === 1) {
-    return (
-      <WizardChrome
-        step={1}
-        title="Welcome to Project X"
-        description="A local workspace for tracking company portals, scanning jobs, and triaging matches. Everything stays on this machine."
-        onNext={() => {
-          setError(null);
-          setStep(2);
-        }}
-        nextLabel="Get started"
-      >
-        <ul className="space-y-2 text-sm text-muted-foreground">
-          <li>No account or cloud sync — your data never leaves this device.</li>
-          <li>A short setup so scans match what you actually want.</li>
-          <li>You can change profile, filters, and portals anytime.</li>
-        </ul>
-      </WizardChrome>
-    );
-  }
+  const resolved = resolvedTheme(appearance.mode);
+  const displayName = profile.preferredName || profile.firstName;
+  const canSkip = step.id === "cv" || step.id === "wants" || step.id === "sources" || step.id === "theme";
 
-  if (step === 2) {
-    return (
-      <WizardChrome
-        step={2}
-        title="Your profile"
-        description="Profile name identifies this Profile (no spaces). First, middle, last name and the rest are kept for job applications."
-        error={error}
-        busy={busy}
-        onBack={() => {
-          setError(null);
-          setStep(1);
-        }}
-        onNext={saveProfileAndContinue}
-        nextLabel="Continue"
-      >
-        <ProfileForm
-          idPrefix="onboard"
-          value={profile}
-          onChange={setProfile}
-          disabled={busy}
-        />
-      </WizardChrome>
-    );
-  }
-
-  if (step === 3) {
-    return (
-      <WizardChrome
-        step={3}
-        title="Scan filters"
-        description="Optional starting rules. You can refine these later under Filters."
-        error={error}
-        busy={busy}
-        onBack={() => {
-          setError(null);
-          setStep(2);
-        }}
-        onNext={() => saveFiltersAndContinue(false)}
-        nextLabel="Save & continue"
-        extraActions={
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={() => saveFiltersAndContinue(true)}
+  const body = useMemo(() => {
+    switch (step.id) {
+      case "welcome":
+        return (
+          <div>
+            <span className="mb-5 inline-flex items-center gap-2 rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground">
+              <Sparkles className="size-3.5" /> Project X
+            </span>
+            <h1 className="text-balance text-4xl font-semibold tracking-tight sm:text-5xl">
+              Apply to the right jobs, <span className="text-primary">faster</span>.
+            </h1>
+            <p className="mt-4 max-w-xl text-lg text-muted-foreground">
+              Find jobs, keep them organized, and fill applications from one profile. It takes about
+              two minutes to set up, and everything stays on this Mac.
+            </p>
+            <ul className="mt-8 grid gap-3 sm:grid-cols-3">
+              {[
+                { icon: Compass, t: "Discover", d: "Scans pull jobs that match you." },
+                { icon: Briefcase, t: "Pipeline", d: "Triage with the keyboard." },
+                { icon: FileText, t: "Apply", d: "Focused mode fills forms for you." },
+              ].map(({ icon: Icon, t, d }) => (
+                <li key={t} className="surface p-4">
+                  <Icon className="mb-2 size-5 text-primary" />
+                  <p className="text-sm font-semibold">{t}</p>
+                  <p className="text-sm text-muted-foreground">{d}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      case "cv":
+        return (
+          <StepShell
+            icon={<FileText className="size-6" />}
+            title="Add your CV"
+            description="Upload the version you use most. You can keep several and choose per application later."
           >
-            Skip
-          </Button>
-        }
-      >
-        <div className="space-y-5">
-          <div className="space-y-1.5">
-            <Label htmlFor="onboard-titles">Job titles to match</Label>
-            <TagInput
-              id="onboard-titles"
-              values={draft.positive}
-              onChange={(positive) => setDraft((d) => ({ ...d, positive }))}
-              placeholder="e.g. Software Engineer"
+            <CvDropzone
+              compact={Boolean(cvs && cvs.length)}
+              onUploaded={(_cv, all) => setCvs(all)}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="onboard-locs">Locations to allow</Label>
-            <TagInput
-              id="onboard-locs"
-              values={draft.allow}
-              onChange={(allow) => setDraft((d) => ({ ...d, allow }))}
-              placeholder="e.g. Remote, New York"
-            />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="onboard-sal">Salary min (USD)</Label>
-              <Input
-                id="onboard-sal"
+            {cvs && cvs.length > 0 ? (
+              <ul className="mt-4 space-y-2" aria-label="Uploaded CVs">
+                {cvs.map((c) => (
+                  <li
+                    key={c.id}
+                    className="flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-2.5 text-sm"
+                  >
+                    <Check className="size-4 text-status-accepted" />
+                    <span className="min-w-0 flex-1 truncate font-medium">{c.label}</span>
+                    {c.isDefault ? (
+                      <span className="rounded-full bg-accent px-2 py-0.5 text-xs text-accent-foreground">
+                        Default
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </StepShell>
+        );
+      case "about":
+        return (
+          <StepShell
+            icon={<User className="size-6" />}
+            title="Tell us about you"
+            description="The basics that every application asks for. You can add the rest later in Profile."
+          >
+            <FormGrid>
+              <TextField label="First name" value={profile.firstName} onChange={(v) => set("firstName", v)} autoComplete="given-name" autoFocus />
+              <TextField label="Last name" value={profile.lastName} onChange={(v) => set("lastName", v)} autoComplete="family-name" />
+              <TextField label="Email" type="email" value={profile.email} onChange={(v) => set("email", v)} autoComplete="email" />
+              <TextField label="Phone" type="tel" value={profile.phone} onChange={(v) => set("phone", v)} autoComplete="tel" />
+              <TextField
+                label="Where are you based?"
+                value={profile.location}
+                onChange={(v) => set("location", v)}
+                placeholder="San Francisco, CA"
+              />
+              <TextField label="LinkedIn" value={profile.linkedin} onChange={(v) => set("linkedin", v)} placeholder="linkedin.com/in/you" />
+            </FormGrid>
+          </StepShell>
+        );
+      case "authorization": {
+        const a = profile.authorization;
+        const setA = (k: keyof UserProfile["authorization"], v: string) =>
+          setProfile((p) => ({ ...p, authorization: { ...p.authorization, [k]: v } }));
+        return (
+          <StepShell
+            icon={<ShieldCheck className="size-6" />}
+            title="Work authorization"
+            description="Nearly every application asks about visas and sponsorship. Answer once and it's filled for you. On F-1? Choose your status below."
+          >
+            <FormGrid>
+              <SelectField label="Current status" value={a.status} onChange={(v) => setA("status", v)} options={WORK_STATUS} />
+              <TextField label="Country you work in" value={a.workCountry} onChange={(v) => setA("workCountry", v)} placeholder="United States" />
+              <ChoiceField label="Authorized to work there?" value={a.authorizedToWork} onChange={(v) => setA("authorizedToWork", v)} options={YES_NO} />
+              <ChoiceField label="Need sponsorship now?" value={a.requiresSponsorship} onChange={(v) => setA("requiresSponsorship", v)} options={YES_NO} />
+              <ChoiceField label="Need sponsorship in the future?" value={a.futureSponsorship} onChange={(v) => setA("futureSponsorship", v)} options={YES_NO} hint="For example, OPT now and H-1B later." />
+            </FormGrid>
+          </StepShell>
+        );
+      }
+      case "wants":
+        return (
+          <StepShell
+            icon={<Compass className="size-6" />}
+            title="What are you looking for?"
+            description="Scans keep only jobs that fit. Change these any time in Preferences."
+          >
+            <div className="space-y-5">
+              <Field label="Job titles" htmlFor="ob-titles" hint="Press Enter after each.">
+                <TagInput
+                  id="ob-titles"
+                  values={wants.positive}
+                  onChange={(positive) => setWants((w) => ({ ...w, positive }))}
+                  placeholder="e.g. Software Engineer"
+                />
+              </Field>
+              <Field label="Locations" htmlFor="ob-locs">
+                <TagInput
+                  id="ob-locs"
+                  values={wants.allow}
+                  onChange={(allow) => setWants((w) => ({ ...w, allow }))}
+                  placeholder="e.g. Remote, New York"
+                />
+              </Field>
+              <TextField
+                label="Minimum salary (USD / year)"
                 type="number"
                 min={0}
-                value={draft.salaryMin}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, salaryMin: e.target.value }))
-                }
+                value={wants.salaryMin}
+                onChange={(salaryMin) => setWants((w) => ({ ...w, salaryMin }))}
+                className="max-w-xs"
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="onboard-age">Max posting age (days)</Label>
-              <Input
-                id="onboard-age"
-                type="number"
-                min={0}
-                value={draft.maxAge}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, maxAge: e.target.value }))
-                }
-              />
-            </div>
-          </div>
-        </div>
-      </WizardChrome>
-    );
-  }
-
-  if (step === 4) {
-    return (
-      <WizardChrome
-        step={4}
-        title="Import starter portals"
-        description="Load the bundled company and job-board list so you can start scanning quickly. You can skip and add portals yourself."
-        error={error}
-        busy={busy}
-        onBack={() => {
-          setError(null);
-          setStep(3);
-        }}
-        onNext={() => importPortalsAndContinue(false)}
-        nextLabel="Import stock list"
-        extraActions={
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={() => importPortalsAndContinue(true)}
+          </StepShell>
+        );
+      case "sources":
+        return (
+          <StepShell
+            icon={<MapIcon className="size-6" />}
+            title="Where should we look?"
+            description="Start with a curated list of about 200 company career pages and 30 job boards. You can add or remove sources any time."
           >
-            Skip
-          </Button>
-        }
-      >
-        <p className="text-sm text-muted-foreground">
-          The stock seed includes roughly 205 tracked companies and 32 job
-          boards from the Career Ops template. Existing portals will be backed
-          up before import.
-        </p>
-      </WizardChrome>
-    );
-  }
+            {importSummary ? (
+              <p className="flex items-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm text-accent-foreground" role="status">
+                <Check className="size-4" /> {importSummary}
+              </p>
+            ) : (
+              <Button size="lg" onClick={() => void importStock()} disabled={busy}>
+                {busy ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                Import the starter list
+              </Button>
+            )}
+          </StepShell>
+        );
+      case "theme":
+        return (
+          <StepShell
+            icon={<Palette className="size-6" />}
+            title="Make it yours"
+            description="Pick a look. You can fine-tune density and fonts later in Settings."
+          >
+            <Segmented<Theme>
+              ariaLabel="Mode"
+              className="mb-5"
+              value={appearance.mode}
+              onChange={appearance.setMode}
+              items={[
+                { id: "light", label: "Light" },
+                { id: "dark", label: "Dark" },
+                { id: "system", label: "System" },
+              ]}
+            />
+            <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Theme">
+              {PALETTES.map((p) => {
+                const on = appearance.palette === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => appearance.setPalette(p.id)}
+                    className={cn(
+                      "rounded-2xl border bg-card p-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                      on ? "border-primary ring-2 ring-primary/30" : "border-border hover:border-primary/40",
+                    )}
+                  >
+                    <ThemePreview palette={p} mode={resolved} className="h-16" />
+                    <p className="mt-2 px-1 text-sm font-semibold">{p.label}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </StepShell>
+        );
+      case "done":
+        return (
+          <StepShell
+            icon={<PartyPopper className="size-6" />}
+            title={displayName ? `You're all set, ${displayName}` : "You're all set"}
+            description="Your profile, preferences and sources are saved. Here's how to start."
+          >
+            <ul className="space-y-3">
+              <li>
+                <label className="surface flex cursor-pointer items-center gap-3 p-4">
+                  <Checkbox checked={startScan} onCheckedChange={(v) => setStartScan(v === true)} />
+                  <span>
+                    <span className="block text-sm font-semibold">Run my first scan</span>
+                    <span className="block text-sm text-muted-foreground">
+                      Pull in jobs that match your preferences right away.
+                    </span>
+                  </span>
+                </label>
+              </li>
+              <li>
+                <label className="surface flex cursor-pointer items-center gap-3 p-4">
+                  <Checkbox checked={startTour} onCheckedChange={(v) => setStartTour(v === true)} />
+                  <span>
+                    <span className="block text-sm font-semibold">Show me around</span>
+                    <span className="block text-sm text-muted-foreground">
+                      A 30-second tour. Replay it any time from Settings.
+                    </span>
+                  </span>
+                </label>
+              </li>
+            </ul>
+          </StepShell>
+        );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step.id, profile, wants, cvs, importSummary, busy, appearance, resolved, startScan, startTour, displayName]);
+
+  const last = stepIndex === STEPS.length - 1;
 
   return (
-    <WizardChrome
-      step={5}
-      title="You’re ready"
-      description="Head into the app to manage portals, run a scan, and triage matches in Inbox."
-      error={error}
-      busy={busy}
-      onBack={() => {
-        setError(null);
-        setStep(4);
-      }}
-      onNext={finish}
-      nextLabel="Enter Project X"
-    >
-      <ul className="space-y-2 text-sm text-muted-foreground">
-        <li>
-          Profile saved
-          {profile.profileName
-            ? ` as ${profile.profileName}`
-            : profile.firstName
-              ? ` for ${profile.firstName}`
-              : ""}.
-        </li>
-        {importSummary ? <li>{importSummary}</li> : <li>Portals import skipped.</li>}
-        <li>Open Profile or Settings anytime from the sidebar account menu.</li>
-      </ul>
-    </WizardChrome>
+    <div className="ambient flex min-h-screen flex-col bg-background text-foreground">
+      <header className="mx-auto flex w-full max-w-3xl items-center justify-between px-6 pt-8">
+        <ol className="flex flex-1 items-center gap-1.5" aria-label="Setup progress">
+          {STEPS.map((s, i) => (
+            <li
+              key={s.id}
+              className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
+              aria-current={i === stepIndex ? "step" : undefined}
+              title={s.label}
+            >
+              <motion.div
+                className="h-full rounded-full bg-primary"
+                initial={false}
+                animate={{ width: i <= stepIndex ? "100%" : "0%" }}
+                transition={{ duration: 0.3 }}
+              />
+            </li>
+          ))}
+        </ol>
+        <span className="ml-4 text-xs tabular-nums text-muted-foreground">
+          {stepIndex + 1} / {STEPS.length}
+        </span>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-6 py-10">
+        <AnimatePresence mode="wait" initial={false} custom={direction}>
+          <motion.div
+            key={step.id}
+            custom={direction}
+            initial={{ opacity: 0, x: 24 * direction }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -24 * direction }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+          >
+            {body}
+          </motion.div>
+        </AnimatePresence>
+        {error ? (
+          <p className="mt-5 rounded-xl bg-destructive/10 px-4 py-2.5 text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </main>
+
+      <footer className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-6 pb-10">
+        <Button
+          variant="ghost"
+          onClick={() => go(stepIndex - 1)}
+          disabled={busy || stepIndex === 0}
+          className={stepIndex === 0 ? "invisible" : undefined}
+        >
+          <ArrowLeft /> Back
+        </Button>
+        <div className="flex items-center gap-2">
+          {canSkip ? (
+            <Button variant="ghost" disabled={busy} onClick={() => go(stepIndex + 1)}>
+              Skip
+            </Button>
+          ) : null}
+          {last ? (
+            <Button size="lg" onClick={() => void finish()} disabled={busy}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              Enter Project X
+              <ArrowRight />
+            </Button>
+          ) : (
+            <Button size="lg" onClick={() => void next()} disabled={busy}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              {step.id === "welcome" ? "Get started" : "Continue"}
+              <ArrowRight />
+            </Button>
+          )}
+        </div>
+      </footer>
+    </div>
   );
 }
