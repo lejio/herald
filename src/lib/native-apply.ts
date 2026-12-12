@@ -22,6 +22,7 @@ import {
   type SubmitOutcome,
   type VerifyFillResult,
 } from "../../shared/apply-core.mjs";
+import { cvUploadName } from "../../shared/cv-upload-name.mjs";
 import type { ApplyField, ApplyFillIssue, ApplySession, ApplySubmitResult, UserProfile } from "../api";
 
 export type NativeBounds = { x: number; y: number; width: number; height: number };
@@ -75,6 +76,8 @@ const CORE_EXPORTS = [
   "listOpenComboboxOptions",
   "clickComboboxOption",
   "openCombobox",
+  "closeOpenComboboxMenus",
+  "readNativeSelectOptions",
 ] as const;
 
 function issuesFromVerify(v: VerifyFillResult): ApplyFillIssue[] {
@@ -169,6 +172,8 @@ export function createNativeApply(deps: NativeDeps) {
   type State = {
     id: string;
     jobId: number | null;
+    /** Role title for employer-facing CV filename. */
+    role: string;
     url: string;
     pageUrl: string;
     title: string;
@@ -266,8 +271,20 @@ export function createNativeApply(deps: NativeDeps) {
   }
 
   async function rescan(st: State): Promise<ScanResult> {
+    const prevByKey = new Map(
+      st.fields
+        .filter((f) => f.combobox && f.options?.length)
+        .map((f) => [fieldStableKey(f), f.options!] as const),
+    );
     const scan = await evalCore<ScanResult>("scanApplicationForm", MAX_FIELDS);
-    st.fields = scan.fields.map(toApplyField);
+    st.fields = scan.fields.map((raw) => {
+      const f = toApplyField(raw);
+      if (f.combobox && !(f.options && f.options.length)) {
+        const cached = prevByKey.get(fieldStableKey(f));
+        if (cached?.length) f.options = cached;
+      }
+      return f;
+    });
     st.submitLabel = scan.submit;
     st.title = scan.title;
     st.pageUrl = scan.url;
@@ -368,6 +385,7 @@ export function createNativeApply(deps: NativeDeps) {
   async function start(p: {
     jobId?: number | null;
     url: string;
+    role?: string;
     bounds: NativeBounds;
   }): Promise<ApplySession> {
     let url: string;
@@ -386,6 +404,7 @@ export function createNativeApply(deps: NativeDeps) {
     const st: State = {
       id: `native-${++counter}`,
       jobId: p.jobId ?? null,
+      role: String(p.role ?? "").trim(),
       url,
       pageUrl: url,
       title: "",
@@ -479,7 +498,56 @@ export function createNativeApply(deps: NativeDeps) {
     return f;
   }
 
+  /** Open a combobox (or empty select) and cache visible option labels on the field. */
+  async function listFieldOptions(index: number): Promise<ApplySession> {
+    const st = need();
+    return enqueue(async () => {
+      const f = fieldAt(st, index);
+      if (f.kind !== "select" && f.kind !== "radio") {
+        throw new NativeApplyError("That field isn't a dropdown", "BAD_FIELD");
+      }
+      if (f.options?.length && !f.combobox) return publicState(st);
+
+      // Native <select>: read options from the element itself.
+      const native = await evalCore<{ value: string; label: string }[]>(
+        "readNativeSelectOptions",
+        sel(index),
+      ).catch(() => [] as { value: string; label: string }[]);
+      if (native.length) {
+        f.options = native;
+        f.combobox = false;
+        emit();
+        return publicState(st);
+      }
+
+      if (f.combobox || !f.options?.length) {
+        // Close any leftover country/phone menus before opening this field.
+        await evalCore("closeOpenComboboxMenus").catch(() => {});
+        await deps.sleep(60);
+        const opened = await evalCore<boolean>("openCombobox", sel(index));
+        if (!opened) {
+          throw new NativeApplyError(`Couldn't open “${f.label || "field"}”.`, "FILL_FAILED");
+        }
+        let labels: string[] = [];
+        for (let i = 0; i < 10; i++) {
+          await deps.sleep(80 + i * 40);
+          // Scope to this field so other listboxes aren't mixed in.
+          labels = await evalCore<string[]>("listOpenComboboxOptions", sel(index));
+          if (labels.length) break;
+        }
+        if (labels.length) {
+          f.options = labels.map((label) => ({ value: label, label }));
+        }
+        await evalCore("closeOpenComboboxMenus").catch(() => {});
+      }
+      emit();
+      return publicState(st);
+    });
+  }
+
   async function applyCombobox(f: ApplyField, value: string) {
+    await evalCore("closeOpenComboboxMenus").catch(() => {});
+    await deps.sleep(40);
     const opened = await evalCore<boolean>("openCombobox", sel(f.index));
     if (!opened) throw new NativeApplyError(`Couldn't open “${f.label || "field"}”.`, "FILL_FAILED");
     // Type to filter without Enter (Enter can submit).
@@ -493,7 +561,7 @@ export function createNativeApply(deps: NativeDeps) {
       await evalCore("applyFieldValue", sel(f.index), "text", typed);
       await deps.sleep(120);
     }
-    const options = await evalCore<string[]>("listOpenComboboxOptions");
+    const options = await evalCore<string[]>("listOpenComboboxOptions", sel(f.index));
     const pick = pickComboboxOption(options, value);
     if (pick < 0) {
       await evalCore("clickElement", "body").catch(() => {});
@@ -638,6 +706,14 @@ export function createNativeApply(deps: NativeDeps) {
         "NO_RESUME",
       );
     }
+    const profile = await deps.getProfile();
+    const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ");
+    const extMatch = String(resume.name).match(/(\.[A-Za-z0-9]{1,8})$/);
+    const uploadName = cvUploadName({
+      fullName,
+      role: st.role,
+      ext: extMatch?.[1] || ".pdf",
+    });
     return enqueue(async () => {
       const f = fieldAt(st, index);
       if (f.kind !== "file") {
@@ -652,7 +728,7 @@ export function createNativeApply(deps: NativeDeps) {
       const res = await evalCore<{ ok: boolean; reason?: string; method?: string }>(
         "attachFile",
         sel(index),
-        resume.name,
+        uploadName,
         resume.mime,
         resume.base64,
       );
@@ -662,7 +738,7 @@ export function createNativeApply(deps: NativeDeps) {
           "UPLOAD_FAILED",
         );
       }
-      remember(st, f, resume.name);
+      remember(st, f, uploadName);
       await deps.sleep(400);
       await rescan(st);
       const after =
@@ -734,6 +810,7 @@ export function createNativeApply(deps: NativeDeps) {
     focusField,
     fillFromProfile,
     uploadResume,
+    listFieldOptions,
     submit,
     subscribe(cb: Listener) {
       listeners.add(cb);

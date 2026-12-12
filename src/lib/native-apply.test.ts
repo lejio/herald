@@ -68,6 +68,70 @@ const TWO_FIELDS = [
 ];
 
 describe("buildCallScript / parseEvalResult", () => {
+  it("keeps native <select> options even when role=combobox", () => {
+    document.body.innerHTML = `
+      <label for="c">Country</label>
+      <select id="c" role="combobox">
+        <option value="">Select…</option>
+        <option value="us">United States</option>
+        <option value="ca">Canada</option>
+      </select>
+    `;
+    const raw = JSON.stringify(window.eval(buildCallScript("scanApplicationForm", [80])));
+    const scan = parseEvalResult<{ fields: { kind: string; combobox?: boolean; options?: { value: string }[] }[] }>(
+      raw,
+    );
+    const country = scan.fields.find((f) => f.kind === "select");
+    expect(country?.combobox).toBeFalsy();
+    expect(country?.options?.map((o) => o.value)).toEqual(["", "us", "ca"]);
+  });
+
+  it("readNativeSelectOptions returns option rows for a select", () => {
+    document.body.innerHTML = `<select id="s" data-px-field="0"><option value="a">Alpha</option><option value="b">Beta</option></select>`;
+    const raw = JSON.stringify(
+      window.eval(buildCallScript("readNativeSelectOptions", ['[data-px-field="0"]'])),
+    );
+    expect(parseEvalResult<{ value: string; label: string }[]>(raw)).toEqual([
+      { value: "a", label: "Alpha" },
+      { value: "b", label: "Beta" },
+    ]);
+  });
+
+  it("listOpenComboboxOptions reads visible role=option nodes", () => {
+    document.body.innerHTML = `
+      <div role="listbox">
+        <div role="option">United States</div>
+        <div role="option">Canada</div>
+        <div role="option" style="display:none">Hidden</div>
+      </div>
+    `;
+    const raw = JSON.stringify(window.eval(buildCallScript("listOpenComboboxOptions", [])));
+    expect(parseEvalResult<string[]>(raw)).toEqual(["United States", "Canada"]);
+  });
+
+  it("listOpenComboboxOptions scopes to the field's listbox, not other menus", () => {
+    document.body.innerHTML = `
+      <input id="phone" data-px-field="1" role="combobox" aria-controls="phone-list" />
+      <div id="phone-list" role="listbox">
+        <div role="option">+1</div>
+        <div role="option">+44</div>
+      </div>
+      <input id="country" data-px-field="2" role="combobox" aria-controls="country-list" />
+      <div id="country-list" role="listbox">
+        <div role="option">United States</div>
+        <div role="option">Canada</div>
+      </div>
+    `;
+    const phone = parseEvalResult<string[]>(
+      JSON.stringify(window.eval(buildCallScript("listOpenComboboxOptions", ['[data-px-field="1"]']))),
+    );
+    const country = parseEvalResult<string[]>(
+      JSON.stringify(window.eval(buildCallScript("listOpenComboboxOptions", ['[data-px-field="2"]']))),
+    );
+    expect(phone).toEqual(["+1", "+44"]);
+    expect(country).toEqual(["United States", "Canada"]);
+  });
+
   it("runs a core function inside a page-like scope and returns a wrapped result", () => {
     document.body.innerHTML = `<input id="a" data-px-field="0" />`;
     const script = buildCallScript("applyFieldValue", ['[data-px-field="0"]', "text", "Ada"]);
@@ -316,11 +380,15 @@ describe("createNativeApply", () => {
         getResume: async () => ({ name: "cv.pdf", mime: "application/pdf", base64: "JVBERi0x" }),
       });
       const api = createNativeApply(deps);
-      await api.start({ url: "https://jobs.example.com/7", bounds: BOUNDS });
+      await api.start({
+        url: "https://jobs.example.com/7",
+        role: "Backend Engineer",
+        bounds: BOUNDS,
+      });
       await api.uploadResume(2);
       expect(calls.find((c) => c.fn === "attachFile")?.args).toEqual([
         '[data-px-field="2"]',
-        "cv.pdf",
+        "Ada-Lovelace-Backend-Engineer-CV.pdf",
         "application/pdf",
         "JVBERi0x",
       ]);
