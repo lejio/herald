@@ -13,6 +13,7 @@ const driver = vi.hoisted(() => ({
   fillFromProfile: vi.fn(),
   submit: vi.fn(),
   uploadResume: vi.fn(),
+  listFieldOptions: vi.fn(),
   input: vi.fn(),
   stream: vi.fn(),
   setBounds: vi.fn(),
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   profile: vi.fn(),
   cvs: vi.fn(),
   setJobStatus: vi.fn(),
+  planApplyAnswers: vi.fn(),
 }));
 
 vi.mock("@/lib/apply-driver", () => ({ createApplyDriver: () => driver }));
@@ -38,6 +40,7 @@ vi.mock("@/api", async (orig) => {
       profile: mocks.profile,
       cvs: mocks.cvs,
       setJobStatus: mocks.setJobStatus,
+      planApplyAnswers: mocks.planApplyAnswers,
     },
   };
 });
@@ -113,6 +116,7 @@ beforeEach(() => {
   driver.setBounds.mockResolvedValue(undefined);
   driver.setVisible.mockResolvedValue(undefined);
   driver.focusField.mockImplementation(async () => ({ session: makeSession() }));
+  driver.listFieldOptions.mockImplementation(async () => ({ session: makeSession() }));
   mocks.jobs.mockResolvedValue({
     jobs: [job(7), job(8)],
     counts: { inbox: 2, applied: 0, interview: 0, rejected: 0, accepted: 0, skip: 0 },
@@ -122,6 +126,7 @@ beforeEach(() => {
     onboardingCompleted: true,
   });
   mocks.cvs.mockResolvedValue({ cvs: [cv("a", "General", true), cv("b", "Backend")] });
+  mocks.planApplyAnswers.mockResolvedValue({ answers: {}, skipped: [] });
 });
 
 describe("ApplyMode", () => {
@@ -131,13 +136,20 @@ describe("ApplyMode", () => {
     expect(screen.getByTestId("apply-webview")).toBeTruthy();
     expect(await screen.findByLabelText(/first name/i)).toBeTruthy();
     expect(driver.start).toHaveBeenCalledWith(
-      { id: 7, url: "https://jobs.example.com/7" },
+      { id: 7, url: "https://jobs.example.com/7", role: "Backend Engineer" },
       expect.objectContaining({
         bounds: expect.objectContaining({ x: expect.any(Number), width: expect.any(Number) }),
       }),
     );
     expect(screen.getByText("Backend Engineer")).toBeTruthy();
-    expect(screen.getByText(/2 required left/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^fill$/i })).toBeTruthy();
+    const cvSelect = screen.getByLabelText(/choose cv/i);
+    expect(cvSelect).toBeTruthy();
+    expect(Array.from(cvSelect.querySelectorAll("option")).some((o) => /upload new/i.test(o.textContent || ""))).toBe(
+      true,
+    );
+    expect(screen.queryByRole("button", { name: /next field/i })).toBeNull();
+    expect(screen.queryByText(/required left/i)).toBeNull();
   });
 
   it("reports a missing job", async () => {
@@ -159,19 +171,69 @@ describe("ApplyMode", () => {
     });
     renderMode();
     await screen.findByLabelText(/first name/i);
-    await user.selectOptions(await screen.findByLabelText(/cv to attach/i), "b");
-    await user.click(screen.getByRole("button", { name: /next field/i }));
-    await user.click(await screen.findByRole("button", { name: /attach backend/i }));
+    await user.selectOptions(await screen.findByLabelText(/choose cv/i), "b");
+    await user.click(await screen.findByRole("button", { name: /^attach$/i }));
     await waitFor(() => expect(driver.uploadResume).toHaveBeenCalledWith("native-1", 1, "b"));
     expect(await screen.findByText(/attached backend/i)).toBeTruthy();
   });
 
-  it("autofills from the profile", async () => {
+  it("renders selects as one-click dropdowns, not text fields", async () => {
+    const user = userEvent.setup();
+    driver.start.mockResolvedValue({
+      session: makeSession({
+        fields: [
+          {
+            index: 0,
+            kind: "select",
+            label: "Country",
+            name: "country",
+            required: true,
+            value: "",
+            options: [
+              { value: "us", label: "United States" },
+              { value: "ca", label: "Canada" },
+            ],
+          },
+        ],
+      }),
+    });
+    driver.setField.mockResolvedValue({
+      session: makeSession({
+        fields: [
+          {
+            index: 0,
+            kind: "select",
+            label: "Country",
+            name: "country",
+            required: true,
+            value: "ca",
+            options: [
+              { value: "us", label: "United States" },
+              { value: "ca", label: "Canada" },
+            ],
+          },
+        ],
+      }),
+    });
+    renderMode();
+    const trigger = await screen.findByLabelText(/country/i);
+    expect(trigger.getAttribute("aria-haspopup")).toBe("listbox");
+    expect(screen.queryByPlaceholderText(/type to match/i)).toBeNull();
+    await user.click(trigger);
+    expect(await screen.findByRole("listbox", { name: /country/i })).toBeTruthy();
+    await user.click(screen.getByRole("option", { name: /^canada$/i }));
+    await waitFor(() => expect(driver.setField).toHaveBeenCalledWith("native-1", 0, "ca"));
+  });
+
+  it("fills from profile then drafts remaining answers", async () => {
     const user = userEvent.setup();
     driver.fillFromProfile.mockResolvedValue({ session: makeSession(), filled: 1 });
+    mocks.planApplyAnswers.mockResolvedValue({ answers: {}, skipped: [] });
     renderMode();
     await screen.findByLabelText(/first name/i);
     await user.click(screen.getByRole("button", { name: /^fill$/i }));
+    await waitFor(() => expect(driver.fillFromProfile).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.planApplyAnswers).toHaveBeenCalled());
     expect(await screen.findByText(/filled 1 field/i)).toBeTruthy();
   });
 
