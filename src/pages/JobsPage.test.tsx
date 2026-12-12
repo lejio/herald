@@ -6,17 +6,26 @@ import type { InboxJob, VerifyInboxResult } from "../api";
 const mocks = vi.hoisted(() => ({
   jobs: vi.fn(),
   verifyInbox: vi.fn(),
+  getJobEvaluation: vi.fn(async () => ({ evaluation: null })),
 }));
 
 vi.mock("../api", () => ({
-  api: { jobs: mocks.jobs, verifyInbox: mocks.verifyInbox },
+  api: {
+    jobs: mocks.jobs,
+    verifyInbox: mocks.verifyInbox,
+    getJobEvaluation: mocks.getJobEvaluation,
+  },
   runEvaluateStream: vi.fn(),
+  runTailoredCvStream: vi.fn(),
+  runCoverStream: vi.fn(),
+  runTriageStream: vi.fn(),
 }));
 
 import { JobsPage } from "./JobsPage";
 
 const COUNTS = {
   inbox: 2,
+  evaluate: 0,
   applied: 0,
   interview: 0,
   rejected: 0,

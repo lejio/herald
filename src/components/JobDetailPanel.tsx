@@ -6,13 +6,17 @@ import type {
   JobDetailBlock,
   JobDetailFacts,
   JobDetailSection,
+  JobEvaluation,
   JobStatus,
 } from "../api";
 import { CompanyLogo } from "@/components/CompanyLogo";
+import { EvalProgress } from "@/components/EvalProgress";
 import { Kbd } from "@/components/Kbd";
 import { Button } from "@/components/ui/button";
+import type { EvalSession } from "@/lib/eval-session";
 
 export const JOB_ACTIONS: { status: JobStatus; label: string; kbd: string }[] = [
+  { status: "evaluate", label: "To evaluate", kbd: "V" },
   { status: "applied", label: "Mark applied", kbd: "⇧A" },
   { status: "interview", label: "Interview", kbd: "I" },
   { status: "rejected", label: "Reject", kbd: "R" },
@@ -28,6 +32,8 @@ export function JobActions({
   onEvaluate,
   onRemove,
   onApply,
+  onTailoredCv,
+  onCover,
 }: {
   job: InboxJob;
   busy: boolean;
@@ -36,6 +42,8 @@ export function JobActions({
   onRemove: () => void;
   /** Opens the focused apply view. */
   onApply?: () => void;
+  onTailoredCv?: () => void;
+  onCover?: () => void;
 }) {
   return (
     <div className="flex flex-wrap gap-1">
@@ -80,6 +88,30 @@ export function JobActions({
         Evaluate
         <Kbd className="h-4 min-w-4">E</Kbd>
       </Button>
+      {onTailoredCv ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={busy}
+          onClick={onTailoredCv}
+          className="gap-1"
+        >
+          {job.tailoredCvId ? "Re-tailor CV" : "Tailor CV"}
+        </Button>
+      ) : null}
+      {onCover ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={busy}
+          onClick={onCover}
+          className="gap-1"
+        >
+          {job.hasCover ? "Re-draft cover" : "Draft cover"}
+        </Button>
+      ) : null}
       <Button
         type="button"
         size="xs"
@@ -89,6 +121,59 @@ export function JobActions({
       >
         Remove
       </Button>
+    </div>
+  );
+}
+
+function EvaluationCard({ evaluation }: { evaluation: JobEvaluation }) {
+  const strengths = evaluation.summary?.strengths?.slice(0, 3) ?? [];
+  const gaps = evaluation.summary?.softGaps?.slice(0, 3) ?? [];
+  return (
+    <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="font-mono text-sm tabular-nums">
+          {evaluation.score != null ? `${evaluation.score}/5` : "—/5"}
+        </span>
+        {evaluation.band?.label ? (
+          <span className="text-xs font-medium text-foreground">
+            {evaluation.band.label}
+          </span>
+        ) : null}
+        {evaluation.action ? (
+          <span className="text-[11px] text-muted-foreground">
+            → {evaluation.action}
+          </span>
+        ) : null}
+      </div>
+      {evaluation.verdict ? (
+        <p className="text-[12px] leading-snug text-muted-foreground">
+          {evaluation.verdict}
+        </p>
+      ) : null}
+      {strengths.length ? (
+        <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+          {strengths.map((s) => (
+            <li key={s}>+ {s}</li>
+          ))}
+        </ul>
+      ) : null}
+      {gaps.length ? (
+        <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+          {gaps.map((s) => (
+            <li key={s}>− {s}</li>
+          ))}
+        </ul>
+      ) : null}
+      {evaluation.reportMd ? (
+        <details className="text-[11px]">
+          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+            Full report
+          </summary>
+          <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed">
+            {evaluation.reportMd}
+          </pre>
+        </details>
+      ) : null}
     </div>
   );
 }
@@ -223,6 +308,9 @@ export function JobDetailPanel({
   error,
   busy,
   evalLog,
+  evalSession,
+  evaluation,
+  workerHint,
   scrollRef,
   onClose,
   onRefresh,
@@ -231,6 +319,8 @@ export function JobDetailPanel({
   onEvaluate,
   onRemove,
   onApply,
+  onTailoredCv,
+  onCover,
 }: {
   job: InboxJob;
   detail: JobDetail | null;
@@ -238,6 +328,9 @@ export function JobDetailPanel({
   error: string | null;
   busy: boolean;
   evalLog?: string;
+  evalSession?: EvalSession | null;
+  evaluation?: JobEvaluation | null;
+  workerHint?: string | null;
   scrollRef?: Ref<HTMLDivElement>;
   onClose: () => void;
   onRefresh: () => void;
@@ -246,6 +339,8 @@ export function JobDetailPanel({
   onEvaluate: () => void;
   onRemove: () => void;
   onApply?: () => void;
+  onTailoredCv?: () => void;
+  onCover?: () => void;
 }) {
   // Section open/closed overrides; panel is keyed by job so this resets per job.
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
@@ -303,7 +398,14 @@ export function JobDetailPanel({
           onEvaluate={onEvaluate}
           onRemove={onRemove}
           onApply={onApply}
+          onTailoredCv={onTailoredCv}
+          onCover={onCover}
         />
+        {workerHint ? (
+          <p className="text-[11px] text-muted-foreground" data-testid="worker-hint">
+            {workerHint}
+          </p>
+        ) : null}
       </div>
 
       <div
@@ -311,7 +413,9 @@ export function JobDetailPanel({
         className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3"
         data-testid="job-detail-body"
       >
-        {evalLog ? (
+        {evalSession ? <EvalProgress session={evalSession} /> : null}
+        {evaluation ? <EvaluationCard evaluation={evaluation} /> : null}
+        {!evalSession && evalLog ? (
           <pre className="max-h-40 overflow-auto rounded-md border border-border bg-muted/30 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap">
             {evalLog}
           </pre>

@@ -2,10 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Inbox, Loader2, Search, ShieldCheck } from "lucide-react";
 import {
   api,
+  runCoverStream,
   runEvaluateStream,
+  runTailoredCvStream,
+  runTriageStream,
   type InboxJob,
   type JobCounts,
   type JobDetail,
+  type JobEvaluation,
   type JobStatus,
   type VerifyInboxResult,
   type VerifyVerdict,
@@ -13,6 +17,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { EvalProgress } from "@/components/EvalProgress";
 import { JobActions, JobDetailPanel } from "@/components/JobDetailPanel";
 import { PageHeader } from "@/components/PageHeader";
 import { Segmented } from "@/components/ui/segmented";
@@ -25,6 +30,16 @@ import {
   JOB_STATUSES,
   type JobStatus as RouteStatus,
 } from "@/lib/routing";
+import {
+  finishEvalSession,
+  getEvalSession,
+  pushEvalLog,
+  pushEvalPhase,
+  reattachEvalWorkers,
+  setEvalWorkerId,
+  startEvalSession,
+  useEvalSession,
+} from "@/lib/eval-session";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import type { ShortcutDef } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -84,6 +99,8 @@ export function JobsPage({
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [evalLog, setEvalLog] = useState<string>("");
+  const [evaluation, setEvaluation] = useState<JobEvaluation | null>(null);
+  const [workerHint, setWorkerHint] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [verifying, setVerifying] = useState(false);
   const [verifySummary, setVerifySummary] = useState<string | null>(null);
@@ -211,6 +228,48 @@ export function JobsPage({
     };
   }, [detailOpen, selectedJobId]);
 
+  const evalSession = useEvalSession(selectedJobId);
+  const evalRunning = evalSession?.status === "running";
+
+  useEffect(() => {
+    void reattachEvalWorkers(selectedJobId);
+    // Mount-only reattach; selected job changes handled below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (evalSession?.evaluation) setEvaluation(evalSession.evaluation);
+  }, [evalSession?.evaluation]);
+
+  useEffect(() => {
+    setEvalLog("");
+    setWorkerHint(null);
+    if (selectedJobId == null) {
+      setEvaluation(null);
+      return;
+    }
+    void reattachEvalWorkers(selectedJobId);
+    // Prefer live session result while an eval is in flight / just finished.
+    const live = getEvalSession(selectedJobId);
+    if (live?.evaluation) {
+      setEvaluation(live.evaluation);
+      return;
+    }
+    if (live?.status === "running") return;
+    let cancelled = false;
+    api
+      .getJobEvaluation(selectedJobId)
+      .then((res) => {
+        if (!cancelled) setEvaluation(res.evaluation);
+      })
+      .catch(() => {
+        if (!cancelled) setEvaluation(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedJobId]);
+
   const refreshDetail = useCallback(async (id: number) => {
     setDetailLoading(true);
     setDetailError(null);
@@ -317,23 +376,124 @@ export function JobsPage({
 
   async function evaluate(job: InboxJob) {
     if (!job.id) return;
+    const jobId = job.id;
     setBusy(true);
     setEvalLog("");
+    setWorkerHint(null);
+    setError(null);
+    startEvalSession(jobId);
+    try {
+      // Starting an evaluation moves the job into the Evaluate stage.
+      if ((job.status ?? "inbox") !== "evaluate") {
+        await api.setJobStatus(jobId, { status: "evaluate" });
+        onStatusChange("evaluate");
+      }
+      // Do not abort on unmount — session store keeps progress for remount.
+      await runEvaluateStream({ jobId }, (ev) => {
+        if (ev.type === "status") {
+          if (ev.workerId || ev.id) setEvalWorkerId(jobId, ev.workerId || ev.id!);
+          pushEvalPhase(jobId, ev.phase);
+        }
+        if (ev.type === "log") {
+          pushEvalLog(jobId, ev.stream, ev.line);
+        }
+        if (ev.type === "error") {
+          setError(ev.message);
+          finishEvalSession(jobId, { error: ev.message });
+        }
+        if (ev.type === "done" && "evaluation" in ev) {
+          const next = ev.evaluation as JobEvaluation | null | undefined;
+          if (next) {
+            setEvaluation(next);
+            finishEvalSession(jobId, {
+              evaluation: next,
+              workerId: ev.workerId ?? null,
+            });
+          } else if (ev.workerId) {
+            setEvalWorkerId(jobId, ev.workerId);
+          }
+        }
+      });
+      await refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      finishEvalSession(jobId, { error: message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function tailorCv(job: InboxJob) {
+    if (!job.id) return;
+    setBusy(true);
+    setEvalLog("");
+    setWorkerHint("Generating tailored CV…");
     setError(null);
     try {
-      await runEvaluateStream({ jobId: job.id }, (ev) => {
-        if (ev.type === "log") {
-          setEvalLog((prev) => `${prev}${ev.line}\n`);
-        }
+      await runTailoredCvStream({ jobId: job.id }, (ev) => {
+        if (ev.type === "log") setEvalLog((prev) => `${prev}${ev.line}\n`);
         if (ev.type === "error") setError(ev.message);
-        if (ev.type === "done" && "evaluation" in ev) {
-          const evaluation = ev.evaluation as {
-            score?: number;
-            verdict?: string;
+        if (ev.type === "done") {
+          setEvalLog((prev) => `${prev}\nTailored CV saved.\n`);
+        }
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+      setWorkerHint(null);
+    }
+  }
+
+  async function draftCover(job: InboxJob) {
+    if (!job.id) return;
+    setBusy(true);
+    setEvalLog("");
+    setWorkerHint("Drafting cover letter…");
+    setError(null);
+    try {
+      await runCoverStream({ jobId: job.id }, (ev) => {
+        if (ev.type === "log") setEvalLog((prev) => `${prev}${ev.line}\n`);
+        if (ev.type === "error") setError(ev.message);
+        if (ev.type === "done" && "result" in ev) {
+          const result = ev.result as { markdown?: string };
+          if (result?.markdown) {
+            setEvalLog((prev) => `${prev}\n${result.markdown}\n`);
+          }
+        }
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+      setWorkerHint(null);
+    }
+  }
+
+  async function triageSelected() {
+    setBusy(true);
+    setEvalLog("");
+    setWorkerHint("Triaging inbox…");
+    setError(null);
+    try {
+      const urls =
+        checked.size > 0
+          ? filtered.filter((j) => checked.has(j.url)).map((j) => j.url)
+          : undefined;
+      await runTriageStream({ urls, apply: true }, (ev) => {
+        if (ev.type === "log") setEvalLog((prev) => `${prev}${ev.line}\n`);
+        if (ev.type === "error") setError(ev.message);
+        if (ev.type === "done" && "result" in ev) {
+          const result = ev.result as {
+            movedEvaluate?: number;
+            movedSkip?: number;
           };
           setEvalLog(
             (prev) =>
-              `${prev}\nScore: ${evaluation.score ?? "—"}\n${evaluation.verdict || ""}`,
+              `${prev}\nMoved to evaluate: ${result.movedEvaluate ?? 0}, skipped: ${result.movedSkip ?? 0}\n`,
           );
         }
       });
@@ -342,6 +502,7 @@ export function JobsPage({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+      setWorkerHint(null);
     }
   }
 
@@ -430,6 +591,43 @@ export function JobsPage({
         run: withSelected((job) => {
           void evaluate(job);
         }),
+      },
+      {
+        id: "jobs-to-evaluate",
+        label: "Move to evaluate",
+        group: "Jobs",
+        keys: [{ key: "v" }],
+        run: withSelected((job) => {
+          void setStatus(job, "evaluate");
+        }),
+      },
+      {
+        id: "jobs-tailor-cv",
+        label: "Generate tailored CV",
+        group: "Jobs",
+        keys: [{ key: "t", shift: true }],
+        run: withSelected((job) => {
+          void tailorCv(job);
+        }),
+      },
+      {
+        id: "jobs-cover",
+        label: "Draft cover letter",
+        group: "Jobs",
+        keys: [{ key: "l", shift: true }],
+        run: withSelected((job) => {
+          void draftCover(job);
+        }),
+      },
+      {
+        id: "jobs-triage",
+        label: "Triage inbox",
+        group: "Jobs",
+        keys: [{ key: "t" }],
+        when: () => status === "inbox",
+        run: () => {
+          void triageSelected();
+        },
       },
       {
         id: "jobs-apply",
@@ -597,21 +795,33 @@ export function JobsPage({
         actions={
           <>
             {isInbox ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy || filtered.length === 0}
-                onClick={() => void verify()}
-                title="Check whether these jobs are still available. Expired jobs are moved to Skip."
-              >
-                {verifying ? (
-                  <Loader2 className="animate-spin" />
-                ) : (
-                  <ShieldCheck />
-                )}
-                {verifying ? "Verifying…" : verifyLabel}
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || filtered.length === 0}
+                  onClick={() => void triageSelected()}
+                  title="Cheap triage: move PASS jobs to Evaluate and FAIL jobs to Skip (T)"
+                >
+                  Triage
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || filtered.length === 0}
+                  onClick={() => void verify()}
+                  title="Check whether these jobs are still available. Expired jobs are moved to Skip."
+                >
+                  {verifying ? (
+                    <Loader2 className="animate-spin" />
+                  ) : (
+                    <ShieldCheck />
+                  )}
+                  {verifying ? "Verifying…" : verifyLabel}
+                </Button>
+              </>
             ) : null}
             <Input
               ref={searchRef}
@@ -863,8 +1073,11 @@ export function JobsPage({
                     ? "Details aren't available for this job."
                     : detailError
                 }
-                busy={busy}
+                busy={busy || evalRunning}
                 evalLog={evalLog}
+                evalSession={evalSession}
+                evaluation={evaluation ?? evalSession?.evaluation ?? null}
+                workerHint={workerHint}
                 scrollRef={detailScrollRef}
                 onClose={() => setDetailOpen(false)}
                 onRefresh={() => {
@@ -875,6 +1088,8 @@ export function JobsPage({
                 onEvaluate={() => void evaluate(selected)}
                 onRemove={() => void remove(selected)}
                 onApply={() => openApply(selected)}
+                onTailoredCv={() => void tailorCv(selected)}
+                onCover={() => void draftCover(selected)}
               />
             )}
           </aside>
@@ -925,7 +1140,7 @@ export function JobsPage({
 
               <JobActions
                 job={selected}
-                busy={busy}
+                busy={busy || evalRunning}
                 onSetStatus={(next) => void setStatus(selected, next)}
                 onEvaluate={() => void evaluate(selected)}
                 onRemove={() => void remove(selected)}
@@ -947,7 +1162,9 @@ export function JobsPage({
                 </span>
               </div>
 
-              {evalLog ? (
+              {evalSession ? (
+                <EvalProgress session={evalSession} compact />
+              ) : evalLog ? (
                 <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/30 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap">
                   {evalLog}
                 </pre>

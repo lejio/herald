@@ -48,6 +48,7 @@
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
     --color-status-inbox: var(--status-inbox);
+    --color-status-evaluate: var(--status-evaluate);
     --color-status-applied: var(--status-applied);
     --color-status-interview: var(--status-interview);
     --color-status-rejected: var(--status-rejected);
@@ -98,6 +99,7 @@
     --sidebar-border: var(--border);
     --sidebar-ring: var(--ring);
     --status-inbox: oklch(0.62 0.14 250);
+    --status-evaluate: oklch(0.58 0.14 295);
     --status-applied: oklch(0.58 0.12 160);
     --status-interview: oklch(0.62 0.14 70);
     --status-rejected: oklch(0.58 0.18 25);
@@ -127,6 +129,7 @@
     --input: oklch(1 0 0 / 13%);
     --ring: oklch(0.88 calc(var(--ac) * 0.8) var(--ah));
     --status-inbox: oklch(0.72 0.12 250);
+    --status-evaluate: oklch(0.72 0.12 295);
     --status-applied: oklch(0.72 0.12 160);
     --status-interview: oklch(0.78 0.12 80);
     --status-rejected: oklch(0.72 0.16 25);
