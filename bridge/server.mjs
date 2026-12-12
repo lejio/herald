@@ -114,6 +114,16 @@ import {
   saveMemory,
   updateMemory,
 } from "./assistant/memory.mjs";
+import {
+  allowedCommandNames,
+  completeCommand,
+  enqueueCommand,
+  getCommand,
+  getUiContext,
+  putUiContext,
+  subscribeCommands,
+  waitForCommandResult,
+} from "./ui-context.mjs";
 
 const PORT = Number(process.env.PROJECT_X_BRIDGE_PORT || 1470);
 const HOST = "127.0.0.1";
@@ -432,6 +442,24 @@ const server = http.createServer(async (req, res) => {
     }
 
     // --- CV library (attached to application file inputs) ---
+    {
+      const textMatch = path.match(/^\/api\/profile\/cvs\/([^/]+)\/text$/);
+      if (req.method === "GET" && textMatch) {
+        await ensureDataLayout();
+        try {
+          const { getCvText } = await import("./assistant/cv-text.mjs");
+          const result = await getCvText(decodeURIComponent(textMatch[1]));
+          if (!result) {
+            send(res, 404, { error: "CV not found" });
+            return;
+          }
+          send(res, 200, result);
+        } catch (err) {
+          send(res, err?.status || 400, { error: err?.message || String(err) });
+        }
+        return;
+      }
+    }
     if (path === "/api/profile/cvs" || path.startsWith("/api/profile/cvs/")) {
       await ensureDataLayout();
       try {
@@ -895,6 +923,90 @@ const server = http.createServer(async (req, res) => {
       await ensureDataLayout();
       const body = await readJson(req);
       send(res, 200, setEvaluateSettings(body));
+      return;
+    }
+
+    // --- UI context + MCP command bus ---
+    if (req.method === "GET" && path === "/api/ui/context") {
+      send(res, 200, { context: getUiContext(), commands: allowedCommandNames() });
+      return;
+    }
+    if (req.method === "PUT" && path === "/api/ui/context") {
+      const body = await readJson(req);
+      send(res, 200, { context: putUiContext(body || {}) });
+      return;
+    }
+    if (req.method === "POST" && path === "/api/ui/command") {
+      try {
+        const body = await readJson(req);
+        const cmd = enqueueCommand({
+          name: body?.name,
+          arguments: body?.arguments,
+        });
+        const waitMs =
+          body?.waitMs === 0 || body?.wait === false
+            ? 0
+            : body?.waitMs != null
+              ? Number(body.waitMs)
+              : 30_000;
+        if (waitMs <= 0) {
+          send(res, 200, { id: cmd.id, command: getCommand(cmd.id) });
+          return;
+        }
+        const result = await waitForCommandResult(cmd.id, waitMs);
+        send(res, 200, result);
+      } catch (err) {
+        send(res, err?.status || 400, { error: err?.message || String(err), code: err?.code });
+      }
+      return;
+    }
+    if (req.method === "GET" && path === "/api/ui/commands/stream") {
+      const writeEvent = sse(res);
+      const unsub = subscribeCommands(writeEvent);
+      const ping = setInterval(() => {
+        try {
+          writeEvent("ping", { t: Date.now() });
+        } catch {
+          /* closed */
+        }
+      }, 15_000);
+      req.on("close", () => {
+        clearInterval(ping);
+        unsub();
+      });
+      return;
+    }
+    {
+      const m = path.match(/^\/api\/ui\/command\/([\w-]+)(?:\/(result))?$/);
+      if (m) {
+        const id = m[1];
+        const action = m[2] || "";
+        if (req.method === "GET" && !action) {
+          const cmd = getCommand(id);
+          if (!cmd) {
+            send(res, 404, { error: "Unknown command id" });
+            return;
+          }
+          send(res, 200, { command: cmd });
+          return;
+        }
+        if (req.method === "POST" && action === "result") {
+          try {
+            const body = await readJson(req);
+            send(res, 200, { command: completeCommand(id, body || {}) });
+          } catch (err) {
+            send(res, err?.status || 400, {
+              error: err?.message || String(err),
+              code: err?.code,
+            });
+          }
+          return;
+        }
+      }
+    }
+
+    if (req.method === "GET" && path === "/api/apply") {
+      send(res, 200, { sessions: applyManager.list() });
       return;
     }
 

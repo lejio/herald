@@ -883,9 +883,23 @@ export function createApplyManager(deps = {}) {
     for (const id of [...sessions.keys()]) await close(id);
   }
 
+  function list() {
+    return [...sessions.values()].map((s) => ({
+      id: s.id,
+      jobId: s.jobId,
+      url: s.url,
+      pageUrl: s.pageUrl,
+      title: s.title,
+      status: s.status,
+      visible: s.engine === "chrome",
+      fieldCount: Array.isArray(s.fields) ? s.fields.length : 0,
+    }));
+  }
+
   return {
     start,
     state,
+    list,
     refresh,
     frame,
     setField,
