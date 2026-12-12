@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { ApplyField, ApplySession, InboxJob } from "@/api";
+import { api, type ApplyField, type ApplySession, type InboxJob } from "@/api";
 import { boundsFromRect, useEmbeddedView } from "@/hooks/useEmbeddedView";
 import { createApplyDriver, type ApplyDriver } from "@/lib/apply-driver";
 import { currentPlacement } from "@/lib/apply-window";
@@ -63,6 +63,7 @@ export function useApplySession(
 
   const jobId = job.id ?? null;
   const jobUrl = job.url;
+  const jobRole = job.role;
 
   /** Serialize mutating calls so blur-commit then focus/next stay in order. */
   const run = useCallback(<T,>(fn: () => Promise<T>): Promise<T> => {
@@ -99,7 +100,7 @@ export function useApplySession(
             ? boundsFromRect(placeholderRef.current.getBoundingClientRect())
             : null;
         return driver.start(
-          { id: jobId, url: jobUrl },
+          { id: jobId, url: jobUrl, role: jobRole },
           { visible, placement: place?.rect ?? null, bounds },
         );
       })()
@@ -150,7 +151,7 @@ export function useApplySession(
       if (sid) void driver.close(sid).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId, jobUrl, visible, embedded, driver, fail]);
+  }, [jobId, jobUrl, jobRole, visible, embedded, driver, fail]);
 
   // Keep the native webview glued to its placeholder (and under overlays).
   useEmbeddedView(placeholderRef, driver, embedded && session != null);
@@ -165,7 +166,13 @@ export function useApplySession(
   );
   const position = navigable.findIndex((f) => f.index === current);
 
-  const apply = useCallback((res: { session: ApplySession }) => setSession(res.session), []);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+
+  const apply = useCallback((res: { session: ApplySession }) => {
+    sessionRef.current = res.session;
+    setSession(res.session);
+  }, []);
 
   const sid = session?.id;
 
@@ -200,6 +207,30 @@ export function useApplySession(
       void run(() => driver.focusField(sid, index)).then(apply).catch(fail);
     },
     [sid, run, driver, apply, fail],
+  );
+
+  /**
+   * Load dropdown options for a select/combobox into the session field.
+   * Pass `force` to re-open the page menu (clears a bad cached list).
+   */
+  const loadSelectOptions = useCallback(
+    async (f: ApplyField, opts?: { force?: boolean }) => {
+      if (!sid) return;
+      if (f.kind !== "select" && f.kind !== "radio") return;
+      if (f.options?.length && !f.combobox && !opts?.force) return;
+      // Drop a prior bad cache so listFieldOptions re-collects for comboboxes.
+      if (opts?.force && f.combobox) {
+        const live = sessionRef.current?.fields.find((x) => x.index === f.index);
+        if (live) live.options = [];
+      }
+      const res = await run(() => driver.listFieldOptions(sid, f.index));
+      apply(res);
+      const updated = res.session.fields.find((x) => x.index === f.index);
+      if (!(updated?.options && updated.options.length)) {
+        throw new Error(`No options found for “${f.label || f.name || "field"}”.`);
+      }
+    },
+    [sid, run, driver, apply],
   );
 
   const step = useCallback(
@@ -259,16 +290,15 @@ export function useApplySession(
     [sid, guarded, run, driver, apply],
   );
 
-  /** Write a map of planned answers onto empty fields (and optional resume uploads). */
-  const applyPlannedAnswers = useCallback(
+  /** Write planned answers onto empty fields (caller owns busy/error UI). */
+  const writePlannedAnswers = useCallback(
     async (
+      sidNow: string,
       answers: Record<string, { value: string; needs_confirmation?: boolean }>,
       opts: { cvId?: string; attachResume?: boolean } = {},
     ) => {
-      if (!sid) throw new Error("The application page isn't open yet.");
       let filled = 0;
       const skipped: string[] = [];
-      // Resolve once by stable key — setField rescans and reshuffles indices.
       const snapshot = sessionRef.current?.fields ?? [];
       const jobs = Object.entries(answers).flatMap(([key, item]) => {
         const index = Number(key);
@@ -285,60 +315,149 @@ export function useApplySession(
           },
         ];
       });
-      await guarded(async () => {
-        for (const job of jobs) {
-          const f = (sessionRef.current?.fields ?? []).find((x) => fieldStableKey(x) === job.stable);
-          if (!f) {
-            skipped.push(`${job.label}: field gone after form update`);
-            continue;
-          }
-          if (hasValue(f)) {
-            skipped.push(job.label);
-            continue;
-          }
-          const value =
-            job.kind === "checkbox"
-              ? /^(true|yes|1|on|checked)$/i.test(job.raw)
-              : job.raw;
+      for (const item of jobs) {
+        const f = (sessionRef.current?.fields ?? []).find((x) => fieldStableKey(x) === item.stable);
+        if (!f) {
+          skipped.push(`${item.label}: field gone after form update`);
+          continue;
+        }
+        if (hasValue(f)) {
+          skipped.push(item.label);
+          continue;
+        }
+        const value =
+          item.kind === "checkbox" ? /^(true|yes|1|on|checked)$/i.test(item.raw) : item.raw;
+        try {
+          apply(await run(() => driver.setField(sidNow, f.index, value)));
+          filled += 1;
+        } catch (err) {
+          skipped.push(`${item.label}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      if (opts.attachResume !== false) {
+        const resumeField = (sessionRef.current?.fields ?? []).find(
+          (f) =>
+            f.kind === "file" &&
+            !hasValue(f) &&
+            !f.unsupported &&
+            isResumeLabel(f.label || f.name),
+        );
+        if (resumeField && sessionRef.current?.capabilities?.upload) {
           try {
-            apply(await run(() => driver.setField(sid, f.index, value)));
+            apply(await run(() => driver.uploadResume(sidNow, resumeField.index, opts.cvId)));
             filled += 1;
-          } catch (err) {
-            skipped.push(`${job.label}: ${err instanceof Error ? err.message : String(err)}`);
+          } catch {
+            /* leave for manual attach */
           }
         }
-        if (opts.attachResume !== false) {
-          const resumeField = (sessionRef.current?.fields ?? []).find(
-            (f) =>
-              f.kind === "file" &&
-              !hasValue(f) &&
-              !f.unsupported &&
-              isResumeLabel(f.label || f.name),
-          );
-          if (resumeField && sessionRef.current?.capabilities?.upload) {
-            try {
-              apply(await run(() => driver.uploadResume(sid, resumeField.index, opts.cvId)));
-              filled += 1;
-            } catch {
-              /* leave for manual attach */
-            }
-          }
-        }
+      }
+      return { filled, skipped };
+    },
+    [run, driver, apply],
+  );
+
+  /** Write a map of planned answers onto empty fields (and optional resume uploads). */
+  const applyPlannedAnswers = useCallback(
+    async (
+      answers: Record<string, { value: string; needs_confirmation?: boolean }>,
+      opts: { cvId?: string; attachResume?: boolean } = {},
+    ) => {
+      if (!sid) throw new Error("The application page isn't open yet.");
+      let result = { filled: 0, skipped: [] as string[] };
+      await guarded(async () => {
+        result = await writePlannedAnswers(sid, answers, opts);
         setInfo(
-          filled
-            ? `Applied ${filled} drafted answer${filled === 1 ? "" : "s"}.`
+          result.filled
+            ? `Applied ${result.filled} drafted answer${result.filled === 1 ? "" : "s"}.`
             : "No drafted answers could be applied.",
         );
       });
-      return { filled, skipped };
+      return result;
     },
-    [sid, guarded, run, driver, apply],
+    [sid, guarded, writePlannedAnswers],
+  );
+
+  /**
+   * One Fill: profile autofill → AI draft for remaining empties → write drafts.
+   * Soft-fails the AI step if ChatGPT API isn't configured (keeps profile fills).
+   */
+  const fillAll = useCallback(
+    (opts: { jobId?: number | null; cvId?: string } = {}) => {
+      if (!sid) return;
+      void guarded(async () => {
+        const profileRes = await run(() => driver.fillFromProfile(sid));
+        apply(profileRes);
+        let filled = profileRes.filled;
+
+        if (opts.jobId == null) {
+          setInfo(
+            filled
+              ? `Filled ${filled} field${filled === 1 ? "" : "s"}.`
+              : "Nothing to fill from your profile.",
+          );
+          return;
+        }
+
+        const live = sessionRef.current?.fields ?? [];
+        const empties = live.filter((f) => !hasValue(f) && !f.unsupported && f.kind !== "password");
+        if (!empties.length) {
+          setInfo(filled ? `Filled ${filled} field${filled === 1 ? "" : "s"}.` : "Nothing left to fill.");
+          return;
+        }
+
+        try {
+          const planned = await api.planApplyAnswers({
+            jobId: opts.jobId,
+            cvId: opts.cvId,
+            fields: live.map((f) => ({
+              index: f.index,
+              kind: f.kind,
+              label: f.label || f.name,
+              required: f.required,
+              options: f.options,
+              value: f.value,
+              filled: hasValue(f),
+              combobox: f.combobox,
+            })),
+          });
+          // Merge any in-progress rail drafts over planner values.
+          const merged = { ...planned.answers };
+          for (const [k, v] of Object.entries(merged)) {
+            const idx = Number(k);
+            const f = live.find((x) => x.index === idx);
+            if (!f) continue;
+            const draft = drafts[idx];
+            if (draft != null && f.kind !== "checkbox" && f.kind !== "radio" && f.kind !== "select") {
+              merged[k] = { ...v, value: draft };
+            }
+          }
+          const written = await writePlannedAnswers(sid, merged, { cvId: opts.cvId });
+          filled += written.filled;
+          setInfo(
+            filled
+              ? `Filled ${filled} field${filled === 1 ? "" : "s"}.`
+              : "Nothing to fill for the empty fields.",
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setError(
+            /API key|ChatGPT|AI provider|Settings/i.test(msg)
+              ? "AI draft needs ChatGPT API in Settings"
+              : msg,
+          );
+          setInfo(
+            filled
+              ? `Filled ${filled} field${filled === 1 ? "" : "s"} from your profile.`
+              : null,
+          );
+        }
+      });
+    },
+    [sid, guarded, run, driver, apply, writePlannedAnswers, drafts],
   );
 
   // Awaitable operations for the AI assistant. They share the same serialized
   // queue as the rail so the two never interleave on the page.
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
   const assistantBridge = useMemo<ApplyBridge>(() => {
     const need = () => {
       const id = sessionRef.current?.id;
@@ -346,8 +465,7 @@ export function useApplySession(
       return id;
     };
     const take = (next: ApplySession) => {
-      sessionRef.current = next;
-      setSession(next);
+      apply({ session: next });
       return next;
     };
     return {
@@ -374,7 +492,7 @@ export function useApplySession(
         take((await run(() => driver.focusField(id, index))).session);
       },
     };
-  }, [jobId, run, driver]);
+  }, [jobId, run, driver, apply]);
 
   const sendInput = useCallback(
     (ev: Parameters<ApplyDriver["input"]>[1], after?: () => void) => {
@@ -422,7 +540,9 @@ export function useApplySession(
     commitValue,
     goTo,
     step,
+    loadSelectOptions,
     fillFromProfile,
+    fillAll,
     submit,
     attachCv,
     applyPlannedAnswers,
