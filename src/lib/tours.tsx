@@ -233,23 +233,23 @@ export const TOURS: TourDef[] = [
         element: '[data-tour="apply-rail"]',
         popover: {
           title: "Assist rail",
-          description: "Walks you through each field and fills what your profile knows.",
+          description: "Lists every field so you can fill or edit beside the page.",
           side: "left",
         },
       },
       {
         element: '[data-tour="apply-autofill"]',
         popover: {
-          title: "Autofill",
-          description: "Fills empty fields from your profile. You review everything.",
+          title: "Fill",
+          description: "Fills from your profile, then drafts remaining answers. You review everything.",
           side: "left",
         },
       },
       {
         element: '[data-tour="apply-cv"]',
         popover: {
-          title: "Choose a CV",
-          description: "Attach whichever version fits this role.",
+          title: "Choose CV",
+          description: "Pick a library CV or upload a new one to attach.",
           side: "left",
         },
       },

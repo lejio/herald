@@ -61,7 +61,7 @@ export function useCvs() {
   return { cvs, setCvs, error, setError, reload };
 }
 
-async function fileToUpload(file: File) {
+export async function fileToUpload(file: File) {
   if (!CV_EXT_RE.test(file.name)) {
     throw new Error("Use a PDF, Word, RTF or text file.");
   }
