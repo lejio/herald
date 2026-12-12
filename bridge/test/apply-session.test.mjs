@@ -114,9 +114,11 @@ function makeFakePage(model) {
       const f = fieldFor(sel);
       if (!f) return null;
       return {
-        async uploadFile() {
+        async uploadFile(path) {
           log.uploads = (log.uploads || 0) + 1;
-          f.value = model.uploadName || "cv.pdf";
+          log.uploadPath = path;
+          const base = String(path).split(/[/\\]/).pop() || "cv.pdf";
+          f.value = model.uploadName || base;
         },
         async dispose() {},
       };
@@ -415,7 +417,8 @@ test("uploadResume attaches via CDP for résumé-labelled fields", async () => {
   });
   const s = await manager.start({ url: "https://jobs.example.com/1" });
   const st = await manager.uploadResume(s.id, 4);
-  assert.equal(st.fields[4].value, "cv.pdf");
+  assert.equal(st.fields[4].value, "Ada-Lovelace-CV.pdf");
+  assert.match(String(page.log.uploadPath), /Ada-Lovelace-CV\.pdf$/);
   assert.equal(page.log.uploads, 1);
   assert.equal(st.capabilities.upload, true);
 

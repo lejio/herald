@@ -925,7 +925,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     {
-      const m = path.match(/^\/api\/apply\/([\w-]+)(?:\/(stream|input|focus|field|fill-profile|submit))?$/);
+      const m = path.match(
+        /^\/api\/apply\/([\w-]+)(?:\/(stream|input|focus|field|fill-profile|submit|upload|options))?$/,
+      );
       if (m) {
         const sid = m[1];
         const action = m[2] || "";
@@ -996,6 +998,12 @@ const server = http.createServer(async (req, res) => {
             if (action === "upload") {
               send(res, 200, {
                 session: await applyManager.uploadResume(sid, body.index, body.cvId),
+              });
+              return;
+            }
+            if (action === "options") {
+              send(res, 200, {
+                session: await applyManager.listFieldOptions(sid, body.index),
               });
               return;
             }

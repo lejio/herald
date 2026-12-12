@@ -47,9 +47,12 @@ import {
   listOpenComboboxOptions,
   clickComboboxOption,
   openCombobox,
+  closeOpenComboboxMenus,
   fieldStableKey,
   intendedByIndex,
 } from "../shared/apply-core.mjs";
+import { cvUploadName } from "../shared/cv-upload-name.mjs";
+import { getDb } from "./db.mjs";
 
 // Re-exported so existing importers (server, tests) keep working.
 export {
@@ -186,12 +189,24 @@ export function createApplyManager(deps = {}) {
   }
 
   async function rescan(s) {
+    const prevByKey = new Map(
+      (s.fields || [])
+        .filter((f) => f.combobox && f.options?.length)
+        .map((f) => [fieldStableKey(f), f.options]),
+    );
     const scan = await s.page.evaluate(scanApplicationForm, MAX_FIELDS);
-    s.fields = scan.fields.map((f) => ({
-      ...f,
-      // Bridge can attach résumé files; passwords stay unsupported.
-      unsupported: f.kind === "password" ? true : f.kind === "file" ? false : f.unsupported,
-    }));
+    s.fields = scan.fields.map((f) => {
+      const next = {
+        ...f,
+        // Bridge can attach résumé files; passwords stay unsupported.
+        unsupported: f.kind === "password" ? true : f.kind === "file" ? false : f.unsupported,
+      };
+      if (next.combobox && !(next.options && next.options.length)) {
+        const cached = prevByKey.get(fieldStableKey(next));
+        if (cached?.length) next.options = cached;
+      }
+      return next;
+    });
     s.submitLabel = scan.submit;
     s.title = scan.title;
     s.pageUrl = scan.url;
@@ -414,6 +429,8 @@ export function createApplyManager(deps = {}) {
   async function applyCombobox(s, f, value) {
     const page = s.page;
     const selector = sel(f.index);
+    await page.evaluate(closeOpenComboboxMenus).catch(() => {});
+    await d.sleep(40);
     const opened = await page.evaluate(openCombobox, selector);
     if (!opened) throw new ApplyError(`Couldn't open "${f.label || "field"}"`, 400);
     const text = String(value ?? "").slice(0, 80);
@@ -435,10 +452,10 @@ export function createApplyManager(deps = {}) {
       }
     }
     await d.sleep(120);
-    const options = await page.evaluate(listOpenComboboxOptions);
+    const options = await page.evaluate(listOpenComboboxOptions, selector);
     const pick = pickComboboxOption(options, String(value ?? ""));
     if (pick < 0) {
-      await page.keyboard.press("Escape").catch(() => {});
+      await page.evaluate(closeOpenComboboxMenus).catch(() => {});
       throw new ApplyError(`No safe match for "${value}" in "${f.label || "field"}"`, 400);
     }
     const clicked = await page.evaluate(clickComboboxOption, pick);
@@ -597,6 +614,59 @@ export function createApplyManager(deps = {}) {
     });
   }
 
+  /**
+   * Ensure a select/combobox field has option labels for the sidebar dropdown.
+   * Opens the page menu when needed; keeps `combobox` so writes still use menu fill.
+   * @param {string} id
+   * @param {number} index
+   */
+  async function listFieldOptions(id, index) {
+    const s = get(id);
+    touch(s);
+    return enqueue(s, async () => {
+      const f = fieldAt(s, index);
+      if (f.kind !== "select" && f.kind !== "radio") {
+        throw new ApplyError("That field isn't a dropdown", 400);
+      }
+      if (f.options?.length && !f.combobox) return publicState(s);
+
+      const native = await s.page
+        .evaluate((q) => {
+          const clean = (x) => String(x ?? "").replace(/\s+/g, " ").trim();
+          const el = document.querySelector(q);
+          if (!el || el.tagName !== "SELECT") return [];
+          return Array.from(el.options || []).map((o) => ({
+            value: o.value,
+            label: clean(o.textContent) || o.value,
+          }));
+        }, sel(index))
+        .catch(() => []);
+      if (native.length) {
+        f.options = native;
+        f.combobox = false;
+        return publicState(s);
+      }
+
+      if (f.combobox || !f.options?.length) {
+        await s.page.evaluate(closeOpenComboboxMenus).catch(() => {});
+        await d.sleep(60);
+        const opened = await s.page.evaluate(openCombobox, sel(index));
+        if (!opened) throw new ApplyError(`Couldn't open "${f.label || "field"}"`, 400);
+        let labels = [];
+        for (let i = 0; i < 10; i++) {
+          await d.sleep(80 + i * 40);
+          labels = await s.page.evaluate(listOpenComboboxOptions, sel(index));
+          if (labels.length) break;
+        }
+        if (labels.length) {
+          f.options = labels.map((label) => ({ value: label, label }));
+        }
+        await s.page.evaluate(closeOpenComboboxMenus).catch(() => {});
+      }
+      return publicState(s);
+    });
+  }
+
   /** Raw input forwarded from the live preview. */
   async function input(id, ev) {
     const s = get(id);
@@ -683,6 +753,23 @@ export function createApplyManager(deps = {}) {
     if (!resume) {
       throw new ApplyError("No CV is set. Add one in Profile first.", 400, "NO_RESUME");
     }
+    const profile = d.getProfile() || {};
+    const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ");
+    let role = "";
+    if (s.jobId != null) {
+      try {
+        const row = getDb().prepare(`SELECT role FROM inbox_jobs WHERE id = ?`).get(s.jobId);
+        role = row?.role || "";
+      } catch {
+        role = "";
+      }
+    }
+    const extMatch = String(resume.name).match(/(\.[A-Za-z0-9]{1,8})$/);
+    const uploadName = cvUploadName({
+      fullName,
+      role,
+      ext: extMatch?.[1] || ".pdf",
+    });
     return enqueue(s, async () => {
       const f = fieldAt(s, index);
       if (f.kind !== "file") throw new ApplyError("That isn't a file field", 400);
@@ -696,7 +783,7 @@ export function createApplyManager(deps = {}) {
       const handle = await s.page.$(sel(index));
       if (!handle) throw new ApplyError("File field is gone from the page", 400);
       const dir = await mkdtemp(join(tmpdir(), "px-apply-"));
-      const path = join(dir, resume.name.replace(/[^\w.\-]+/g, "_") || "resume.pdf");
+      const path = join(dir, uploadName.replace(/[^\w.\-]+/g, "_") || "resume.pdf");
       try {
         await writeFile(path, Buffer.from(resume.base64, "base64"));
         if (typeof handle.uploadFile !== "function") {
@@ -707,7 +794,7 @@ export function createApplyManager(deps = {}) {
         await handle.dispose?.().catch(() => {});
         await rm(dir, { recursive: true, force: true }).catch(() => {});
       }
-      remember(s, f, resume.name);
+      remember(s, f, uploadName);
       await d.sleep(400);
       await rescan(s);
       const after =
@@ -806,6 +893,7 @@ export function createApplyManager(deps = {}) {
     input,
     fillFromProfile,
     uploadResume,
+    listFieldOptions,
     submit,
     close,
     closeAll,
