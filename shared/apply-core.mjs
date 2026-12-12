@@ -188,7 +188,9 @@ export function scanApplicationForm(maxFields) {
               : ["email", "tel", "url", "number", "date", "month", "time", "password"].includes(type)
                 ? type
                 : "text";
-    if (isCombobox && kind !== "file" && kind !== "password") kind = "select";
+    // Custom menus (react-select etc.) are select-like; native <select> stays native
+    // even when role="combobox" so we keep its <option> list for the sidebar.
+    if (isCombobox && tag !== "select" && kind !== "file" && kind !== "password") kind = "select";
     const f = {
       ...base,
       index: fields.length,
@@ -197,7 +199,7 @@ export function scanApplicationForm(maxFields) {
       required: requiredOf(el, rawLabel),
       value: "",
     };
-    if (isCombobox && f.kind === "select") {
+    if (isCombobox && tag !== "select" && f.kind === "select") {
       f.combobox = true;
       f.options = [];
       // Displayed value lives on a sibling, not the input.
@@ -505,24 +507,144 @@ export function verifyFill(fields, answers, opts) {
 }
 
 /**
- * Visible option labels in an open listbox / menu (combobox fill step).
+ * Options already present on a native `<select>` (no menu open needed).
+ * @param {string} selector
+ * @returns {{ value: string, label: string }[]}
+ */
+export function readNativeSelectOptions(selector) {
+  const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const el = document.querySelector(selector);
+  if (!el || el.tagName !== "SELECT") return [];
+  return Array.from(el.options || []).map((o) => ({
+    value: o.value,
+    label: clean(o.textContent) || o.value,
+  }));
+}
+
+function pxOptionVisible(n) {
+  const st = window.getComputedStyle(n);
+  if (st.display === "none" || st.visibility === "hidden" || st.opacity === "0") return false;
+  const rects = n.getClientRects();
+  if (!rects.length) return true; // jsdom / not laid out yet
+  for (const r of rects) {
+    if (r.width > 0 || r.height > 0) return true;
+  }
+  return false;
+}
+
+function pxMenuRootVisible(root) {
+  if (!pxOptionVisible(root)) return false;
+  // Collapsed react-select / aria menus stay in the DOM — ignore them.
+  if (root.getAttribute("aria-hidden") === "true") return false;
+  const st = window.getComputedStyle(root);
+  if (st.pointerEvents === "none") return false;
+  return true;
+}
+
+function pxComboboxControl(field) {
+  if (!field) return null;
+  return (
+    (field.getAttribute("role") === "combobox" ? field : null) ||
+    field.closest('[role="combobox"]') ||
+    field.closest(
+      '[class*="select__control" i], [class*="select-shell" i], [class*="control" i]',
+    ) ||
+    field
+  );
+}
+
+/**
+ * The single listbox/menu that belongs to this field — never every menu on the page.
+ * @param {Element | null} field
+ * @returns {Element | null}
+ */
+function pxListboxForField(field) {
+  const combo = pxComboboxControl(field);
+  const owned = [];
+  for (const attr of ["aria-controls", "aria-owns"]) {
+    const raw = (combo && combo.getAttribute(attr)) || (field && field.getAttribute(attr)) || "";
+    for (const id of raw.split(/\s+/).filter(Boolean)) {
+      const node = document.getElementById(id);
+      if (node) owned.push(node);
+    }
+  }
+  const visibleOwned = owned.filter(pxMenuRootVisible);
+  if (visibleOwned.length) return visibleOwned[0];
+
+  const candidates = Array.from(
+    document.querySelectorAll(
+      '[role="listbox"], [role="menu"], .select__menu, [class*="select__menu" i], [id*="react-select"][id*="listbox"]',
+    ),
+  ).filter(pxMenuRootVisible);
+  if (!candidates.length) return null;
+  if (candidates.length === 1) return candidates[0];
+  if (!field) return candidates[candidates.length - 1];
+
+  // Nearest open menu to the field (portaled menus still sit near it spatially).
+  const fr = field.getBoundingClientRect();
+  const fcx = fr.left + fr.width / 2;
+  const fcy = fr.bottom;
+  let best = null;
+  let bestDist = Infinity;
+  for (const c of candidates) {
+    const r = c.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top;
+    const dist = Math.abs(cx - fcx) + Math.abs(cy - fcy);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/**
+ * Dismiss any open select/combobox menus so the next open isn't contaminated.
+ */
+export function closeOpenComboboxMenus() {
+  document.querySelectorAll("[data-px-option]").forEach((n) => n.removeAttribute("data-px-option"));
+  const active = document.activeElement;
+  if (active && typeof active.blur === "function") active.blur();
+  for (const key of ["Escape", "Tab"]) {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }),
+    );
+  }
+  document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+  document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+  return true;
+}
+
+/**
+ * Visible option labels in the open listbox for one field (combobox fill step).
+ * Pass the field selector so country/phone menus don't leak into other fields.
+ * @param {string} [selector]
  * @returns {string[]}
  */
-export function listOpenComboboxOptions() {
+export function listOpenComboboxOptions(selector) {
   const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  document.querySelectorAll("[data-px-option]").forEach((n) => n.removeAttribute("data-px-option"));
+
+  const field = selector ? document.querySelector(selector) : null;
+  const root = pxListboxForField(field);
+  if (!root) return [];
+
   const nodes = Array.from(
-    document.querySelectorAll(
-      '[role="option"], [role="listbox"] [role="option"], .select__option, [class*="option" i]',
+    root.querySelectorAll(
+      '[role="option"], [role="menuitem"], [role="menuitemradio"], .select__option, [class*="select__option" i], [class*="SelectOption" i]',
     ),
-  ).filter((n) => {
-    const st = window.getComputedStyle(n);
-    return st.display !== "none" && st.visibility !== "hidden" && n.getClientRects().length > 0;
-  });
+  );
+  // Some listboxes ARE the option container's parent; options may be direct children with role.
+  if (!nodes.length && root.getAttribute("role") === "option") nodes.push(root);
+
   const out = [];
   const seen = new Set();
   for (const n of nodes) {
+    if (!pxOptionVisible(n)) continue;
     const t = clean(n.textContent);
     if (!t || seen.has(t.toLowerCase())) continue;
+    if (n.getAttribute("aria-disabled") === "true" || n.getAttribute("data-disabled") != null) continue;
     seen.add(t.toLowerCase());
     out.push(t);
     n.setAttribute("data-px-option", String(out.length - 1));
@@ -542,15 +664,26 @@ export function clickComboboxOption(index) {
 }
 
 /**
- * Open a combobox field and clear its filter text.
+ * Open a combobox field (click control + ArrowDown) so its menu renders.
  * @param {string} selector
  */
 export function openCombobox(selector) {
   const el = document.querySelector(selector);
   if (!el) return false;
   el.scrollIntoView({ block: "center" });
-  el.click();
+  const control = pxComboboxControl(el) || el;
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+    control.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, cancelable: true, view: window, buttons: 1 }),
+    );
+  }
   if (typeof el.focus === "function") el.focus();
+  if (typeof control.focus === "function") control.focus();
+  for (const target of [el, control]) {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true }),
+    );
+  }
   return true;
 }
 
