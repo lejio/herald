@@ -1,4 +1,5 @@
-import { Upload } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, Loader2, Upload } from "lucide-react";
 import type { ApplyField } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -7,26 +8,25 @@ import { Textarea } from "@/components/ui/textarea";
 import { selectClass } from "@/components/form-kit";
 import { hasValue, type ApplyState } from "@/components/apply/useApplySession";
 import { isResumeLabel } from "../../../shared/apply-core.mjs";
+import { cn } from "@/lib/utils";
 
 /** The editable control for one application field. */
 export function FieldControl({
   f,
   state,
   id,
-  cvLabel,
   onAttach,
   draftHighlight,
 }: {
   f: ApplyField;
   state: ApplyState;
   id: string;
-  /** Label of the CV that "Attach" would use. */
-  cvLabel?: string;
   onAttach: (f: ApplyField) => void;
   /** Planner wants confirmation on this field. */
   draftHighlight?: boolean;
 }) {
-  const { drafts, setDrafts, commitText, commitValue, goTo, current, busy, session } = state;
+  const { drafts, setDrafts, commitText, commitValue, goTo, loadSelectOptions, current, busy, session } =
+    state;
   const draft = drafts[f.index];
   const canUpload = session?.capabilities?.upload === true;
   const common = {
@@ -44,7 +44,7 @@ export function FieldControl({
         <div id={id} className="flex flex-wrap items-center gap-3">
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onAttach(f)}>
             <Upload />
-            {cvLabel ? `Attach ${cvLabel}` : "Attach CV"}
+            Attach
           </Button>
           <span className="truncate text-xs text-muted-foreground">
             {hasValue(f) ? String(f.value) : "No file attached"}
@@ -84,31 +84,17 @@ export function FieldControl({
         />
       );
     case "select":
-      if (f.combobox || !(f.options ?? []).length) {
-        return (
-          <Input
-            {...common}
-            type="text"
-            placeholder={f.combobox ? "Type to match an option on the page" : undefined}
-            value={draft ?? String(f.value ?? "")}
-            onChange={(e) => setDrafts((d) => ({ ...d, [f.index]: e.target.value }))}
-            onBlur={() => commitText(f)}
-          />
-        );
-      }
       return (
-        <select
-          {...common}
-          className={selectClass}
-          value={String(f.value ?? "")}
-          onChange={(e) => commitValue(f, e.target.value)}
-        >
-          {(f.options ?? []).map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label || "—"}
-            </option>
-          ))}
-        </select>
+        <SelectControl
+          f={f}
+          id={id}
+          draftHighlight={draftHighlight}
+          busy={busy}
+          current={current}
+          goTo={goTo}
+          loadSelectOptions={loadSelectOptions}
+          commitValue={commitValue}
+        />
       );
     case "radio":
       return (
@@ -168,4 +154,189 @@ export function FieldControl({
         />
       );
   }
+}
+
+/**
+ * Custom dropdown so options can load after open without a second click.
+ * Native <select> paints its menu before async options arrive, which forced a re-open.
+ */
+function SelectControl({
+  f,
+  id,
+  draftHighlight,
+  busy,
+  current,
+  goTo,
+  loadSelectOptions,
+  commitValue,
+}: {
+  f: ApplyField;
+  id: string;
+  draftHighlight?: boolean;
+  busy: boolean;
+  current: number | null;
+  goTo: (index: number) => void;
+  loadSelectOptions: (f: ApplyField, opts?: { force?: boolean }) => void | Promise<void>;
+  commitValue: (f: ApplyField, value: string | boolean) => void;
+}) {
+  const listId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const options = f.options ?? [];
+  const needsLoad = options.length === 0;
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const inFlight = useRef(false);
+  const fieldRef = useRef(f);
+  fieldRef.current = f;
+  const loadRef = useRef(loadSelectOptions);
+  loadRef.current = loadSelectOptions;
+
+  useEffect(() => {
+    setFailed(false);
+    setOpen(false);
+  }, [f.index]);
+
+  useEffect(() => {
+    if (!needsLoad) setFailed(false);
+  }, [needsLoad]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const requestOptions = useCallback((force = false) => {
+    const field = fieldRef.current;
+    if (inFlight.current) return Promise.resolve();
+    if (!force && (field.options?.length ?? 0) > 0) return Promise.resolve();
+    inFlight.current = true;
+    setLoading(true);
+    setFailed(false);
+    return Promise.resolve(loadRef.current(field, { force }))
+      .catch(() => {
+        setFailed(true);
+      })
+      .finally(() => {
+        inFlight.current = false;
+        setLoading(false);
+      });
+  }, []);
+
+  const openMenu = () => {
+    if (current !== f.index) goTo(f.index);
+    setOpen(true);
+    if (needsLoad) void requestOptions(false);
+  };
+
+  const value = String(f.value ?? "");
+  const selected =
+    options.find((o) => o.value === value || o.label === value) ??
+    (value ? { value, label: value } : null);
+
+  return (
+    <div ref={rootRef} className="relative space-y-1">
+      <button
+        type="button"
+        id={id}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        disabled={busy}
+        className={cn(
+          selectClass,
+          "flex items-center justify-between gap-2 text-left",
+          draftHighlight && "ring-2 ring-amber-400/70",
+          !selected && "text-muted-foreground",
+        )}
+        onClick={() => (open ? setOpen(false) : openMenu())}
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {loading && needsLoad ? "Loading options…" : selected?.label || selected?.value || "Select…"}
+        </span>
+        {loading ? <Loader2 className="size-4 shrink-0 animate-spin opacity-70" /> : <ChevronDown className="size-4 shrink-0 opacity-70" />}
+      </button>
+
+      {open ? (
+        <div
+          id={listId}
+          role="listbox"
+          aria-label={f.label || "Options"}
+          className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-border bg-popover py-1 text-popover-foreground shadow-md"
+        >
+          {loading && needsLoad ? (
+            <p className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" /> Loading from the page…
+            </p>
+          ) : null}
+          {failed && needsLoad ? (
+            <button
+              type="button"
+              className="block w-full px-3 py-2 text-left text-xs text-destructive hover:bg-muted"
+              onClick={() => void requestOptions(true)}
+            >
+              Couldn&apos;t load — click to retry
+            </button>
+          ) : null}
+          {!needsLoad || options.length > 0 ? (
+            <>
+              <button
+                type="button"
+                role="option"
+                aria-selected={!selected}
+                className="block w-full truncate px-3 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted"
+                onClick={() => {
+                  commitValue(f, "");
+                  setOpen(false);
+                }}
+              >
+                Select…
+              </button>
+              {options.map((o) => {
+                const on = selected?.value === o.value || selected?.label === o.label;
+                return (
+                  <button
+                    key={`${o.value}::${o.label}`}
+                    type="button"
+                    role="option"
+                    aria-selected={on}
+                    className={cn(
+                      "block w-full truncate px-3 py-1.5 text-left text-sm hover:bg-muted",
+                      on && "bg-accent text-accent-foreground",
+                    )}
+                    onClick={() => {
+                      commitValue(f, o.value);
+                      setOpen(false);
+                    }}
+                  >
+                    {o.label || o.value || "—"}
+                  </button>
+                );
+              })}
+            </>
+          ) : null}
+          {f.combobox && !needsLoad ? (
+            <button
+              type="button"
+              className="block w-full border-t border-border px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted"
+              onClick={() => void requestOptions(true)}
+            >
+              Reload options from page
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
 }
