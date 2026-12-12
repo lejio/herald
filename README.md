@@ -64,6 +64,7 @@ App updates are separate from pulling newer `career-ops-ref` commits.
 | `CAREER_OPS_ROOT` / `PROJECT_X_DATA` | `../project-x-data` | User data |
 | `PROJECT_X_DB` | `$DATA/project-x.sqlite` | SQLite database |
 | `PROJECT_X_BRIDGE_PORT` | `1470` | Bridge HTTP port |
+| `PROJECT_X_BRIDGE_URL` | `http://127.0.0.1:1470` | Base URL used by the MCP server (`npm run mcp`) |
 | `PROJECT_X_OBSCURA_BIN` | `../career-ops-tools/obscura-v0.2.6/obscura` (or `CAREER_OPS_OBSCURA_BIN`) | Obscura binary for reverse-ATS **Liveness**, inbox **Verify** and Apply mode's hidden browser (not used by the desktop app's embedded browser) |
 
 ### Obscura CDP liveness (reverse ATS)
@@ -114,6 +115,49 @@ Coming from career-ops? `node scripts/import-career-ops-cv.mjs [path/to/cv.md] [
 - **Appearance**: light/dark/system, six palettes (Aurora, Paper, Midnight, Forest, Sunset, Mono), density and font. Applied instantly with no flash on launch.
 - **Storage**: what uses disk space, with per-item clear (cached job details, scan history, activity log, apply-browser profile).
 - **AI**, **Tracking limits**, **Help & tours** (replay any guided tour) and **Data & reset** (export to `<data>/exports/`, redo setup, reset preferences / jobs / profile / everything).
+
+### MCP (Cursor chat)
+
+Project X exposes a **Model Context Protocol** server so Cursor (or any MCP host) can read and drive the app from chat: pipeline jobs, scans, schedules, sources, profile/CVs, apply fields, and the page you are on.
+
+**Prerequisites**
+
+1. Bridge running (`npm start` or `npm run bridge`) on `127.0.0.1:1470`
+2. For **live page / navigate / apply field** tools: the Project X UI open (it heartbeats context to the bridge and runs UI commands)
+
+**Cursor config** (`~/.cursor/mcp.json` or project MCP settings):
+
+```json
+{
+  "mcpServers": {
+    "project-x": {
+      "command": "node",
+      "args": ["/ABS/PATH/TO/project-x/mcp/server.mjs"],
+      "env": {
+        "PROJECT_X_BRIDGE_URL": "http://127.0.0.1:1470"
+      }
+    }
+  }
+}
+```
+
+Or run `npm run mcp` from the repo (same entrypoint). Optional env: `PROJECT_X_BRIDGE_URL` (default `http://127.0.0.1:1470`).
+
+**Useful tools**
+
+- `tool_help` — full param types/enums (some clients only show bare `name(args)` in MCP info; call this or read each tool’s description Parameters block)
+- `count_jobs` — status totals (`status=skip` for skipped). Prefer this for “how many …?” questions
+- `health` / `get_context` — bridge up? which page / apply fields?
+- `list_jobs` / `set_job_status` / `start_scan` / `cancel_scan`
+- `navigate` — change the open page (UI must be connected)
+- `apply_get_fields` / `apply_fill_fields` / `apply_focus_field` / `apply_submit` (`confirm: true`)
+- `get_profile` / `update_profile` / `list_cvs` / `get_cv_text`
+- Destructive ops (`reset_data`, `clear_storage`, `clear_inbox`, …) require `confirm: true`
+- Job status values: `inbox` | `applied` | `interview` | `rejected` | `accepted` | `skip` (alias `skipped`)
+
+Resources: `project-x://context`, `project-x://health`, `project-x://scan/active`.
+
+Smoke test: `node mcp/smoke-test.mjs` (add `--live` when the bridge is up).
 
 ### Assistant
 
