@@ -59,6 +59,7 @@ export type PortalsResponse = {
 
 export type JobStatus =
   | "inbox"
+  | "evaluate"
   | "applied"
   | "interview"
   | "rejected"
@@ -81,6 +82,46 @@ export type InboxJob = {
   statusChangedAt?: string;
   labels?: Record<string, string>;
   evaluationId?: number;
+  tailoredCvId?: string;
+  hasCover?: boolean;
+};
+
+export type JobEvaluation = {
+  id: number;
+  jobId?: number | null;
+  score?: number | null;
+  verdict?: string | null;
+  action?: string | null;
+  band?: { id: string; label: string; decision: string; min: number } | null;
+  summary?: {
+    strengths?: string[];
+    hardStops?: string[];
+    softGaps?: string[];
+    finalDecision?: string | null;
+  } | null;
+  reportMd?: string;
+  provider?: string;
+  model?: string;
+  createdAt?: string;
+};
+
+export type WorkerLogEntry = {
+  ts?: string;
+  stream: "stdout" | "stderr" | string;
+  line: string;
+};
+
+export type WorkerSnapshot = {
+  id: string;
+  kind: string;
+  status: "running" | "done" | "error" | "cancelled" | string;
+  phase?: string | null;
+  jobId?: number | null;
+  startedAt?: string;
+  finishedAt?: string | null;
+  error?: string | null;
+  result?: unknown;
+  log?: WorkerLogEntry[];
 };
 
 export type JobCounts = Record<JobStatus, number>;
@@ -749,7 +790,16 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getEvaluation: (id: number) =>
-    json<{ evaluation: Record<string, unknown> }>(`/api/evaluations/${id}`),
+    json<{ evaluation: JobEvaluation }>(`/api/evaluations/${id}`),
+  getJobEvaluation: (jobId: number) =>
+    json<{ evaluation: JobEvaluation | null }>(`/api/jobs/${jobId}/evaluation`),
+  getJobCover: (jobId: number) =>
+    json<{ coverMd: string | null; tailoredCvId: string | null }>(
+      `/api/jobs/${jobId}/cover`,
+    ),
+  listWorkers: () => json<{ workers: WorkerSnapshot[] }>("/api/workers"),
+  getWorker: (id: string) =>
+    json<{ worker: WorkerSnapshot }>(`/api/workers/${id}`),
   assistantThread: () => json<{ messages: ChatMessage[] }>("/api/assistant/thread"),
   clearAssistantThread: () => json<{ ok: boolean }>("/api/assistant/thread", { method: "DELETE" }),
   memories: (q = "", kind = "") => {
@@ -1295,7 +1345,7 @@ export type ScanSession = {
 };
 
 export type ScanLogEvent =
-  | { type: "status"; phase: string }
+  | { type: "status"; phase: string; id?: string; workerId?: string }
   | { type: "log"; stream: "stdout" | "stderr"; line: string }
   | {
       type: "offer";
@@ -1332,12 +1382,14 @@ export type ScanRequest = {
   quiet?: boolean;
 };
 
-export async function runEvaluateStream(
-  body: { jobId?: number; jdText?: string; provider?: string },
-  onEvent: (ev: ScanLogEvent | { type: "done"; evaluation: unknown }) => void,
+async function runSsePost(
+  url: string,
+  body: Record<string, unknown>,
+  onEvent: (ev: ScanLogEvent | { type: "done"; payload: unknown }) => void,
   signal?: AbortSignal,
+  failMessage = "Request failed to start",
 ) {
-  const res = await fetch("/api/evaluate", {
+  const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -1345,7 +1397,7 @@ export async function runEvaluateStream(
   });
   if (!res.ok || !res.body) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || "Evaluate failed to start");
+    throw new Error(err.error || failMessage);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -1367,11 +1419,19 @@ export async function runEvaluateStream(
       if (!data) continue;
       try {
         const parsed = JSON.parse(data);
-        if (event === "status") onEvent({ type: "status", phase: parsed.phase });
-        else if (event === "log")
+        if (event === "status") {
+          const statusEv: ScanLogEvent = {
+            type: "status",
+            phase: parsed.phase,
+          };
+          const workerId = parsed.id ?? parsed.workerId;
+          if (parsed.id) statusEv.id = parsed.id;
+          if (workerId) statusEv.workerId = workerId;
+          onEvent(statusEv);
+        } else if (event === "log")
           onEvent({ type: "log", stream: parsed.stream, line: parsed.line });
         else if (event === "done")
-          onEvent({ type: "done", evaluation: parsed.evaluation });
+          onEvent({ type: "done", payload: parsed });
         else if (event === "error")
           onEvent({ type: "error", message: parsed.message });
       } catch {
@@ -1379,6 +1439,160 @@ export async function runEvaluateStream(
       }
     }
   }
+}
+
+export async function runEvaluateStream(
+  body: { jobId?: number; jdText?: string; provider?: string },
+  onEvent: (
+    ev:
+      | ScanLogEvent
+      | { type: "done"; evaluation: unknown; workerId?: string }
+  ) => void,
+  signal?: AbortSignal,
+) {
+  await runSsePost(
+    "/api/evaluate",
+    body,
+    (ev) => {
+      if (ev.type === "done") {
+        const payload = ev.payload as {
+          evaluation?: unknown;
+          workerId?: string;
+        };
+        onEvent({
+          type: "done",
+          evaluation: payload?.evaluation,
+          workerId: payload?.workerId,
+        });
+      } else if (ev.type === "status") {
+        // Workers include id on status; keep phase for ScanLogEvent consumers.
+        onEvent(ev);
+      } else {
+        onEvent(ev);
+      }
+    },
+    signal,
+    "Evaluate failed to start",
+  );
+}
+
+export async function runWorkerStream(
+  body: {
+    kind: string;
+    jobId?: number;
+    jdText?: string;
+    provider?: string;
+    evaluationId?: number;
+    force?: boolean;
+    urls?: string[];
+  },
+  onEvent: (
+    ev:
+      | ScanLogEvent
+      | {
+          type: "done";
+          status?: string;
+          result?: unknown;
+          error?: string | null;
+          workerId?: string;
+        }
+  ) => void,
+  signal?: AbortSignal,
+) {
+  await runSsePost(
+    "/api/workers",
+    body,
+    (ev) => {
+      if (ev.type === "done") {
+        const payload = ev.payload as {
+          id?: string;
+          status?: string;
+          result?: unknown;
+          error?: string | null;
+        };
+        onEvent({
+          type: "done",
+          status: payload?.status,
+          result: payload?.result,
+          error: payload?.error ?? null,
+          workerId: payload?.id,
+        });
+      } else {
+        onEvent(ev);
+      }
+    },
+    signal,
+    "Worker failed to start",
+  );
+}
+
+export async function runTailoredCvStream(
+  body: { jobId: number; evaluationId?: number; provider?: string; force?: boolean },
+  onEvent: (ev: ScanLogEvent | { type: "done"; result: unknown }) => void,
+  signal?: AbortSignal,
+) {
+  await runSsePost(
+    "/api/jobs/tailored-cv",
+    body,
+    (ev) => {
+      if (ev.type === "done") {
+        onEvent({
+          type: "done",
+          result: (ev.payload as { result?: unknown })?.result,
+        });
+      } else {
+        onEvent(ev);
+      }
+    },
+    signal,
+    "Tailored CV failed to start",
+  );
+}
+
+export async function runCoverStream(
+  body: { jobId: number; evaluationId?: number; provider?: string },
+  onEvent: (ev: ScanLogEvent | { type: "done"; result: unknown }) => void,
+  signal?: AbortSignal,
+) {
+  await runSsePost(
+    "/api/jobs/cover",
+    body,
+    (ev) => {
+      if (ev.type === "done") {
+        onEvent({
+          type: "done",
+          result: (ev.payload as { result?: unknown })?.result,
+        });
+      } else {
+        onEvent(ev);
+      }
+    },
+    signal,
+    "Cover draft failed to start",
+  );
+}
+
+export async function runTriageStream(
+  body: { urls?: string[]; limit?: number; apply?: boolean } = {},
+  onEvent: (ev: ScanLogEvent | { type: "done"; result: unknown }) => void,
+  signal?: AbortSignal,
+) {
+  await runSsePost(
+    "/api/jobs/triage",
+    body,
+    (ev) => {
+      if (ev.type === "done") {
+        onEvent({
+          type: "done",
+          result: (ev.payload as { result?: unknown })?.result,
+        });
+      } else {
+        onEvent(ev);
+      }
+    },
+    signal,
+    "Triage failed to start",
+  );
 }
 
 /** Parse one SSE event block (`event:` / `data:` lines) into a scan log event. */
@@ -1393,7 +1607,13 @@ export function parseScanSseChunk(part: string): ScanLogEvent | null {
   if (!data) return null;
   try {
     const parsed = JSON.parse(data);
-    if (event === "status") return { type: "status", phase: parsed.phase };
+    if (event === "status") {
+      const statusEv: ScanLogEvent = { type: "status", phase: parsed.phase };
+      const workerId = parsed.id ?? parsed.workerId;
+      if (parsed.id) statusEv.id = parsed.id;
+      if (workerId) statusEv.workerId = workerId;
+      return statusEv;
+    }
     if (event === "log")
       return { type: "log", stream: parsed.stream, line: parsed.line };
     if (event === "offer")

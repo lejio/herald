@@ -8,6 +8,19 @@ describe("parseScanSseChunk", () => {
     ).toEqual({ type: "status", phase: "running" });
   });
 
+  it("parses status events with worker id", () => {
+    expect(
+      parseScanSseChunk(
+        'event: status\ndata: {"phase":"preparing","id":"abc"}',
+      ),
+    ).toEqual({
+      type: "status",
+      phase: "preparing",
+      id: "abc",
+      workerId: "abc",
+    });
+  });
+
   it("parses log events", () => {
     expect(
       parseScanSseChunk(
