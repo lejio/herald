@@ -79,6 +79,11 @@ export const STATUS_STYLES: Record<
     badge: "bg-status-inbox/12 text-status-inbox",
     label: "Open",
   },
+  evaluate: {
+    dot: "bg-status-evaluate",
+    badge: "bg-status-evaluate/12 text-status-evaluate",
+    label: "Evaluate",
+  },
   applied: {
     dot: "bg-status-applied",
     badge: "bg-status-applied/12 text-status-applied",
@@ -113,12 +118,13 @@ export const STATUS_STYLES: Record<
 export type JobFilter = "open" | "applied" | "skipped" | "all";
 
 const SUBMITTED: JobStatus[] = ["applied", "interview", "rejected", "accepted"];
+const OPEN: JobStatus[] = ["inbox", "evaluate"];
 
 export function jobMatchesFilter(job: CompanyJob, filter: JobFilter): boolean {
   const status = job.status ?? "inbox";
   switch (filter) {
     case "open":
-      return status === "inbox";
+      return OPEN.includes(status);
     case "applied":
       return SUBMITTED.includes(status);
     case "skipped":
@@ -141,9 +147,10 @@ const STATUS_ORDER: Record<JobStatus, number> = {
   interview: 0,
   accepted: 1,
   applied: 2,
-  inbox: 3,
-  rejected: 4,
-  skip: 5,
+  evaluate: 3,
+  inbox: 4,
+  rejected: 5,
+  skip: 6,
 };
 
 /** Live pipeline first, then best fit, then newest. */

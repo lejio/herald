@@ -263,6 +263,13 @@ function Workspace({
   ]);
   const { cvs, setCvs } = useCvs();
   const [cvId, setCvId] = useState<string | undefined>(undefined);
+
+  // Prefer a job-tailored CV when one was generated during Evaluate.
+  useEffect(() => {
+    const tailored = job.tailoredCvId;
+    if (!tailored || !cvs?.some((c) => c.id === tailored)) return;
+    setCvId(tailored);
+  }, [job.tailoredCvId, cvs]);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [confirming, setConfirmingState] = useState(false);
   const [marked, setMarked] = useState(false);

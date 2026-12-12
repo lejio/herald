@@ -112,7 +112,7 @@ export const TOURS: TourDef[] = [
         element: '[data-tour="pipeline-tabs"]',
         popover: {
           title: "Stages",
-          description: "Jobs move from Inbox to Applied, Interview and beyond.",
+          description: "Jobs move from Inbox to Evaluate, then Applied, Interview and beyond.",
           side: "bottom",
         },
       },

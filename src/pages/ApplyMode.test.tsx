@@ -119,7 +119,15 @@ beforeEach(() => {
   driver.listFieldOptions.mockImplementation(async () => ({ session: makeSession() }));
   mocks.jobs.mockResolvedValue({
     jobs: [job(7), job(8)],
-    counts: { inbox: 2, applied: 0, interview: 0, rejected: 0, accepted: 0, skip: 0 },
+    counts: {
+      inbox: 2,
+      evaluate: 0,
+      applied: 0,
+      interview: 0,
+      rejected: 0,
+      accepted: 0,
+      skip: 0,
+    },
   });
   mocks.profile.mockResolvedValue({
     profile: emptyProfile(),

@@ -11,6 +11,13 @@ describe("routing", () => {
     const route = parseHash("#/pipeline/skip");
     expect(route).toEqual({ section: "pipeline", status: "skip" });
     expect(routeToHash(route)).toBe("#/pipeline/skip");
+    expect(parseHash("#/pipeline/evaluate")).toEqual({
+      section: "pipeline",
+      status: "evaluate",
+    });
+    expect(routeToHash({ section: "pipeline", status: "evaluate" })).toBe(
+      "#/pipeline/evaluate",
+    );
   });
 
   it("redirects legacy hashes", () => {
