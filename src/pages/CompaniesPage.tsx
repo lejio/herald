@@ -41,9 +41,12 @@ import {
 export function CompanyListView({
   onOpenSlug,
   registerSearchFocus,
+  refreshSignal,
 }: {
   onOpenSlug: (slug: string) => void;
   registerSearchFocus?: (fn: () => void) => void;
+  /** Bump after company detail mutations so the list picks up blacklist/track changes. */
+  refreshSignal?: number;
 }) {
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -74,6 +77,11 @@ export function CompanyListView({
   useEffect(() => {
     load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [load]);
+
+  useEffect(() => {
+    if (!refreshSignal) return;
+    load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [refreshSignal, load]);
 
   const counts = useMemo(() => {
     const list = companies ?? [];
@@ -212,7 +220,10 @@ export function CompanyListView({
           onOpenChange={setCreating}
           company={null}
           defaults={defaults}
-          onSaved={(c) => onOpenSlug(c.slug)}
+          onSaved={(c) => {
+            load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+            onOpenSlug(c.slug);
+          }}
         />
       ) : null}
     </div>
@@ -236,7 +247,16 @@ function ListSkeleton() {
 /* Detail                                                              */
 /* ------------------------------------------------------------------ */
 
-export function CompanyDetailView({ slug, onBack }: { slug: string; onBack: () => void }) {
+export function CompanyDetailView({
+  slug,
+  onBack,
+  onMutated,
+}: {
+  slug: string;
+  onBack: () => void;
+  /** Fired when tracking/blacklist/settings change so the list can refresh. */
+  onMutated?: () => void;
+}) {
   const [company, setCompany] = useState<CompanyDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -253,12 +273,17 @@ export function CompanyDetailView({ slug, onBack }: { slug: string; onBack: () =
     };
   }, [slug]);
 
+  function applyCompany(next: CompanyDetail) {
+    setCompany(next);
+    onMutated?.();
+  }
+
   async function unblacklist() {
     if (!company) return;
     setBusy(true);
     try {
       const res = await api.blacklistCompany(company.slug, false);
-      setCompany(res.company);
+      applyCompany(res.company);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -338,7 +363,7 @@ export function CompanyDetailView({ slug, onBack }: { slug: string; onBack: () =
         onOpenChange={setEditing}
         company={company}
         defaults={company.defaults}
-        onSaved={setCompany}
+        onSaved={applyCompany}
       />
     </div>
   );

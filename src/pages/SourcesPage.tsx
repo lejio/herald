@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import { Building2, Globe, Newspaper } from "lucide-react";
 import { CompanyDetailView, CompanyListView } from "@/pages/CompaniesPage";
 import { PortalsPage } from "@/pages/PortalsPage";
@@ -28,6 +29,11 @@ export function SourcesPage({
   refreshSignal?: number;
   registerSearchFocus?: (fn: () => void) => void;
 }) {
+  const [companiesRefresh, setCompaniesRefresh] = useState(0);
+  const bumpCompanies = useCallback(() => {
+    setCompaniesRefresh((n) => n + 1);
+  }, []);
+
   return (
     <>
       <PageHeader
@@ -51,7 +57,11 @@ export function SourcesPage({
       />
 
       {kind === "companies" ? (
-        <CompanyListView onOpenSlug={onOpenSlug} registerSearchFocus={registerSearchFocus} />
+        <CompanyListView
+          onOpenSlug={onOpenSlug}
+          registerSearchFocus={registerSearchFocus}
+          refreshSignal={companiesRefresh}
+        />
       ) : (
         <PortalsPage
           key={kind}
@@ -67,7 +77,14 @@ export function SourcesPage({
           <SheetDescription className="sr-only">
             Tracking, jobs and activity for this company.
           </SheetDescription>
-          {slug ? <CompanyDetailView key={slug} slug={slug} onBack={onClearSlug} /> : null}
+          {slug ? (
+            <CompanyDetailView
+              key={slug}
+              slug={slug}
+              onBack={onClearSlug}
+              onMutated={bumpCompanies}
+            />
+          ) : null}
         </SheetContent>
       </Sheet>
     </>
