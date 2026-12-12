@@ -4,7 +4,7 @@ import { z } from "zod";
 export const jobStatus = z
   .string()
   .describe(
-    "Pipeline status string: inbox | applied | interview | rejected | accepted | skip. Alias skipped→skip.",
+    "Pipeline status string: inbox | evaluate | applied | interview | rejected | accepted | skip. Alias skipped→skip.",
   );
 
 export const jobId = z.number().int().describe("Inbox/pipeline job id (integer)");

@@ -6,16 +6,20 @@ import { tool } from "../util.mjs";
 const JobStatusInput = z
   .string()
   .describe(
-    "Pipeline status: inbox | applied | interview | rejected | accepted | skip. Alias: skipped → skip.",
+    "Pipeline status: inbox | evaluate | applied | interview | rejected | accepted | skip. Alias: skipped → skip.",
   );
 
 function normalizeJobStatus(status) {
   if (status == null || status === "") return undefined;
   const s = String(status).trim().toLowerCase();
   if (s === "skipped" || s === "skip") return "skip";
-  if (["inbox", "applied", "interview", "rejected", "accepted"].includes(s)) return s;
+  if (
+    ["inbox", "evaluate", "applied", "interview", "rejected", "accepted"].includes(s)
+  ) {
+    return s;
+  }
   const err = new Error(
-    `Unknown status "${status}". Use inbox, applied, interview, rejected, accepted, or skip.`,
+    `Unknown status "${status}". Use inbox, evaluate, applied, interview, rejected, accepted, or skip.`,
   );
   err.code = "INVALID_STATUS";
   throw err;
@@ -65,7 +69,7 @@ export function registerJobTools(server) {
     {
       title: "List jobs",
       description:
-        "List pipeline jobs, optionally filtered by status (inbox, applied, interview, rejected, accepted, skip). Use status=skip for skipped jobs (not 'skipped'). Returns jobs, total, and status counts — prefer counts.skip for a skipped total. For count-only questions use count_jobs instead.",
+        "List pipeline jobs, optionally filtered by status (inbox, evaluate, applied, interview, rejected, accepted, skip). Use status=skip for skipped jobs (not 'skipped'). Returns jobs, total, and status counts — prefer counts.skip for a skipped total. For count-only questions use count_jobs instead.",
       inputSchema: {
         status: JobStatusInput.optional(),
         query: z.string().optional().describe("Filter by company or role substring"),
@@ -139,7 +143,7 @@ export function registerJobTools(server) {
     {
       title: "Set job status",
       description:
-        "Move a job in the pipeline (inbox/applied/interview/rejected/accepted/skip; alias skipped→skip). Marking applied may hit company apply caps unless force is true.",
+        "Move a job in the pipeline (inbox/evaluate/applied/interview/rejected/accepted/skip; alias skipped→skip). Marking applied may hit company apply caps unless force is true.",
       inputSchema: {
         jobId: z.number().int(),
         status: JobStatusInput,
@@ -274,9 +278,92 @@ export function registerJobTools(server) {
     "get_evaluation",
     {
       title: "Get evaluation",
-      description: "Read a saved evaluation by id.",
-      inputSchema: { evaluationId: z.number().int() },
+      description: "Read a saved evaluation by id, or the latest evaluation for a jobId.",
+      inputSchema: {
+        evaluationId: z.number().int().optional(),
+        jobId: z.number().int().optional(),
+      },
     },
-    tool(async ({ evaluationId }) => bridgeFetch(`/api/evaluations/${evaluationId}`)),
+    tool(async ({ evaluationId, jobId }) => {
+      if (evaluationId != null) {
+        return bridgeFetch(`/api/evaluations/${evaluationId}`);
+      }
+      if (jobId != null) {
+        return bridgeFetch(`/api/jobs/${jobId}/evaluation`);
+      }
+      const err = new Error("Provide evaluationId or jobId");
+      err.code = "INVALID_ARGS";
+      throw err;
+    }),
+  );
+
+  server.registerTool(
+    "generate_tailored_cv",
+    {
+      title: "Generate tailored CV",
+      description:
+        "Build a fact-gated CV favourite from the job's evaluation + master CV. Requires a prior evaluate_job.",
+      inputSchema: {
+        jobId: z.number().int(),
+        evaluationId: z.number().int().optional(),
+        provider: z.string().optional(),
+        force: z.boolean().optional().describe("Bypass score PDF gate"),
+      },
+    },
+    tool(async (body) => {
+      const { last } = await bridgeSse("/api/jobs/tailored-cv", { body });
+      if (last?.event === "error") {
+        const err = new Error(last.data?.message || "Tailored CV failed");
+        err.code = last.data?.code;
+        throw err;
+      }
+      return last?.data?.result ?? last?.data ?? null;
+    }),
+  );
+
+  server.registerTool(
+    "draft_cover_letter",
+    {
+      title: "Draft cover letter",
+      description:
+        "Draft a cover letter from the job evaluation. Never sends. Requires a prior evaluate_job.",
+      inputSchema: {
+        jobId: z.number().int(),
+        evaluationId: z.number().int().optional(),
+        provider: z.string().optional(),
+      },
+    },
+    tool(async (body) => {
+      const { last } = await bridgeSse("/api/jobs/cover", { body });
+      if (last?.event === "error") {
+        const err = new Error(last.data?.message || "Cover draft failed");
+        err.code = last.data?.code;
+        throw err;
+      }
+      return last?.data?.result ?? last?.data ?? null;
+    }),
+  );
+
+  server.registerTool(
+    "triage_inbox",
+    {
+      title: "Triage inbox",
+      description:
+        "Cheap pre-eval triage of inbox jobs. With apply=true, moves PASS→evaluate and FAIL→skip.",
+      inputSchema: {
+        urls: z.array(z.string()).optional(),
+        limit: z.number().int().optional(),
+        apply: z.boolean().optional(),
+      },
+    },
+    tool(async (body) => {
+      const { last } = await bridgeSse("/api/jobs/triage", { body });
+      if (last?.event === "error") {
+        const err = new Error(last.data?.message || "Triage failed");
+        err.code = last.data?.code;
+        throw err;
+      }
+      return last?.data?.result ?? last?.data ?? null;
+    }),
   );
 }
