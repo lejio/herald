@@ -964,6 +964,32 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  listApplySessions: () =>
+    json<{ sessions: Array<Record<string, unknown>> }>("/api/apply"),
+  getUiContext: () =>
+    json<{ context: Record<string, unknown>; commands: string[] }>("/api/ui/context"),
+  putUiContext: (body: Record<string, unknown>) =>
+    json<{ context: Record<string, unknown> }>("/api/ui/context", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  postUiCommand: (body: {
+    name: string;
+    arguments?: Record<string, unknown>;
+    waitMs?: number;
+  }) =>
+    json<Record<string, unknown>>("/api/ui/command", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  completeUiCommand: (
+    id: string,
+    body: { ok?: boolean; result?: unknown; error?: string },
+  ) =>
+    json<{ command: Record<string, unknown> }>(`/api/ui/command/${id}/result`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
 
 export type StorageItem = {

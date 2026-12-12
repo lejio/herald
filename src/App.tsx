@@ -35,6 +35,7 @@ import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 import { TourProvider, tourForSection, useTours } from "@/lib/tours";
 import { AssistantProvider } from "@/components/assistant/AssistantProvider";
 import { AssistantMount } from "@/components/assistant/AssistantMount";
+import { startUiMcpBridge } from "@/lib/ui-mcp-bridge";
 
 function initialContentRoute(): AppRoute {
   const initial = parseHash();
@@ -127,6 +128,26 @@ function AppInner() {
     },
     [dismissIdle],
   );
+
+  // Sync live page + apply context to the bridge for the MCP server, and run
+  // navigate/apply commands enqueued from Cursor chat.
+  const mcpPushRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (booting || !onboardingCompleted) return;
+    const handles = startUiMcpBridge({
+      getRoute: () => contentRouteRef.current,
+      go,
+    });
+    mcpPushRef.current = handles.pushNow;
+    return () => {
+      mcpPushRef.current = null;
+      handles.stop();
+    };
+  }, [booting, onboardingCompleted, go]);
+
+  useEffect(() => {
+    mcpPushRef.current?.();
+  }, [contentRoute]);
 
   const dismissCover = useCallback(() => {
     dismissIdle();

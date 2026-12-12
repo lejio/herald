@@ -17,9 +17,14 @@ import { useAssistantOptional } from "@/components/assistant/AssistantProvider";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { useCvs } from "@/components/profile/CvLibrary";
 import { Button } from "@/components/ui/button";
+import { summarizeFields } from "@/lib/assistant-tools";
 import { isTauriApp } from "@/lib/native-apply";
 import { useDataChanged } from "@/lib/data-events";
 import { useTours } from "@/lib/tours";
+import {
+  registerApplyMcpBridge,
+  registerApplyMcpSnapshot,
+} from "@/lib/ui-mcp-bridge";
 import { cn } from "@/lib/utils";
 
 const RAIL_RATIO_KEY = "px.applyRailRatio";
@@ -218,6 +223,44 @@ function Workspace({
   const registerApply = assistant?.registerApply;
   // Let the AI assistant read and fill the form that's open here.
   useEffect(() => registerApply?.(() => bridgeRef.current), [registerApply]);
+
+  // Richer apply snapshot + bridge for the external MCP server.
+  useEffect(() => {
+    const unsubBridge = registerApplyMcpBridge(() => bridgeRef.current);
+    const unsubSnap = registerApplyMcpSnapshot(() => {
+      const fields = state.assistantBridge.fields();
+      const current = state.current;
+      const currentField =
+        current == null ? null : fields.find((f) => f.index === current) ?? null;
+      const draftEntries: Record<string, string> = {};
+      for (const [k, v] of Object.entries(state.drafts)) {
+        if (v != null && String(v).length) draftEntries[k] = String(v);
+      }
+      return {
+        active: true as const,
+        jobId: state.assistantBridge.jobId,
+        sid: state.session?.id ?? null,
+        driver: state.embedded ? ("embedded" as const) : ("bridge" as const),
+        currentFieldIndex: current,
+        currentFieldKey: currentField
+          ? currentField.label || currentField.name || String(currentField.index)
+          : null,
+        drafts: draftEntries,
+        fieldCount: fields.length,
+        fields: summarizeFields(fields),
+      };
+    });
+    return () => {
+      unsubBridge();
+      unsubSnap();
+    };
+  }, [
+    state.assistantBridge,
+    state.current,
+    state.drafts,
+    state.session?.id,
+    state.embedded,
+  ]);
   const { cvs, setCvs } = useCvs();
   const [cvId, setCvId] = useState<string | undefined>(undefined);
   const [profile, setProfile] = useState<UserProfile | null>(null);
