@@ -933,6 +933,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ index, cvId }),
     }),
+  listApplyFieldOptions: (sid: string, index: number) =>
+    json<{ session: ApplySession }>(`/api/apply/${sid}/options`, {
+      method: "POST",
+      body: JSON.stringify({ index }),
+    }),
   planApplyAnswers: (body: {
     jobId: number;
     fields: Array<{

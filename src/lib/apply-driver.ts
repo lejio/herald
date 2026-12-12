@@ -34,7 +34,7 @@ export type ApplyStartOptions = {
 export type ApplyDriver = {
   embedded: boolean;
   start(
-    job: { id: number; url: string },
+    job: { id: number; url: string; role?: string },
     opts: ApplyStartOptions,
   ): Promise<{ session: ApplySession }>;
   close(sid: string): Promise<unknown>;
@@ -43,6 +43,8 @@ export type ApplyDriver = {
   fillFromProfile(sid: string): Promise<{ session: ApplySession; filled: number }>;
   submit(sid: string, body: { confirm: boolean; force?: boolean }): Promise<{ session: ApplySession }>;
   uploadResume(sid: string, index: number, cvId?: string): Promise<{ session: ApplySession }>;
+  /** Open a combobox/select and attach discovered options onto the session field. */
+  listFieldOptions(sid: string, index: number): Promise<{ session: ApplySession }>;
   input(sid: string, ev: ApplyInputEvent): Promise<{ session: ApplySession }>;
   stream(
     sid: string,
@@ -65,6 +67,7 @@ export function createBridgeDriver(): ApplyDriver {
     fillFromProfile: (sid) => api.fillApplyFromProfile(sid),
     submit: (sid, body) => api.submitApply(sid, body),
     uploadResume: (sid, index, cvId) => api.uploadApplyResume(sid, index, cvId),
+    listFieldOptions: (sid, index) => api.listApplyFieldOptions(sid, index),
     input: (sid, ev) => api.applyInput(sid, ev),
     stream: (sid, onEvent, signal) => streamApply(sid, onEvent, signal),
   };
@@ -82,7 +85,12 @@ export function createEmbeddedDriver(): ApplyDriver {
     start: async (job, opts) => {
       if (!opts.bounds) throw new Error("The apply view isn't ready yet.");
       return {
-        session: await native.start({ jobId: job.id, url: job.url, bounds: opts.bounds }),
+        session: await native.start({
+          jobId: job.id,
+          url: job.url,
+          role: job.role,
+          bounds: opts.bounds,
+        }),
       };
     },
     close: () => native.close(),
@@ -95,6 +103,9 @@ export function createEmbeddedDriver(): ApplyDriver {
     submit: async (_sid, body) => ({ session: await native.submit(body) }),
     uploadResume: async (_sid, index, cvId) => ({
       session: await native.uploadResume(index, cvId),
+    }),
+    listFieldOptions: async (_sid, index) => ({
+      session: await native.listFieldOptions(index),
     }),
     input: async () => {
       throw new Error("Interact with the page directly.");
