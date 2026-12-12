@@ -13,10 +13,11 @@ import {
   portalHealthPath,
 } from "./paths.mjs";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export const JOB_STATUSES = [
   "inbox",
+  "evaluate",
   "applied",
   "interview",
   "rejected",
@@ -182,6 +183,7 @@ function migrateSchema(db) {
 
   migrateToV2(db);
   migrateToV3(db);
+  migrateToV4(db);
 
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get("schema_version");
   if (!row) {
@@ -530,6 +532,24 @@ function migrateToV3(db) {
   }
 }
 
+function migrateToV4(db) {
+  if (!tableHasColumn(db, "inbox_jobs", "tailored_cv_id")) {
+    db.exec(`ALTER TABLE inbox_jobs ADD COLUMN tailored_cv_id TEXT`);
+  }
+  if (!tableHasColumn(db, "inbox_jobs", "cover_md")) {
+    db.exec(`ALTER TABLE inbox_jobs ADD COLUMN cover_md TEXT`);
+  }
+  if (!tableHasColumn(db, "evaluations", "action")) {
+    db.exec(`ALTER TABLE evaluations ADD COLUMN action TEXT`);
+  }
+  if (!tableHasColumn(db, "evaluations", "summary_json")) {
+    db.exec(`ALTER TABLE evaluations ADD COLUMN summary_json TEXT`);
+  }
+  if (!tableHasColumn(db, "evaluations", "band_json")) {
+    db.exec(`ALTER TABLE evaluations ADD COLUMN band_json TEXT`);
+  }
+}
+
 function metaGet(db, key) {
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
   return row?.value ?? null;
@@ -775,7 +795,7 @@ function mapJobRow(row, index = 0) {
   return {
     id: row.id,
     line: index + 1,
-    done: status !== "inbox",
+    done: status !== "inbox" && status !== "evaluate",
     status,
     url: row.url,
     company: row.company || "",
@@ -788,6 +808,8 @@ function mapJobRow(row, index = 0) {
     statusChangedAt: row.status_changed_at || undefined,
     labels: row.labels_json ? safeJson(row.labels_json) : undefined,
     evaluationId: row.evaluation_id || undefined,
+    tailoredCvId: row.tailored_cv_id || undefined,
+    hasCover: Boolean(row.cover_md),
   };
 }
 
@@ -918,7 +940,7 @@ async function setJobStatusInternal(db, jobId, toStatus, opts = {}) {
   if (from === toStatus) return;
 
   const ts = nowIso();
-  const done = toStatus === "inbox" ? 0 : 1;
+  const done = toStatus === "inbox" || toStatus === "evaluate" ? 0 : 1;
   const appliedAt =
     toStatus === "applied"
       ? ts
