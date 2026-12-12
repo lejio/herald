@@ -95,11 +95,15 @@ import {
   scanYieldSummary,
 } from "./discovery.mjs";
 import {
-  evaluateJob,
   getEvaluation,
+  getEvaluationForJob,
   getEvaluateSettings,
   setEvaluateSettings,
 } from "./evaluate.mjs";
+import { runWorkerStream, listWorkers, getWorker, cancelWorker } from "./workers.mjs";
+import { generateTailoredCv, getJobTailoredCvId } from "./tailored-cv.mjs";
+import { draftCoverLetter, getJobCover } from "./cover.mjs";
+import { triageInbox } from "./triage.mjs";
 
 import { runAssistantTurn } from "./assistant/chat.mjs";
 import { applyPreferencesPatch } from "./assistant/preferences.mjs";
@@ -1161,20 +1165,145 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && /^\/api\/jobs\/\d+\/evaluation$/.test(path)) {
+      const jobId = Number(path.split("/")[3]);
+      send(res, 200, { evaluation: getEvaluationForJob(jobId) });
+      return;
+    }
+
     if (req.method === "POST" && path === "/api/evaluate") {
+      const body = await readJson(req);
+      const writeEvent = sse(res);
+      try {
+        const final = await runWorkerStream(
+          {
+            kind: "evaluate",
+            jobId: body.jobId,
+            jdText: body.jdText,
+            provider: body.provider,
+          },
+          (type, data) => {
+            if (type === "done") {
+              writeEvent("done", {
+                evaluation: data?.result ?? null,
+                workerId: data?.id,
+                status: data?.status,
+                error: data?.error ?? null,
+              });
+              return;
+            }
+            writeEvent(type, data);
+          },
+        );
+        if (final?.status === "error") {
+          writeEvent("error", { message: final.error || "Evaluate failed", code: final.code });
+        }
+      } catch (err) {
+        writeEvent("error", { message: err?.message || String(err), code: err?.code });
+      }
+      res.end();
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/workers") {
+      send(res, 200, listWorkers());
+      return;
+    }
+
+    if (req.method === "GET" && path.startsWith("/api/workers/")) {
+      const id = path.split("/")[3];
+      const worker = getWorker(id);
+      if (!worker) {
+        send(res, 404, { error: "Worker not found" });
+        return;
+      }
+      send(res, 200, { worker });
+      return;
+    }
+
+    if (req.method === "DELETE" && path.startsWith("/api/workers/")) {
+      const id = path.split("/")[3];
+      send(res, 200, { worker: cancelWorker(id) });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/workers") {
+      const body = await readJson(req);
+      const writeEvent = sse(res);
+      try {
+        const final = await runWorkerStream(body, writeEvent);
+        if (final?.status === "error") {
+          writeEvent("error", { message: final.error || "Worker failed" });
+        }
+      } catch (err) {
+        writeEvent("error", { message: err?.message || String(err), code: err?.code });
+      }
+      res.end();
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/jobs/tailored-cv") {
       const body = await readJson(req);
       const writeEvent = sse(res);
       writeEvent("status", { phase: "starting" });
       try {
-        const evaluation = await evaluateJob({
+        const result = await generateTailoredCv({
           jobId: body.jobId,
-          jdText: body.jdText,
+          evaluationId: body.evaluationId,
+          provider: body.provider,
+          force: body.force === true,
+          onLine: (stream, line) => writeEvent("log", { stream, line }),
+        });
+        writeEvent("done", { result });
+      } catch (err) {
+        writeEvent("error", { message: err?.message || String(err), code: err?.code });
+      }
+      res.end();
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/jobs/cover") {
+      const body = await readJson(req);
+      const writeEvent = sse(res);
+      writeEvent("status", { phase: "starting" });
+      try {
+        const result = await draftCoverLetter({
+          jobId: body.jobId,
+          evaluationId: body.evaluationId,
           provider: body.provider,
           onLine: (stream, line) => writeEvent("log", { stream, line }),
         });
-        writeEvent("done", { evaluation });
+        writeEvent("done", { result });
       } catch (err) {
-        writeEvent("error", { message: err?.message || String(err) });
+        writeEvent("error", { message: err?.message || String(err), code: err?.code });
+      }
+      res.end();
+      return;
+    }
+
+    if (req.method === "GET" && /^\/api\/jobs\/\d+\/cover$/.test(path)) {
+      const jobId = Number(path.split("/")[3]);
+      send(res, 200, {
+        coverMd: getJobCover(jobId),
+        tailoredCvId: getJobTailoredCvId(jobId),
+      });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/jobs/triage") {
+      const body = await readJson(req);
+      const writeEvent = sse(res);
+      writeEvent("status", { phase: "starting" });
+      try {
+        const result = await triageInbox({
+          urls: body.urls,
+          limit: body.limit,
+          apply: body.apply === true,
+          onLine: (stream, line) => writeEvent("log", { stream, line }),
+        });
+        writeEvent("done", { result });
+      } catch (err) {
+        writeEvent("error", { message: err?.message || String(err), code: err?.code });
       }
       res.end();
       return;
