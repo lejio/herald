@@ -1,10 +1,27 @@
 /**
  * Cheap inbox triage / prescore before full A–H evaluation.
- * Uses preferences + optional light heuristics — no full oferta report.
+ * Uses preferences + optional light heuristics — no full JD report.
  */
 
-import { getDb, listInboxJobs, setJobStatus } from "./db.mjs";
+import { isCompanyBlacklisted } from "./companies.mjs";
+import { getDb, listInboxJobs, logActivity, setJobStatus } from "./db.mjs";
 import { triageVerdict, TRIAGE_PASS_MIN } from "./score-action.mjs";
+
+/** @type {{
+ *   startedAt: string,
+ *   total: number,
+ *   done: number,
+ *   movedEvaluate: number,
+ *   movedSkip: number,
+ *   left: number,
+ *   current?: string,
+ *   scope: "selected" | "all",
+ * } | null} */
+let triageProgress = null;
+
+export function getTriageProgress() {
+  return triageProgress;
+}
 
 function loadPrefs() {
   try {
@@ -18,7 +35,25 @@ function loadPrefs() {
   }
 }
 
+function jobLabel(job) {
+  return [job.role, job.company].filter(Boolean).join(" · ") || job.url || "job";
+}
+
 function scoreJob(job, prefs) {
+  const blacklistedAs = isCompanyBlacklisted(job.company);
+  if (blacklistedAs) {
+    return {
+      jobId: job.id,
+      company: job.company,
+      role: job.role,
+      url: job.url,
+      score: 0,
+      verdict: "FAIL",
+      suggest: "skip",
+      reasons: [`company blacklisted: ${blacklistedAs}`],
+    };
+  }
+
   let score = 3.2; // neutral baseline inside Maybe
   const role = String(job.role || "").toLowerCase();
   const loc = String(job.location || "").toLowerCase();
@@ -83,6 +118,7 @@ export async function triageInbox(input = {}) {
   let jobs = listInboxJobs({ includeDone: false }).filter(
     (j) => (j.status ?? "inbox") === "inbox",
   );
+  const scope = input.urls?.length ? "selected" : "all";
   if (input.urls?.length) {
     const set = new Set(input.urls);
     jobs = jobs.filter((j) => set.has(j.url));
@@ -94,36 +130,113 @@ export async function triageInbox(input = {}) {
   const results = jobs.map((j) => scoreJob(j, prefs));
   results.sort((a, b) => b.score - a.score);
 
+  const byId = new Map(jobs.map((j) => [j.id, j]));
   let movedEvaluate = 0;
   let movedSkip = 0;
-  if (input.apply) {
-    for (const r of results) {
-      if (!r.jobId) continue;
-      if (r.suggest === "evaluate" && r.verdict === "PASS") {
-        await setJobStatus(r.jobId, "evaluate", {
-          note: `triage ${r.score}/5 ${r.verdict}`,
-          silent: true,
-        });
-        movedEvaluate += 1;
-      } else if (r.suggest === "skip" && r.verdict === "FAIL") {
-        await setJobStatus(r.jobId, "skip", {
-          note: `triage ${r.score}/5 ${r.verdict}`,
-          silent: true,
-        });
-        movedSkip += 1;
+  let left = 0;
+
+  triageProgress = {
+    startedAt: new Date().toISOString(),
+    total: results.length,
+    done: 0,
+    movedEvaluate: 0,
+    movedSkip: 0,
+    left: 0,
+    scope,
+  };
+
+  try {
+    if (input.apply) {
+      for (const r of results) {
+        const job = byId.get(r.jobId);
+        const label = job ? jobLabel(job) : r.url || String(r.jobId);
+        triageProgress.current = label;
+        input.onLine?.(
+          "stdout",
+          `${label}: ${r.verdict} ${r.score}/5 → ${
+            r.verdict === "PASS"
+              ? "evaluate"
+              : r.verdict === "FAIL"
+                ? "skip"
+                : "leave"
+          }`,
+        );
+
+        if (r.jobId) {
+          if (r.suggest === "evaluate" && r.verdict === "PASS") {
+            await setJobStatus(r.jobId, "evaluate", {
+              note: `triage ${r.score}/5 ${r.verdict}`,
+              silent: true,
+            });
+            movedEvaluate += 1;
+          } else if (r.suggest === "skip" && r.verdict === "FAIL") {
+            await setJobStatus(r.jobId, "skip", {
+              note: `triage ${r.score}/5 ${r.verdict}`,
+              silent: true,
+            });
+            movedSkip += 1;
+          } else {
+            left += 1;
+          }
+        } else {
+          left += 1;
+        }
+
+        triageProgress.done += 1;
+        triageProgress.movedEvaluate = movedEvaluate;
+        triageProgress.movedSkip = movedSkip;
+        triageProgress.left = left;
+      }
+    } else {
+      for (const r of results) {
+        const job = byId.get(r.jobId);
+        const label = job ? jobLabel(job) : r.url || String(r.jobId);
+        triageProgress.current = label;
+        if (r.verdict === "PASS") movedEvaluate += 1;
+        else if (r.verdict === "FAIL") movedSkip += 1;
+        else left += 1;
+        triageProgress.done += 1;
+        triageProgress.movedEvaluate = movedEvaluate;
+        triageProgress.movedSkip = movedSkip;
+        triageProgress.left = left;
+        input.onLine?.(
+          "stdout",
+          `${label}: ${r.verdict} ${r.score}/5 (dry-run)`,
+        );
       }
     }
+
+    input.onLine?.(
+      "stdout",
+      `Triage done — PASS≥${TRIAGE_PASS_MIN}: ${results.filter((r) => r.verdict === "PASS").length}, MARGINAL: ${results.filter((r) => r.verdict === "MARGINAL").length}, FAIL: ${results.filter((r) => r.verdict === "FAIL").length}`,
+    );
+
+    const total = results.length;
+    const message = total
+      ? `Triaged ${total}: ${movedEvaluate} → evaluate, ${movedSkip} → skip, ${left} left`
+      : "Triage ran with no inbox jobs";
+    logActivity({
+      kind: "triage_run",
+      message,
+      details: {
+        total,
+        movedEvaluate,
+        movedSkip,
+        left,
+        passMin: TRIAGE_PASS_MIN,
+        scope,
+        apply: input.apply === true,
+      },
+    });
+
+    return {
+      results,
+      movedEvaluate,
+      movedSkip,
+      left,
+      passMin: TRIAGE_PASS_MIN,
+    };
+  } finally {
+    triageProgress = null;
   }
-
-  input.onLine?.(
-    "stdout",
-    `Triage done — PASS≥${TRIAGE_PASS_MIN}: ${results.filter((r) => r.verdict === "PASS").length}, MARGINAL: ${results.filter((r) => r.verdict === "MARGINAL").length}, FAIL: ${results.filter((r) => r.verdict === "FAIL").length}`,
-  );
-
-  return {
-    results,
-    movedEvaluate,
-    movedSkip,
-    passMin: TRIAGE_PASS_MIN,
-  };
 }
