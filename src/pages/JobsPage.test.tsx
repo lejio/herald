@@ -174,7 +174,7 @@ describe("JobsPage verify", () => {
     expect(onGoActivity).toHaveBeenCalledTimes(1);
   });
 
-  it("hides verify controls outside the inbox tab", async () => {
+  it("hides verify controls outside the inbox tab but keeps row checkboxes", async () => {
     mocks.jobs.mockResolvedValue({
       jobs: [{ ...JOBS[0], status: "applied" }],
       counts: COUNTS,
@@ -184,6 +184,21 @@ describe("JobsPage verify", () => {
     // Appears in both the list row and the detail panel.
     await screen.findAllByText("Backend Engineer");
     expect(screen.queryByRole("button", { name: /verify/i })).toBeNull();
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getAllByRole("checkbox").length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("button", { name: /interview selected|interview \(/i }),
+    ).toBeTruthy();
+  });
+
+  it("shows Evaluate selected on the evaluate tab", async () => {
+    mocks.jobs.mockResolvedValue({
+      jobs: [{ ...JOBS[0], status: "evaluate" }],
+      counts: COUNTS,
+    });
+    renderPage({ status: "evaluate" });
+    await screen.findAllByText("Backend Engineer");
+    expect(
+      screen.getByRole("button", { name: /evaluate selected|evaluate \(/i }),
+    ).toBeTruthy();
   });
 });

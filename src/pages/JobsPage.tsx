@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Inbox, Loader2, Search, ShieldCheck } from "lucide-react";
+import { Inbox, Loader2, Play, Search, ShieldCheck } from "lucide-react";
 import {
   api,
   runCoverStream,
   runEvaluateStream,
   runTailoredCvStream,
   runTriageStream,
+  type CompanySummary,
   type InboxJob,
   type JobCounts,
   type JobDetail,
@@ -14,11 +15,17 @@ import {
   type VerifyInboxResult,
   type VerifyVerdict,
 } from "../api";
-import { Checkbox } from "@/components/ui/checkbox";
-import { CompanyLogo } from "@/components/CompanyLogo";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { EvalProgress } from "@/components/EvalProgress";
-import { JobActions, JobDetailPanel } from "@/components/JobDetailPanel";
+import {
+  canRunEvaluateAi,
+  canShowApply,
+  canShowTailorCover,
+  JobActions,
+  JobDetailPanel,
+  nextStatusesForJob,
+} from "@/components/JobDetailPanel";
+import { GroupedJobsList } from "@/components/pipeline/GroupedJobsList";
 import { PageHeader } from "@/components/PageHeader";
 import { Segmented } from "@/components/ui/segmented";
 import { EmptyState } from "@/components/form-kit";
@@ -40,6 +47,13 @@ import {
   startEvalSession,
   useEvalSession,
 } from "@/lib/eval-session";
+import {
+  defaultJobsSort,
+  toggleJobsSort,
+  type JobsSortKey,
+  type JobsSortState,
+} from "@/lib/jobs-sort";
+import { groupJobsByCompany } from "@/lib/pipeline-groups";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import type { ShortcutDef } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -73,28 +87,37 @@ export function JobsPage({
   onStatusChange,
   onOpenCompany,
   onInboxCountChange,
+  onReadyCountChange,
   refreshSignal,
   registerSearchFocus,
   onGoScan,
   onGoSources,
   onGoActivity,
   onApply,
+  onFocusedApply,
 }: {
   onGoActivity?: () => void;
   status: RouteStatus;
   onStatusChange: (status: RouteStatus) => void;
   onOpenCompany?: (name: string) => void;
   onInboxCountChange?: (count: number) => void;
+  onReadyCountChange?: (count: number) => void;
   refreshSignal?: number;
   registerSearchFocus?: (fn: () => void) => void;
   onGoScan?: () => void;
   onGoSources?: () => void;
   /** Open the focused apply view for a job. */
   onApply?: (jobId: number) => void;
+  /** Start a Focused Apply run over Ready jobs (ordered ids). */
+  onFocusedApply?: (jobIds: number[]) => void;
 }) {
   const [jobs, setJobs] = useState<InboxJob[]>([]);
+  const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [counts, setCounts] = useState<JobCounts | null>(null);
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<JobsSortState>(() => defaultJobsSort(status));
+  const [companyFilter, setCompanyFilter] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -106,7 +129,7 @@ export function JobsPage({
   const [verifySummary, setVerifySummary] = useState<string | null>(null);
   const [verdicts, setVerdicts] = useState<Record<string, VerifyVerdict>>({});
   const searchRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState<JobDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -117,8 +140,12 @@ export function JobsPage({
   const [detailWidth, setDetailWidth] = useState(readStoredDetailWidth);
   const [dragging, setDragging] = useState(false);
   async function refresh() {
-    const res = await api.jobs(status);
+    const [res, companiesRes] = await Promise.all([
+      api.jobs(status),
+      api.companies(),
+    ]);
     setJobs(res.jobs);
+    setCompanies(companiesRes.companies);
     // Drop selections for jobs that left this list.
     setChecked((prev) => {
       if (!prev.size) return prev;
@@ -130,9 +157,14 @@ export function JobsPage({
     if (typeof res.counts?.inbox === "number") {
       onInboxCountChange?.(res.counts.inbox);
     }
+    if (typeof res.counts?.ready === "number") {
+      onReadyCountChange?.(res.counts.ready);
+    }
   }
 
   useEffect(() => {
+    setSort(defaultJobsSort(status));
+    setChecked(new Set());
     refresh().catch((e) => setError(e.message));
   }, [status]);
 
@@ -156,7 +188,7 @@ export function JobsPage({
     });
   }, [registerSearchFocus]);
 
-  const filtered = useMemo(() => {
+  const matched = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return jobs;
     return jobs.filter((j) =>
@@ -165,6 +197,56 @@ export function JobsPage({
         .some((v) => String(v).toLowerCase().includes(q)),
     );
   }, [jobs, query]);
+
+  const groups = useMemo(
+    () => groupJobsByCompany(matched, companies, sort, companyFilter),
+    [matched, companies, sort, companyFilter],
+  );
+
+  const filtered = useMemo(
+    () => groups.flatMap((g) => g.jobs),
+    [groups],
+  );
+
+  const filterCompanyName = useMemo(() => {
+    if (!companyFilter) return null;
+    return (
+      companies.find((c) => c.slug === companyFilter)?.name ?? companyFilter
+    );
+  }, [companies, companyFilter]);
+
+  const allCollapsed =
+    groups.length > 0 && groups.every((g) => collapsed.has(g.key));
+
+  function onSortHeader(key: JobsSortKey) {
+    setSort((prev) => toggleJobsSort(prev, key));
+  }
+
+  function toggleCollapse(key: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function collapseAll() {
+    setCollapsed(new Set(groups.map((g) => g.key)));
+  }
+
+  function expandAll() {
+    setCollapsed(new Set());
+  }
+
+  function inboxDrilldown(slug: string) {
+    setCompanyFilter(slug);
+    if (status !== "inbox") onStatusChange("inbox");
+  }
+
+  function statusMoveAllowed(next: JobStatus) {
+    return nextStatusesForJob(selected?.status).includes(next);
+  }
 
   const selected =
     filtered.find((j) => jobKey(j) === selectedId) || filtered[0] || null;
@@ -374,51 +456,130 @@ export function JobsPage({
     }
   }
 
+  /** Run slim evaluate for one job. Throws on failure. */
+  async function runEvaluateJob(
+    job: InboxJob,
+    { navigate = true }: { navigate?: boolean } = {},
+  ) {
+    if (!job.id) throw new Error("Job id required");
+    const jobId = job.id;
+    startEvalSession(jobId);
+    if ((job.status ?? "inbox") !== "evaluate") {
+      await api.setJobStatus(jobId, { status: "evaluate" });
+      if (navigate) onStatusChange("evaluate");
+    }
+    let streamError: string | null = null;
+    await runEvaluateStream({ jobId }, (ev) => {
+      if (ev.type === "status") {
+        if (ev.workerId || ev.id) setEvalWorkerId(jobId, ev.workerId || ev.id!);
+        pushEvalPhase(jobId, ev.phase);
+      }
+      if (ev.type === "log") {
+        pushEvalLog(jobId, ev.stream, ev.line);
+      }
+      if (ev.type === "error") {
+        streamError = ev.message;
+        finishEvalSession(jobId, { error: ev.message });
+      }
+      if (ev.type === "done" && "evaluation" in ev) {
+        const next = ev.evaluation as JobEvaluation | null | undefined;
+        if (next) {
+          setEvaluation(next);
+          finishEvalSession(jobId, {
+            evaluation: next,
+            workerId: ev.workerId ?? null,
+          });
+        } else if (ev.workerId) {
+          setEvalWorkerId(jobId, ev.workerId);
+        }
+      }
+    });
+    if (streamError) throw new Error(streamError);
+  }
+
   async function evaluate(job: InboxJob) {
     if (!job.id) return;
-    const jobId = job.id;
     setBusy(true);
     setEvalLog("");
     setWorkerHint(null);
     setError(null);
-    startEvalSession(jobId);
     try {
-      // Starting an evaluation moves the job into the Evaluate stage.
-      if ((job.status ?? "inbox") !== "evaluate") {
-        await api.setJobStatus(jobId, { status: "evaluate" });
-        onStatusChange("evaluate");
-      }
-      // Do not abort on unmount — session store keeps progress for remount.
-      await runEvaluateStream({ jobId }, (ev) => {
-        if (ev.type === "status") {
-          if (ev.workerId || ev.id) setEvalWorkerId(jobId, ev.workerId || ev.id!);
-          pushEvalPhase(jobId, ev.phase);
-        }
-        if (ev.type === "log") {
-          pushEvalLog(jobId, ev.stream, ev.line);
-        }
-        if (ev.type === "error") {
-          setError(ev.message);
-          finishEvalSession(jobId, { error: ev.message });
-        }
-        if (ev.type === "done" && "evaluation" in ev) {
-          const next = ev.evaluation as JobEvaluation | null | undefined;
-          if (next) {
-            setEvaluation(next);
-            finishEvalSession(jobId, {
-              evaluation: next,
-              workerId: ev.workerId ?? null,
-            });
-          } else if (ev.workerId) {
-            setEvalWorkerId(jobId, ev.workerId);
-          }
-        }
-      });
+      await runEvaluateJob(job, { navigate: true });
       await refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
-      finishEvalSession(jobId, { error: message });
+      if (job.id) finishEvalSession(job.id, { error: message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function selectedJobs(): InboxJob[] {
+    return filtered.filter((j) => checked.has(j.url));
+  }
+
+  async function evaluateSelected() {
+    const targets = selectedJobs().filter((j) => j.id != null);
+    if (!targets.length) {
+      setError("Select at least one job to evaluate.");
+      return;
+    }
+    setBusy(true);
+    setEvalLog("");
+    setWorkerHint(`Evaluating ${targets.length} job(s)…`);
+    setError(null);
+    const errors: string[] = [];
+    try {
+      for (const job of targets) {
+        setWorkerHint(`Evaluating ${job.role || job.company || job.url}…`);
+        try {
+          await runEvaluateJob(job, { navigate: false });
+          await refresh();
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (job.id) finishEvalSession(job.id, { error: message });
+          errors.push(`${job.role || job.company || job.url}: ${message}`);
+        }
+      }
+      setChecked(new Set());
+      if (errors.length) {
+        setError(
+          `Evaluate finished with ${errors.length} error(s):\n${errors.join("\n")}`,
+        );
+      }
+    } finally {
+      setBusy(false);
+      setWorkerHint(null);
+    }
+  }
+
+  async function bulkSetStatus(next: JobStatus) {
+    const targets = selectedJobs().filter((j) => j.id != null);
+    if (!targets.length) {
+      setError("Select at least one job.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const errors: string[] = [];
+    try {
+      for (const job of targets) {
+        try {
+          await api.setJobStatus(job.id!, { status: next });
+        } catch (err) {
+          errors.push(
+            `${job.role || job.url}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      setChecked(new Set());
+      await refresh();
+      if (errors.length) {
+        setError(
+          `Updated with ${errors.length} error(s):\n${errors.join("\n")}`,
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -514,6 +675,22 @@ export function JobsPage({
     onApply?.(job.id);
   }
 
+  function startFocusedApply(ids?: number[]) {
+    const checkedIds = filtered
+      .filter((j) => checked.has(j.url) && j.id != null)
+      .map((j) => j.id!);
+    const list =
+      ids ??
+      (checkedIds.length > 0
+        ? checkedIds
+        : filtered.filter((j) => j.id != null).map((j) => j.id!));
+    if (list.length === 0) {
+      setError("Select at least one Ready job to start Focused Apply.");
+      return;
+    }
+    onFocusedApply?.(list);
+  }
+
   function moveSelection(delta: number) {
     if (!filtered.length) return;
     const key = selected ? jobKey(selected) : null;
@@ -588,6 +765,7 @@ export function JobsPage({
         label: "Evaluate",
         group: "Jobs",
         keys: [{ key: "e" }],
+        when: () => Boolean(selected) && canRunEvaluateAi(selected?.status),
         run: withSelected((job) => {
           void evaluate(job);
         }),
@@ -597,6 +775,7 @@ export function JobsPage({
         label: "Move to evaluate",
         group: "Jobs",
         keys: [{ key: "v" }],
+        when: () => statusMoveAllowed("evaluate"),
         run: withSelected((job) => {
           void setStatus(job, "evaluate");
         }),
@@ -606,6 +785,7 @@ export function JobsPage({
         label: "Generate tailored CV",
         group: "Jobs",
         keys: [{ key: "t", shift: true }],
+        when: () => Boolean(selected) && canShowTailorCover(selected?.status),
         run: withSelected((job) => {
           void tailorCv(job);
         }),
@@ -615,6 +795,7 @@ export function JobsPage({
         label: "Draft cover letter",
         group: "Jobs",
         keys: [{ key: "l", shift: true }],
+        when: () => Boolean(selected) && canShowTailorCover(selected?.status),
         run: withSelected((job) => {
           void draftCover(job);
         }),
@@ -630,18 +811,37 @@ export function JobsPage({
         },
       },
       {
+        id: "jobs-ready",
+        label: "Move to Ready",
+        group: "Jobs",
+        keys: [{ key: "y" }],
+        when: () => statusMoveAllowed("ready"),
+        run: withSelected((job) => {
+          void setStatus(job, "ready");
+        }),
+      },
+      {
         id: "jobs-apply",
         label: "Apply (open application)",
         group: "Jobs",
         keys: [{ key: "a" }],
-        when: () => Boolean(selected) && selected?.status !== "applied",
+        when: () => Boolean(selected) && canShowApply(selected?.status),
         run: withSelected((job) => openApply(job)),
+      },
+      {
+        id: "jobs-focused-apply",
+        label: "Focused Apply",
+        group: "Jobs",
+        keys: [{ key: "f" }],
+        when: () => status === "ready" && filtered.length > 0,
+        run: () => startFocusedApply(),
       },
       {
         id: "jobs-mark-applied",
         label: "Mark applied",
         group: "Jobs",
         keys: [{ key: "a", shift: true }],
+        when: () => statusMoveAllowed("applied"),
         run: withSelected((job) => {
           void setStatus(job, "applied");
         }),
@@ -651,6 +851,7 @@ export function JobsPage({
         label: "Mark interview",
         group: "Jobs",
         keys: [{ key: "i" }],
+        when: () => statusMoveAllowed("interview"),
         run: withSelected((job) => {
           void setStatus(job, "interview");
         }),
@@ -660,6 +861,7 @@ export function JobsPage({
         label: "Reject",
         group: "Jobs",
         keys: [{ key: "r" }],
+        when: () => statusMoveAllowed("rejected"),
         run: withSelected((job) => {
           void setStatus(job, "rejected");
         }),
@@ -669,6 +871,7 @@ export function JobsPage({
         label: "Skip",
         group: "Jobs",
         keys: [{ key: "x" }],
+        when: () => statusMoveAllowed("skip"),
         run: withSelected((job) => {
           void setStatus(job, "skip");
         }),
@@ -678,7 +881,7 @@ export function JobsPage({
         label: "Accept",
         group: "Jobs",
         keys: [{ key: "c" }],
-        when: () => Boolean(selected),
+        when: () => statusMoveAllowed("accepted"),
         run: withSelected((job) => {
           void setStatus(job, "accepted");
         }),
@@ -688,6 +891,7 @@ export function JobsPage({
         label: "Move to inbox",
         group: "Jobs",
         keys: [{ key: "b" }],
+        when: () => statusMoveAllowed("inbox"),
         run: withSelected((job) => {
           void setStatus(job, "inbox");
         }),
@@ -709,16 +913,36 @@ export function JobsPage({
         run: () => onStatusChange(s),
       })),
     ];
-  }, [filtered, selected, detailOpen, onStatusChange, onOpenCompany]);
+  }, [filtered, selected, detailOpen, onStatusChange, onOpenCompany, status, checked, onFocusedApply]);
 
   useShortcuts(jobShortcuts);
 
   const inboxCount = counts?.inbox ?? 0;
 
   const isInbox = status === "inbox";
+  const isReady = status === "ready";
+  const isEvaluate = status === "evaluate";
+  const isApplied = status === "applied";
+  const isInterview = status === "interview";
+  const isTerminal =
+    status === "rejected" || status === "accepted" || status === "skip";
+  const showRowChecks = true;
+  const canBulkSkip = status !== "skip";
   const filteredUrls = filtered.map((j) => j.url);
   const checkedCount = filteredUrls.filter((u) => checked.has(u)).length;
   const allChecked = filtered.length > 0 && checkedCount === filtered.length;
+  const selectHint = (() => {
+    if (checkedCount > 0) return `${checkedCount} selected`;
+    if (isReady) {
+      return "Select jobs for Focused Apply, or leave empty to apply to all";
+    }
+    if (isInbox) return "Select jobs for Triage / Verify, or leave empty for all";
+    if (isEvaluate) return "Select jobs to Evaluate or Skip";
+    if (isApplied) return "Select jobs to move to Interview or Skip";
+    if (isInterview) return "Select jobs to Accept, Reject, or Skip";
+    if (isTerminal) return "Select jobs to move back to Inbox";
+    return "Select jobs for bulk actions";
+  })();
   // Selected rows win; otherwise an active search narrows scope; else everything.
   const verifyUrls: string[] | undefined =
     checkedCount > 0
@@ -789,7 +1013,8 @@ export function JobsPage({
         meta={
           <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
             {filtered.length}
-            {query ? ` / ${jobs.length}` : ""} shown
+            {query ? ` / ${jobs.length}` : ""} jobs · {groups.length}{" "}
+            {groups.length === 1 ? "company" : "companies"}
           </span>
         }
         actions={
@@ -799,12 +1024,12 @@ export function JobsPage({
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant="default"
                   disabled={busy || filtered.length === 0}
                   onClick={() => void triageSelected()}
                   title="Cheap triage: move PASS jobs to Evaluate and FAIL jobs to Skip (T)"
                 >
-                  Triage
+                  {checkedCount > 0 ? `Triage (${checkedCount})` : "Triage"}
                 </Button>
                 <Button
                   type="button"
@@ -822,6 +1047,98 @@ export function JobsPage({
                   {verifying ? "Verifying…" : verifyLabel}
                 </Button>
               </>
+            ) : null}
+            {isEvaluate ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={busy || checkedCount === 0}
+                onClick={() => void evaluateSelected()}
+                title="Run slim fit Evaluate on selected jobs (E on a single job still works)"
+              >
+                {checkedCount > 0
+                  ? `Evaluate (${checkedCount})`
+                  : "Evaluate selected"}
+              </Button>
+            ) : null}
+            {isReady ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || filtered.length === 0 || !onFocusedApply}
+                onClick={() => startFocusedApply()}
+                title="Apply through Ready jobs in sequence (F). Uses the selection when checkboxes are checked."
+              >
+                <Play />
+                {checkedCount > 0
+                  ? `Focused Apply (${checkedCount})`
+                  : `Focused Apply (${filtered.length})`}
+              </Button>
+            ) : null}
+            {isApplied ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={busy || checkedCount === 0}
+                onClick={() => void bulkSetStatus("interview")}
+              >
+                {checkedCount > 0
+                  ? `Interview (${checkedCount})`
+                  : "Interview selected"}
+              </Button>
+            ) : null}
+            {isInterview ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={busy || checkedCount === 0}
+                  onClick={() => void bulkSetStatus("rejected")}
+                >
+                  {checkedCount > 0
+                    ? `Reject (${checkedCount})`
+                    : "Reject selected"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || checkedCount === 0}
+                  onClick={() => void bulkSetStatus("accepted")}
+                >
+                  {checkedCount > 0
+                    ? `Accept (${checkedCount})`
+                    : "Accept selected"}
+                </Button>
+              </>
+            ) : null}
+            {isTerminal ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={busy || checkedCount === 0}
+                onClick={() => void bulkSetStatus("inbox")}
+              >
+                {checkedCount > 0
+                  ? `Inbox (${checkedCount})`
+                  : "Inbox selected"}
+              </Button>
+            ) : null}
+            {canBulkSkip ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || checkedCount === 0}
+                onClick={() => void bulkSetStatus("skip")}
+                title="Skip selected jobs (X)"
+              >
+                {checkedCount > 0 ? `Skip (${checkedCount})` : "Skip selected"}
+              </Button>
             ) : null}
             <Input
               ref={searchRef}
@@ -846,6 +1163,18 @@ export function JobsPage({
           }))}
         />
       </div>
+      {filterCompanyName ? (
+        <div className="mb-3 flex items-center gap-2 text-xs text-primary">
+          <span>Showing {filterCompanyName}</span>
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground hover:underline"
+            onClick={() => setCompanyFilter(null)}
+          >
+            Show all companies ×
+          </button>
+        </div>
+      ) : null}
       <ErrorBanner message={error} />
       {verifySummary ? (
         <div
@@ -937,98 +1266,29 @@ export function JobsPage({
               />
             </div>
           ) : (
-            <>
-            {isInbox ? (
-              <div className="sticky top-0 z-10 flex items-center gap-2.5 border-b border-border bg-card px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                <Checkbox
-                  checked={allChecked}
-                  onCheckedChange={(v) => toggleAll(v === true)}
-                  aria-label="Select all jobs"
-                />
-                <span>
-                  {checkedCount > 0
-                    ? `${checkedCount} selected`
-                    : "Select jobs to verify only those"}
-                </span>
-              </div>
-            ) : null}
-            <ul ref={listRef} className="divide-y divide-border">
-              {filtered.map((job) => {
-                const id = jobKey(job);
-                const active = selected ? jobKey(selected) === id : false;
-                const meta = [job.location, job.compensation, job.postedAt]
-                  .filter(Boolean)
-                  .join(" · ");
-                return (
-                  <li
-                    key={id}
-                    className={cn(
-                      "flex items-center",
-                      active ? "row-selected" : "hover:bg-muted/40",
-                    )}
-                  >
-                    {isInbox ? (
-                      <div className="pl-2.5">
-                        <Checkbox
-                          checked={checked.has(job.url)}
-                          onCheckedChange={(v) =>
-                            toggleChecked(job.url, v === true)
-                          }
-                          aria-label={`Select ${job.role || job.url}`}
-                        />
-                      </div>
-                    ) : null}
-                    <button
-                      type="button"
-                      data-job-id={id}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-1.5 text-left transition-colors"
-                      onClick={() => setSelectedId(id)}
-                    >
-                      <CompanyLogo name={job.company || "?"} size={18} />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[13px] leading-tight">
-                          <span className="font-medium">
-                            {job.role || "Role"}
-                          </span>
-                          <span className="text-muted-foreground">
-                            {" "}
-                            · {job.company || "Unknown"}
-                          </span>
-                        </p>
-                        {meta ? (
-                          <p className="truncate text-[11px] text-muted-foreground">
-                            {meta}
-                            {job.labels?.repost ? " · repost" : ""}
-                          </p>
-                        ) : null}
-                      </div>
-                      {isInbox && verdicts[job.url] === "active" ? (
-                        <span
-                          className="rounded border border-border px-1 font-mono text-[9px] text-emerald-500"
-                          title="Verified available"
-                        >
-                          LIVE
-                        </span>
-                      ) : null}
-                      {isInbox && verdicts[job.url] === "uncertain" ? (
-                        <span
-                          className="rounded border border-border px-1 font-mono text-[9px] text-muted-foreground"
-                          title="Couldn't determine availability"
-                        >
-                          ?
-                        </span>
-                      ) : null}
-                      {job.labels?.repost ? (
-                        <span className="rounded border border-border px-1 font-mono text-[9px] text-muted-foreground">
-                          RP
-                        </span>
-                      ) : null}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            </>
+            <GroupedJobsList
+              groups={groups}
+              sort={sort}
+              onSort={onSortHeader}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              checked={checked}
+              onToggleChecked={toggleChecked}
+              onToggleAll={toggleAll}
+              allChecked={allChecked}
+              selectHint={selectHint}
+              showRowChecks={showRowChecks}
+              collapsed={collapsed}
+              onToggleCollapse={toggleCollapse}
+              onCollapseAll={collapseAll}
+              onExpandAll={expandAll}
+              allCollapsed={allCollapsed}
+              listRef={listRef}
+              isInbox={isInbox}
+              verdicts={verdicts}
+              onOpenCompany={onOpenCompany}
+              onInboxDrilldown={inboxDrilldown}
+            />
           )}
         </div>
 
