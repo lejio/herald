@@ -63,6 +63,16 @@ export function findBrowserBin(env = process.env, exists = existsSync) {
 const clampInt = (n, lo, hi) => Math.round(Math.min(hi, Math.max(lo, n)));
 
 /**
+ * True when Chromium has already written window/profile state under `dir`.
+ * Used to avoid re-forcing `--window-size` over the user's last geometry.
+ * @param {string} dir
+ * @param {(p: string) => boolean} [exists]
+ */
+export function profileHasWindowState(dir, exists = existsSync) {
+  return exists(join(dir, "Local State")) || exists(join(dir, "Default"));
+}
+
+/**
  * Validate a window rectangle from the client. Returns null when unusable.
  * @param {unknown} p
  * @returns {{ x: number, y: number, width: number, height: number } | null}
@@ -111,22 +121,28 @@ export async function launchVisiblePage(opts = {}) {
     launch = puppeteer.launch.bind(puppeteer);
   }
 
-  const args = [
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-blink-features=AutomationControlled",
-  ];
   const pl = normalizePlacement(opts.placement);
-  if (pl) {
-    args.push(`--window-position=${pl.x},${pl.y}`, `--window-size=${pl.width},${pl.height}`);
-  }
+  /** @param {boolean} forcePlace */
+  const launchArgs = (forcePlace) => {
+    const args = [
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-blink-features=AutomationControlled",
+    ];
+    // Only force geometry on a brand-new profile. Chromium remembers the last
+    // window size in the profile; re-applying `--window-size` on every Focused
+    // Apply open (or next job) is what made the window jump.
+    if (pl && forcePlace) {
+      args.push(`--window-position=${pl.x},${pl.y}`, `--window-size=${pl.width},${pl.height}`);
+    }
+    return args;
+  };
 
   const baseOptions = {
     executablePath: bin,
     headless: false,
     defaultViewport: null,
     ignoreDefaultArgs: ["--enable-automation"],
-    args,
   };
 
   let scratch = null;
@@ -134,12 +150,21 @@ export async function launchVisiblePage(opts = {}) {
   const persistent = opts.profileDir ?? join(dataRoot(), "apply-browser-profile");
   try {
     await mkdir(persistent, { recursive: true });
-    browser = await launch({ ...baseOptions, userDataDir: persistent });
+    browser = await launch({
+      ...baseOptions,
+      userDataDir: persistent,
+      args: launchArgs(!profileHasWindowState(persistent)),
+    });
   } catch {
     // Profile locked (another window still open) or unusable: use a throwaway one.
     scratch = await mkdtemp(join(tmpdir(), "project-x-apply-"));
     try {
-      browser = await launch({ ...baseOptions, userDataDir: scratch });
+      // Scratch profiles are always fresh — place beside the app.
+      browser = await launch({
+        ...baseOptions,
+        userDataDir: scratch,
+        args: launchArgs(true),
+      });
     } catch (err) {
       await rm(scratch, { recursive: true, force: true }).catch(() => {});
       throw new Error(`Couldn't open a browser window: ${err?.message || err}`);

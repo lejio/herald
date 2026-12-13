@@ -397,8 +397,25 @@ export function createNativeApply(deps: NativeDeps) {
         "BAD_URL",
       );
     }
-    await close();
-    finishedLoads = 0;
+
+    // Reuse the embedded webview across Focused Apply job switches so the
+    // stage doesn't tear down / resize; just navigate to the next URL.
+    const reuse = viewToken != null;
+    if (reuse) {
+      s = null;
+      if (timer) clearInterval(timer);
+      timer = null;
+      try {
+        await chain;
+      } catch {
+        /* ignore */
+      }
+      unlisten?.();
+      unlisten = null;
+    } else {
+      await close();
+      finishedLoads = 0;
+    }
     lastPublished = "";
 
     const st: State = {
@@ -427,10 +444,20 @@ export function createNativeApply(deps: NativeDeps) {
     });
 
     try {
-      viewToken = await deps.invoke<number>("apply_open", { url, bounds: p.bounds });
+      if (reuse) {
+        await deps.invoke("apply_set_bounds", { bounds: p.bounds }).catch(() => {});
+        await navigate(url);
+      } else {
+        viewToken = await deps.invoke<number>("apply_open", { url, bounds: p.bounds });
+      }
     } catch (err) {
       if (s === st) s = null;
       stopTimers();
+      if (!reuse) {
+        const token = viewToken;
+        viewToken = null;
+        if (token != null) await deps.invoke("apply_close", { token }).catch(() => {});
+      }
       throw new NativeApplyError(
         typeof err === "string" ? err : err instanceof Error ? err.message : String(err),
         "APPLY_START_FAILED",
@@ -438,15 +465,17 @@ export function createNativeApply(deps: NativeDeps) {
     }
     if (s !== st) {
       // Closed (e.g. the panel unmounted) while the view was opening.
-      const token = viewToken;
-      viewToken = null;
-      if (token != null) await deps.invoke("apply_close", { token }).catch(() => {});
+      if (!reuse) {
+        const token = viewToken;
+        viewToken = null;
+        if (token != null) await deps.invoke("apply_close", { token }).catch(() => {});
+      }
       throw new NativeApplyError("Apply session was closed", "APPLY_GONE");
     }
 
     try {
       await enqueue(async () => {
-        await waitForLoad(0);
+        if (!reuse) await waitForLoad(0);
         await reachForm(st);
         if (st.status === "loading") st.status = "ready";
       });
@@ -466,6 +495,32 @@ export function createNativeApply(deps: NativeDeps) {
     return publicState(st);
   }
 
+  /** True when rail already shows success (skip re-classifying a vanished form). */
+  function submitAlreadySettled(st: State): boolean {
+    if (st.status === "submitted") return true;
+    const outcome = st.submitResult?.outcome;
+    return outcome === "submitted" || outcome === "unconfirmed";
+  }
+
+  /**
+   * If a ready form disappears (typical after the user submits in the webview),
+   * classify the page outcome so the rail can show SuccessCard.
+   */
+  async function detectPageSubmit(st: State, beforeUrl: string, hadForm: boolean) {
+    if (!hadForm || submitAlreadySettled(st)) return;
+    if (st.submitLabel || st.fields.length > 0) return;
+    let outcome: SubmitOutcome;
+    try {
+      outcome = await evalCore<SubmitOutcome>("readSubmitOutcome");
+    } catch {
+      outcome = { url: st.pageUrl || beforeUrl, text: "", invalid: [] };
+    }
+    const result = classifySubmitOutcome({ before: beforeUrl, outcome });
+    if (result.outcome === "blocked") return;
+    st.submitResult = result;
+    if (result.outcome === "submitted") st.status = "submitted";
+  }
+
   /** Re-scan the page unless an operation is in flight. */
   let refreshing = false;
   async function refresh(): Promise<ApplySession> {
@@ -476,11 +531,15 @@ export function createNativeApply(deps: NativeDeps) {
       return await enqueue(async () => {
         if (s !== st) return publicState(st);
         try {
+          const hadForm =
+            st.status === "ready" && Boolean(st.submitLabel || st.fields.length > 0);
+          const beforeUrl = st.pageUrl;
           await rescan(st);
           if (st.status === "no_form" && fillable(st.fields).length >= 1) {
             st.status = "ready";
             st.message = null;
           }
+          await detectPageSubmit(st, beforeUrl, hadForm);
         } catch {
           /* keep last known fields */
         }
@@ -711,7 +770,6 @@ export function createNativeApply(deps: NativeDeps) {
     const extMatch = String(resume.name).match(/(\.[A-Za-z0-9]{1,8})$/);
     const uploadName = cvUploadName({
       fullName,
-      role: st.role,
       ext: extMatch?.[1] || ".pdf",
     });
     return enqueue(async () => {

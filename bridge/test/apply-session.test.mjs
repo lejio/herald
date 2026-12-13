@@ -485,6 +485,32 @@ test("submit marks the session submitted only when the page confirms", async () 
   await manager.closeAll();
 });
 
+test("refresh treats a vanished form as page submit (success card path)", async () => {
+  const model = standardModel();
+  model.url = "https://jobs.example.com/apply";
+  model.outcome = {
+    url: "https://jobs.example.com/thanks",
+    text: "Thank you for applying!",
+    invalid: [],
+  };
+  const { manager } = makeManager(model);
+  const s = await manager.start({ url: "https://jobs.example.com/1" });
+  assert.equal(s.status, "ready");
+  assert.ok(s.submitLabel);
+  assert.ok(s.fields.length > 0);
+
+  model.fields = [];
+  model.submit = null;
+  model.url = "https://jobs.example.com/thanks";
+
+  const after = await manager.refresh(s.id);
+  assert.equal(after.submitResult?.outcome, "submitted");
+  assert.equal(after.status, "submitted");
+  assert.equal(after.fields.length, 0);
+  assert.equal(after.submitLabel, null);
+  await manager.closeAll();
+});
+
 test("submit fails clearly when there is no submit control", async () => {
   const model = standardModel();
   model.submit = null;
@@ -577,6 +603,44 @@ test("visible mode launches a real window, skips Obscura, and reports visible", 
   await manager.close(s.id);
   assert.equal(closed, 1);
   assert.equal(calls.stop, 0); // never started Obscura
+});
+
+test("visible mode reuses the Chrome window across job switches", async () => {
+  const model = standardModel();
+  const page = makeFakePage(model);
+  const launched = [];
+  let closed = 0;
+  const { manager } = makeManager(model, {
+    launchVisible: async (opts) => {
+      launched.push(opts);
+      return { page, close: async () => (closed += 1), onClosed: () => {} };
+    },
+  });
+  const placement = { x: 1380, y: 80, width: 1000, height: 840 };
+  const first = await manager.start({
+    jobId: 1,
+    url: "https://jobs.example.com/1",
+    visible: true,
+    placement,
+  });
+  const second = await manager.start({
+    jobId: 2,
+    url: "https://jobs.example.com/2",
+    visible: true,
+    placement,
+  });
+  assert.equal(launched.length, 1);
+  assert.equal(closed, 0);
+  assert.notEqual(first.id, second.id);
+  assert.deepEqual(page.log.gotos, [
+    "https://jobs.example.com/1",
+    "https://jobs.example.com/2",
+  ]);
+  assert.equal(manager.hasActive(), true);
+
+  await manager.close(second.id);
+  assert.equal(closed, 1);
+  assert.equal(manager.hasActive(), false);
 });
 
 test("visible mode doesn't conflict with a busy hidden browser", async () => {

@@ -204,6 +204,27 @@ describe("createNativeApply", () => {
     await api.close();
   });
 
+  it("reuses the webview via navigate when starting the next job", async () => {
+    const { deps, invoke } = makeDeps((fn) => (fn === "scanApplicationForm" ? scan(TWO_FIELDS) : null));
+    const api = createNativeApply(deps);
+    await api.start({ jobId: 7, url: "https://jobs.example.com/7", bounds: BOUNDS });
+    invoke.mockClear();
+    const next = await api.start({
+      jobId: 8,
+      url: "https://jobs.example.com/8",
+      bounds: { ...BOUNDS, width: 640 },
+    });
+    expect(invoke).toHaveBeenCalledWith("apply_navigate", { url: "https://jobs.example.com/8" });
+    expect(invoke).toHaveBeenCalledWith("apply_set_bounds", {
+      bounds: { ...BOUNDS, width: 640 },
+    });
+    expect(invoke).not.toHaveBeenCalledWith("apply_open", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("apply_close", expect.anything());
+    expect(next.jobId).toBe(8);
+    expect(next.status).toBe("ready");
+    await api.close();
+  });
+
   it("rejects non-http application links before opening anything", async () => {
     const { deps, invoke } = makeDeps(() => null);
     const api = createNativeApply(deps);

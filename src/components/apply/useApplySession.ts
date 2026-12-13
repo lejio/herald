@@ -76,6 +76,21 @@ export function useApplySession(
     setError(err instanceof Error ? err.message : String(err));
   }, []);
 
+  // True after unmount so an in-flight start doesn't attach to a dead tree.
+  // Job switches intentionally do NOT close here — driver.start replaces the
+  // session and reuses the browser/webview (closing forced a resize every job).
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      const sid = sidRef.current;
+      sidRef.current = null;
+      if (sid) void driver.close(sid).catch(() => {});
+    };
+  }, [driver]);
+
   useEffect(() => {
     if (jobId == null) {
       setStarting(false);
@@ -93,7 +108,7 @@ export function useApplySession(
     const timer = window.setTimeout(() => {
       void (async () => {
         const place = !embedded && visible ? await currentPlacement() : null;
-        if (cancelled) return null;
+        if (cancelled || !aliveRef.current) return null;
         setPlacement(!visible ? "hidden" : place ? (place.beside ? "beside" : "half") : "unknown");
         const bounds =
           embedded && placeholderRef.current
@@ -107,10 +122,14 @@ export function useApplySession(
         .then((res) => {
           if (!res) return;
           const s = res.session;
-          if (cancelled) {
+          if (!aliveRef.current) {
+            // Unmounted before start finished — nothing else will close this.
             void driver.close(s.id).catch(() => {});
             return;
           }
+          // Superseded by a newer job start. Do not close — the replacement
+          // start reuses the browser/webview (closing forced a resize every job).
+          if (cancelled) return;
           sidRef.current = s.id;
           setSession(s);
           const first =
@@ -121,9 +140,10 @@ export function useApplySession(
             .stream(
               s.id,
               (ev) => {
+                if (cancelled || !aliveRef.current) return;
                 if (ev.type === "state") setSession(ev.session);
                 else if (ev.type === "frame") setFrame({ src: ev.frame });
-                else if (ev.type === "error" && !cancelled) {
+                else if (ev.type === "error") {
                   setError(
                     "The apply session ended (the browser window was closed or it timed out). Press Apply to reopen it.",
                   );
@@ -136,19 +156,16 @@ export function useApplySession(
             });
         })
         .catch((err) => {
-          if (!cancelled) fail(err);
+          if (!cancelled && aliveRef.current) fail(err);
         })
         .finally(() => {
-          if (!cancelled) setStarting(false);
+          if (!cancelled && aliveRef.current) setStarting(false);
         });
     }, 50);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
       ctrl.abort();
-      const sid = sidRef.current;
-      sidRef.current = null;
-      if (sid) void driver.close(sid).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, jobUrl, jobRole, visible, embedded, driver, fail]);
@@ -272,12 +289,15 @@ export function useApplySession(
     });
   }, [sid, guarded, run, driver, apply]);
 
-  const submit = useCallback(() => {
-    if (!sid) return;
-    void guarded(async () => {
-      apply(await run(() => driver.submit(sid, { confirm: true })));
-    });
-  }, [sid, guarded, run, driver, apply]);
+  const submit = useCallback(
+    (opts?: { force?: boolean }) => {
+      if (!sid) return;
+      void guarded(async () => {
+        apply(await run(() => driver.submit(sid, { confirm: true, force: opts?.force })));
+      });
+    },
+    [sid, guarded, run, driver, apply],
+  )
 
   const attachCv = useCallback(
     (f: ApplyField, cvId?: string, label?: string) => {
@@ -377,9 +397,30 @@ export function useApplySession(
     [sid, guarded, writePlannedAnswers],
   );
 
+  /** Attach the selected CV to the first empty résumé file field when upload is supported. */
+  const attachSelectedCv = useCallback(
+    async (sidNow: string, cvId?: string) => {
+      const resumeField = (sessionRef.current?.fields ?? []).find(
+        (f) =>
+          f.kind === "file" &&
+          !hasValue(f) &&
+          !f.unsupported &&
+          isResumeLabel(f.label || f.name),
+      );
+      if (!resumeField || !sessionRef.current?.capabilities?.upload) return 0;
+      try {
+        apply(await run(() => driver.uploadResume(sidNow, resumeField.index, cvId)));
+        return 1;
+      } catch {
+        return 0;
+      }
+    },
+    [run, driver, apply],
+  );
+
   /**
-   * One Fill: profile autofill → AI draft for remaining empties → write drafts.
-   * Soft-fails the AI step if ChatGPT API isn't configured (keeps profile fills).
+   * One Fill: profile autofill → attach CV → AI draft for remaining empties → write drafts.
+   * Soft-fails the AI step if Codex/ChatGPT isn't ready (keeps profile fills + CV attach).
    */
   const fillAll = useCallback(
     (opts: { jobId?: number | null; cvId?: string } = {}) => {
@@ -388,6 +429,7 @@ export function useApplySession(
         const profileRes = await run(() => driver.fillFromProfile(sid));
         apply(profileRes);
         let filled = profileRes.filled;
+        filled += await attachSelectedCv(sid, opts.cvId);
 
         if (opts.jobId == null) {
           setInfo(
@@ -431,7 +473,11 @@ export function useApplySession(
               merged[k] = { ...v, value: draft };
             }
           }
-          const written = await writePlannedAnswers(sid, merged, { cvId: opts.cvId });
+          // Resume already attached above; skip a second upload attempt.
+          const written = await writePlannedAnswers(sid, merged, {
+            cvId: opts.cvId,
+            attachResume: false,
+          });
           filled += written.filled;
           setInfo(
             filled
@@ -440,9 +486,13 @@ export function useApplySession(
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
+          // Surface the real failure. Only rewrite the old ChatGPT-only assistant
+          // gate into a provider-agnostic hint when the server still says that.
+          const chatOnlyGate =
+            /Codex CLI can't be used for chat|choose the ChatGPT API/i.test(msg);
           setError(
-            /API key|ChatGPT|AI provider|Settings/i.test(msg)
-              ? "AI draft needs ChatGPT API in Settings"
+            chatOnlyGate
+              ? "AI draft needs Codex CLI or ChatGPT API in Settings (restart the bridge if you just switched)."
               : msg,
           );
           setInfo(
@@ -453,7 +503,7 @@ export function useApplySession(
         }
       });
     },
-    [sid, guarded, run, driver, apply, writePlannedAnswers, drafts],
+    [sid, guarded, run, driver, apply, writePlannedAnswers, drafts, attachSelectedCv],
   );
 
   // Awaitable operations for the AI assistant. They share the same serialized

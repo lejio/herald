@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findBrowserBin, launchVisiblePage, normalizePlacement } from "../visible-browser.mjs";
+import {
+  findBrowserBin,
+  launchVisiblePage,
+  normalizePlacement,
+  profileHasWindowState,
+} from "../visible-browser.mjs";
 
 test("normalizePlacement validates and clamps the rectangle", () => {
   assert.deepEqual(normalizePlacement({ x: 1380.4, y: 80, width: 1000, height: 840 }), {
@@ -55,6 +60,18 @@ function fakeBrowser() {
   };
 }
 
+test("profileHasWindowState detects an existing Chromium profile", () => {
+  assert.equal(
+    profileHasWindowState("/tmp/px-prof", (p) => p.endsWith("Local State")),
+    true,
+  );
+  assert.equal(
+    profileHasWindowState("/tmp/px-prof", (p) => p.endsWith("/Default")),
+    true,
+  );
+  assert.equal(profileHasWindowState("/tmp/px-prof", () => false), false);
+});
+
 test("launchVisiblePage positions the window and hides automation flags", async () => {
   const profile = await mkdtemp(join(tmpdir(), "px-prof-"));
   try {
@@ -87,6 +104,29 @@ test("launchVisiblePage positions the window and hides automation flags", async 
     await handle.close();
     fb.handlers.disconnected();
     assert.equal(fired, 2);
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test("launchVisiblePage does not force size when the profile already has window state", async () => {
+  const profile = await mkdtemp(join(tmpdir(), "px-prof-"));
+  try {
+    await writeFile(join(profile, "Local State"), "{}");
+    const fb = fakeBrowser();
+    let seen;
+    const handle = await launchVisiblePage({
+      bin: "/bin/chrome",
+      profileDir: profile,
+      placement: { x: 1380, y: 80, width: 1000, height: 840 },
+      launch: async (o) => {
+        seen = o;
+        return fb.browser;
+      },
+    });
+    assert.ok(!seen.args.includes("--window-position=1380,80"));
+    assert.ok(!seen.args.includes("--window-size=1000,840"));
+    await handle.close();
   } finally {
     await rm(profile, { recursive: true, force: true });
   }

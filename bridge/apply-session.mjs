@@ -146,10 +146,48 @@ export function createApplyManager(deps = {}) {
   /** @type {Map<string, any>} */
   const sessions = new Map();
 
+  /**
+   * Shared headed Chrome window. Kept across job switches so Focused Apply
+   * can `page.goto` the next URL without relaunching (and resizing) Chrome.
+   * @type {null | {
+   *   page: import('puppeteer-core').Page,
+   *   close: () => Promise<void>,
+   *   dead: boolean,
+   * }}
+   */
+  let chromeLive = null;
+  /** Session id currently bound to `chromeLive` (user closing the window ends it). */
+  let chromeOwnerId = null;
+
   function get(id) {
     const s = sessions.get(id);
     if (!s) throw new ApplyError("Apply session not found or expired", 404, "APPLY_GONE");
     return s;
+  }
+
+  async function discardChrome() {
+    const handle = chromeLive;
+    chromeLive = null;
+    chromeOwnerId = null;
+    if (handle && !handle.dead) await handle.close().catch(() => {});
+  }
+
+  /** Open or reuse the visible Chrome window. */
+  async function acquireChrome(placement) {
+    if (chromeLive && !chromeLive.dead) {
+      return { page: chromeLive.page, close: async () => discardChrome(), engine: "chrome" };
+    }
+    const launched = await d.launchVisible({ placement });
+    const live = { page: launched.page, close: launched.close, dead: false };
+    chromeLive = live;
+    launched.onClosed(() => {
+      live.dead = true;
+      if (chromeLive === live) chromeLive = null;
+      const owner = chromeOwnerId;
+      chromeOwnerId = null;
+      if (owner) void close(owner).catch(() => {});
+    });
+    return { page: live.page, close: async () => discardChrome(), engine: "chrome" };
   }
 
   function touch(s) {
@@ -320,19 +358,26 @@ export function createApplyManager(deps = {}) {
 
   async function doStart({ jobId, url, visible = false, placement = null }) {
     const safeUrl = assertHttpUrl(url);
-    // One apply session at a time: the user moved to another job.
-    for (const id of [...sessions.keys()]) await close(id);
+    // One apply session at a time. Keep the Chrome window when we're about to
+    // open another visible session (next job in Focused Apply).
+    for (const id of [...sessions.keys()]) {
+      await close(id, { retainChrome: visible });
+    }
 
     let handle = null;
     let notice = null;
     if (visible) {
       try {
-        handle = { ...(await d.launchVisible({ placement })), engine: "chrome" };
+        handle = await acquireChrome(placement);
       } catch (err) {
         notice = `${err?.message || err} Using the hidden browser instead.`;
       }
     }
-    if (!handle) handle = await openHidden();
+    if (!handle) {
+      // Leaving visible mode (or Chrome failed): drop any retained window.
+      await discardChrome();
+      handle = await openHidden();
+    }
 
     const s = {
       id: randomUUID(),
@@ -359,10 +404,14 @@ export function createApplyManager(deps = {}) {
     };
     sessions.set(s.id, s);
     touch(s);
-    // The user closing the visible window ends the session.
-    handle.onClosed?.(() => {
-      void close(s.id).catch(() => {});
-    });
+    if (s.engine === "chrome") {
+      chromeOwnerId = s.id;
+    } else {
+      // Hidden Obscura: user can't close a window; nothing to bind.
+      handle.onClosed?.(() => {
+        void close(s.id).catch(() => {});
+      });
+    }
 
     try {
       await enqueue(s, async () => {
@@ -391,12 +440,42 @@ export function createApplyManager(deps = {}) {
     return publicState(get(id));
   }
 
+  /** True when rail already shows success (skip re-classifying a vanished form). */
+  function submitAlreadySettled(s) {
+    if (s.status === "submitted") return true;
+    const outcome = s.submitResult?.outcome;
+    return outcome === "submitted" || outcome === "unconfirmed";
+  }
+
+  /**
+   * If a ready form disappears (typical after the user submits in the page),
+   * classify the page outcome so the rail can show SuccessCard.
+   */
+  async function detectPageSubmit(s, beforeUrl, hadForm) {
+    if (!hadForm || submitAlreadySettled(s)) return;
+    if (s.submitLabel || (s.fields && s.fields.length > 0)) return;
+    let outcome;
+    try {
+      outcome = await s.page.evaluate(readSubmitOutcome);
+    } catch {
+      outcome = { url: s.pageUrl || beforeUrl, text: "", invalid: [] };
+    }
+    const result = classifySubmitOutcome({ before: beforeUrl, outcome });
+    if (result.outcome === "blocked") return;
+    s.submitResult = result;
+    if (result.outcome === "submitted") s.status = "submitted";
+  }
+
   /** Sync read for the stream loop; re-scans only when asked. */
   async function refresh(id) {
     const s = get(id);
     return enqueue(s, async () => {
       try {
+        const hadForm =
+          s.status === "ready" && Boolean(s.submitLabel || (s.fields && s.fields.length > 0));
+        const beforeUrl = s.pageUrl;
         await rescan(s);
+        await detectPageSubmit(s, beforeUrl, hadForm);
       } catch {
         /* keep last known fields */
       }
@@ -755,19 +834,9 @@ export function createApplyManager(deps = {}) {
     }
     const profile = d.getProfile() || {};
     const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ");
-    let role = "";
-    if (s.jobId != null) {
-      try {
-        const row = getDb().prepare(`SELECT role FROM inbox_jobs WHERE id = ?`).get(s.jobId);
-        role = row?.role || "";
-      } catch {
-        role = "";
-      }
-    }
     const extMatch = String(resume.name).match(/(\.[A-Za-z0-9]{1,8})$/);
     const uploadName = cvUploadName({
       fullName,
-      role,
       ext: extMatch?.[1] || ".pdf",
     });
     return enqueue(s, async () => {
@@ -859,7 +928,12 @@ export function createApplyManager(deps = {}) {
     });
   }
 
-  async function close(id) {
+  /**
+   * @param {string} id
+   * @param {{ retainChrome?: boolean }} [opts] When true, leave the headed
+   *   Chrome window open for the next visible session (job switch).
+   */
+  async function close(id, opts = {}) {
     const s = sessions.get(id);
     if (!s) return false;
     sessions.delete(id);
@@ -869,7 +943,16 @@ export function createApplyManager(deps = {}) {
     } catch {
       /* ignore */
     }
-    await s.closePage?.().catch(() => {});
+    if (s.engine === "chrome" && opts.retainChrome && chromeLive && !chromeLive.dead) {
+      // Keep the window; the next doStart will navigate it.
+      if (chromeOwnerId === id) chromeOwnerId = null;
+    } else {
+      if (s.engine === "chrome") {
+        await discardChrome();
+      } else {
+        await s.closePage?.().catch(() => {});
+      }
+    }
     if (
       s.engine === "obscura" &&
       ![...sessions.values()].some((x) => x.engine === "obscura")
