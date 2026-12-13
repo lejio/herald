@@ -64,7 +64,7 @@ describe("studio CVs in the library", () => {
     assert.equal(report.pages, 1);
     assert.equal(cv.kind, "generated");
     assert.equal(cv.favourite, true);
-    assert.equal(cv.fileName, "Ada-Lovelace-CV.pdf");
+    assert.equal(cv.fileName, "Ada-Lovelace-Backend.pdf");
     assert.equal(cv.origin.type, "studio");
     assert.equal(cv.origin.masterRev, masterRev(master));
     assert.equal(cv.origin.recipe.maxPages, 1);

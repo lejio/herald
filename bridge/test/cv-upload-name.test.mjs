@@ -13,26 +13,23 @@ test("shortRole drops company and parentheticals", () => {
   assert.equal(shortRole("SWE (Remote) — Platform"), "SWE");
 });
 
-test("cvUploadName builds First-Last-Role-CV.pdf", () => {
+test("cvUploadName builds generic First-Last-CV.pdf and ignores role", () => {
   assert.equal(
     cvUploadName({ fullName: "Ada Lovelace", role: "Backend Engineer" }),
-    "Ada-Lovelace-Backend-Engineer-CV.pdf",
+    "Ada-Lovelace-CV.pdf",
   );
-});
-
-test("cvUploadName drops missing role and keeps extension", () => {
   assert.equal(cvUploadName({ fullName: "Ada Lovelace" }), "Ada-Lovelace-CV.pdf");
   assert.equal(
     cvUploadName({ fullName: "Ada Lovelace", role: "Designer", ext: ".docx" }),
-    "Ada-Lovelace-Designer-CV.docx",
+    "Ada-Lovelace-CV.docx",
   );
 });
 
 test("cvUploadName handles accents and empty name", () => {
   assert.equal(
     cvUploadName({ fullName: "José García", role: "Ingénieur" }),
-    "Jose-Garcia-Ingenieur-CV.pdf",
+    "Jose-Garcia-CV.pdf",
   );
-  assert.equal(cvUploadName({ role: "Engineer" }), "Engineer-CV.pdf");
+  assert.equal(cvUploadName({ role: "Engineer" }), "CV.pdf");
   assert.equal(cvUploadName({}), "CV.pdf");
 });

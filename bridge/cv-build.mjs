@@ -14,10 +14,13 @@ import { composeDoc } from "./cv-render.mjs";
 
 export const STUDIO_ORIGIN = "studio";
 
-function fileNameFor(profile, label) {
-  const person = [profile?.firstName, profile?.lastName].filter(Boolean).join("-");
-  const base = (person || String(label || "CV")).replace(/[^\w-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-  return `${base || "CV"}-CV.pdf`;
+/** Extension hint only — `registerCv` / `updateCv` own the managed disk basename. */
+function fileNameFor(_profile, _label) {
+  return "CV.pdf";
+}
+
+function fullNameFrom(profile) {
+  return [profile?.firstName, profile?.lastName].filter(Boolean).join(" ");
 }
 
 /**
@@ -57,6 +60,7 @@ export async function saveGeneratedCv(input, deps = {}) {
       name: fileNameFor(input.profile, label),
       base64: built.pdf.toString("base64"),
       origin,
+      fullName: fullNameFrom(input.profile),
     });
     return { cv, report: built.report };
   }
@@ -68,6 +72,7 @@ export async function saveGeneratedCv(input, deps = {}) {
     favourite: input.favourite !== false,
     makeDefault: input.makeDefault === true,
     origin,
+    fullName: fullNameFrom(input.profile),
   });
   return { cv, report: built.report };
 }
@@ -90,6 +95,7 @@ export async function rebuildCv(id, { profile, master }, deps = {}) {
     name: fileNameFor(profile, existing.label),
     base64: built.pdf.toString("base64"),
     origin: { type: STUDIO_ORIGIN, recipe: built.recipe, masterRev: built.masterRev, report: built.report },
+    fullName: fullNameFrom(profile),
   });
   return { cv, report: built.report, cvs: await listCvs() };
 }
