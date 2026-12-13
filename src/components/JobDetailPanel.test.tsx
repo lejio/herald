@@ -129,14 +129,42 @@ describe("JobDetailPanel", () => {
     const { onClose, onSetStatus } = renderPanel();
     await user.click(screen.getByRole("button", { name: /close details/i }));
     expect(onClose).toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: /^mark applied/i }));
-    expect(onSetStatus).toHaveBeenCalledWith("applied");
+    await user.click(screen.getByRole("button", { name: /^ready to apply/i }));
+    expect(onSetStatus).toHaveBeenCalledWith("ready");
+  });
+
+  it("shows forward moves from inbox including Ready and Evaluate AI", () => {
+    renderPanel({ onApply: vi.fn() });
+    expect(screen.getByRole("button", { name: /^to evaluate/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^ready to apply/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^skip/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^evaluate/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^accept/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^apply$/i })).toBeNull();
+  });
+
+  it("shows Ready and Evaluate AI on evaluate stage, not Accept", () => {
+    renderPanel({ job: { ...job, status: "evaluate" } });
+    expect(screen.getByRole("button", { name: /^ready to apply/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^evaluate/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^accept/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^to evaluate/i })).toBeNull();
+  });
+
+  it("shows Inbox recovery from skip without Skip or Evaluate AI", () => {
+    renderPanel({ job: { ...job, status: "skip" } });
+    expect(screen.getByRole("button", { name: /^inbox/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^skip/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^evaluate/i })).toBeNull();
   });
 
   it("opens the apply flow from the primary Apply button without changing status", async () => {
     const user = userEvent.setup();
     const onApply = vi.fn();
-    const { onSetStatus } = renderPanel({ onApply });
+    const { onSetStatus } = renderPanel({
+      onApply,
+      job: { ...job, status: "ready" },
+    });
     await user.click(screen.getByRole("button", { name: /^apply/i }));
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(onSetStatus).not.toHaveBeenCalled();

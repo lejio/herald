@@ -15,15 +15,63 @@ import { Kbd } from "@/components/Kbd";
 import { Button } from "@/components/ui/button";
 import type { EvalSession } from "@/lib/eval-session";
 
-export const JOB_ACTIONS: { status: JobStatus; label: string; kbd: string }[] = [
-  { status: "evaluate", label: "To evaluate", kbd: "V" },
-  { status: "applied", label: "Mark applied", kbd: "⇧A" },
-  { status: "interview", label: "Interview", kbd: "I" },
-  { status: "rejected", label: "Reject", kbd: "R" },
-  { status: "accepted", label: "Accept", kbd: "C" },
-  { status: "skip", label: "Skip", kbd: "X" },
-  { status: "inbox", label: "Inbox", kbd: "B" },
-];
+export const JOB_ACTION_META: Record<
+  JobStatus,
+  { label: string; kbd: string }
+> = {
+  evaluate: { label: "To evaluate", kbd: "V" },
+  ready: { label: "Ready to apply", kbd: "Y" },
+  applied: { label: "Mark applied", kbd: "⇧A" },
+  interview: { label: "Interview", kbd: "I" },
+  rejected: { label: "Reject", kbd: "R" },
+  accepted: { label: "Accept", kbd: "C" },
+  skip: { label: "Skip", kbd: "X" },
+  inbox: { label: "Inbox", kbd: "B" },
+};
+
+/** @deprecated Prefer JOB_ACTION_META + nextStatusesForJob */
+export const JOB_ACTIONS: { status: JobStatus; label: string; kbd: string }[] =
+  (
+    Object.entries(JOB_ACTION_META) as [
+      JobStatus,
+      { label: string; kbd: string },
+    ][]
+  ).map(([status, meta]) => ({ status, ...meta }));
+
+/** Forward-pipeline status moves (Evaluate optional from Inbox). Skip is separate. */
+const NEXT_STATUSES: Record<JobStatus, JobStatus[]> = {
+  inbox: ["evaluate", "ready"],
+  evaluate: ["ready"],
+  ready: ["applied"],
+  applied: ["interview", "rejected"],
+  interview: ["accepted", "rejected"],
+  rejected: ["inbox"],
+  accepted: ["inbox"],
+  skip: ["inbox"],
+};
+
+const EVAL_AI_STATUSES: JobStatus[] = ["inbox", "evaluate"];
+const TAILOR_COVER_STATUSES: JobStatus[] = ["evaluate", "ready", "applied"];
+const APPLY_STATUSES: JobStatus[] = ["ready"];
+
+export function nextStatusesForJob(status?: JobStatus | null): JobStatus[] {
+  const current = status ?? "inbox";
+  const next = [...(NEXT_STATUSES[current] ?? [])];
+  if (current !== "skip") next.push("skip");
+  return next;
+}
+
+export function canRunEvaluateAi(status?: JobStatus | null): boolean {
+  return EVAL_AI_STATUSES.includes(status ?? "inbox");
+}
+
+export function canShowApply(status?: JobStatus | null): boolean {
+  return APPLY_STATUSES.includes(status ?? "inbox");
+}
+
+export function canShowTailorCover(status?: JobStatus | null): boolean {
+  return TAILOR_COVER_STATUSES.includes(status ?? "inbox");
+}
 
 export function JobActions({
   job,
@@ -45,9 +93,15 @@ export function JobActions({
   onTailoredCv?: () => void;
   onCover?: () => void;
 }) {
+  const status = job.status ?? "inbox";
+  const statusMoves = nextStatusesForJob(status);
+  const showApply = Boolean(onApply) && canShowApply(status);
+  const showEvaluate = canRunEvaluateAi(status);
+  const showTailorCover = canShowTailorCover(status);
+
   return (
     <div className="flex flex-wrap gap-1">
-      {onApply && job.status !== "applied" ? (
+      {showApply ? (
         <Button
           type="button"
           size="xs"
@@ -63,32 +117,37 @@ export function JobActions({
           </Kbd>
         </Button>
       ) : null}
-      {JOB_ACTIONS.filter((a) => a.status !== job.status).map((a) => (
+      {statusMoves.map((next) => {
+        const meta = JOB_ACTION_META[next];
+        return (
+          <Button
+            key={next}
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => onSetStatus(next)}
+            className="gap-1"
+          >
+            {meta.label}
+            <Kbd className="h-4 min-w-4">{meta.kbd}</Kbd>
+          </Button>
+        );
+      })}
+      {showEvaluate ? (
         <Button
-          key={a.status}
           type="button"
           size="xs"
-          variant="outline"
+          variant="ghost"
           disabled={busy}
-          onClick={() => onSetStatus(a.status)}
+          onClick={onEvaluate}
           className="gap-1"
         >
-          {a.label}
-          <Kbd className="h-4 min-w-4">{a.kbd}</Kbd>
+          Evaluate
+          <Kbd className="h-4 min-w-4">E</Kbd>
         </Button>
-      ))}
-      <Button
-        type="button"
-        size="xs"
-        variant="ghost"
-        disabled={busy}
-        onClick={onEvaluate}
-        className="gap-1"
-      >
-        Evaluate
-        <Kbd className="h-4 min-w-4">E</Kbd>
-      </Button>
-      {onTailoredCv ? (
+      ) : null}
+      {showTailorCover && onTailoredCv ? (
         <Button
           type="button"
           size="xs"
@@ -100,7 +159,7 @@ export function JobActions({
           {job.tailoredCvId ? "Re-tailor CV" : "Tailor CV"}
         </Button>
       ) : null}
-      {onCover ? (
+      {showTailorCover && onCover ? (
         <Button
           type="button"
           size="xs"
