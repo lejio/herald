@@ -1,5 +1,24 @@
+import { getDb } from "./db.mjs";
 import { getVerifyProgress } from "./inbox.mjs";
 import { SCAN_TYPES, getActiveScan, getScanSession } from "./scan-runner.mjs";
+import { getTriageProgress } from "./triage.mjs";
+import { getBulkRuns } from "./bulk-run.mjs";
+import { listRunningWorkers } from "./workers.mjs";
+
+function jobLabelForId(jobId) {
+  if (jobId == null) return null;
+  try {
+    const row = getDb()
+      .prepare(`SELECT role, company, url FROM inbox_jobs WHERE id = ?`)
+      .get(Number(jobId));
+    if (!row) return null;
+    return (
+      [row.role, row.company].filter(Boolean).join(" · ") || row.url || null
+    );
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Activities that are in flight right now, with live progress. These are not
@@ -7,7 +26,7 @@ import { SCAN_TYPES, getActiveScan, getScanSession } from "./scan-runner.mjs";
  *
  * @returns {Array<{
  *   id: string,
- *   kind: 'verify_run' | 'scan_completed',
+ *   kind: string,
  *   startedAt: string,
  *   title: string,
  *   progress?: { done: number, total: number },
@@ -43,6 +62,56 @@ export function listRunningActivities() {
       stats,
       current,
     });
+  }
+
+  const triage = getTriageProgress();
+  if (triage) {
+    running.push({
+      id: "triage",
+      kind: "triage_run",
+      startedAt: triage.startedAt,
+      title:
+        triage.scope === "selected"
+          ? "Triaging selected jobs"
+          : "Triaging inbox jobs",
+      progress: { done: triage.done, total: triage.total },
+      stats: [
+        { label: "→ evaluate", value: triage.movedEvaluate },
+        { label: "→ skip", value: triage.movedSkip },
+        { label: "left", value: triage.left },
+      ],
+      current: triage.current,
+    });
+  }
+
+  const bulkRuns = getBulkRuns();
+  for (const bulk of bulkRuns) {
+    running.push({
+      id: bulk.id,
+      kind: bulk.kind,
+      startedAt: bulk.startedAt,
+      title: bulk.title,
+      progress: bulk.progress,
+      stats: bulk.stats || [],
+      current: bulk.current,
+    });
+  }
+
+  // Single-job evaluate (UI detail / MCP) uses workers. Skip when a client
+  // bulk evaluate_run is already covering the batch progress to avoid dupes.
+  const hasBulkEvaluate = bulkRuns.some((b) => b.kind === "evaluate_run");
+  if (!hasBulkEvaluate) {
+    for (const w of listRunningWorkers("evaluate")) {
+      const label = jobLabelForId(w.jobId);
+      running.push({
+        id: `evaluate-${w.id}`,
+        kind: "evaluate_run",
+        startedAt: w.startedAt,
+        title: label ? `Evaluating ${label}` : "Evaluating job",
+        stats: [],
+        current: w.phase || undefined,
+      });
+    }
   }
 
   const scan = getActiveScan();

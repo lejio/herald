@@ -158,6 +158,50 @@ export function listWorkers() {
   return { workers: listSnapshot() };
 }
 
+/**
+ * Running workers for Activity → Running now (single-job evaluate, etc.).
+ * @param {string} [kind] optional kind filter
+ * @returns {Array<{ id: string, kind: string, jobId: number | null, startedAt: string, phase: string | null }>}
+ */
+export function listRunningWorkers(kind) {
+  const want = kind ? String(kind) : null;
+  return [...workers.values()]
+    .filter(
+      (w) =>
+        w.status === "running" && (!want || w.kind === want),
+    )
+    .map((w) => ({
+      id: w.id,
+      kind: w.kind,
+      jobId: w.jobId ?? null,
+      startedAt: w.startedAt,
+      phase: w.phase ?? null,
+    }));
+}
+
+/** @param {{ id?: string, kind?: string, status?: string, phase?: string, jobId?: number | null, startedAt?: string }} partial */
+export function __testRegisterWorker(partial = {}) {
+  const id = partial.id || newId();
+  workers.set(id, {
+    id,
+    kind: partial.kind || "evaluate",
+    status: partial.status || "running",
+    phase: partial.phase || "running",
+    jobId: partial.jobId ?? null,
+    startedAt: partial.startedAt || nowIso(),
+    finishedAt: null,
+    error: null,
+    result: null,
+    log: [],
+    aborted: false,
+  });
+  return id;
+}
+
+export function __testClearWorkers() {
+  workers.clear();
+}
+
 export function getWorker(id) {
   const w = workers.get(id);
   if (!w) return null;

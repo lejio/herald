@@ -58,6 +58,7 @@ import {
   writeExportFile,
 } from "./storage.mjs";
 import {
+  ensureCvDiskNames,
   getDefaultCv,
   listCvs,
   readCv,
@@ -104,6 +105,12 @@ import { runWorkerStream, listWorkers, getWorker, cancelWorker } from "./workers
 import { generateTailoredCv, getJobTailoredCvId } from "./tailored-cv.mjs";
 import { draftCoverLetter, getJobCover } from "./cover.mjs";
 import { triageInbox } from "./triage.mjs";
+import { bulkSetJobStatus } from "./bulk-status.mjs";
+import {
+  startBulkRun,
+  updateBulkRun,
+  finishBulkRun,
+} from "./bulk-run.mjs";
 
 import { runAssistantTurn } from "./assistant/chat.mjs";
 import { applyPreferencesPatch } from "./assistant/preferences.mjs";
@@ -409,6 +416,45 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && path === "/api/activity/running") {
       send(res, 200, { running: listRunningActivities() });
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/activity/running-bulk") {
+      const body = await readJson(req);
+      try {
+        const entry = startBulkRun({
+          id: body.id,
+          kind: body.kind,
+          title: body.title,
+          total: body.total,
+          stats: body.stats,
+          current: body.current,
+        });
+        send(res, 200, { run: entry });
+      } catch (err) {
+        send(res, err?.status === 400 ? 400 : 500, {
+          error: err?.message || String(err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "PATCH" && path.startsWith("/api/activity/running-bulk/")) {
+      const id = decodeURIComponent(path.slice("/api/activity/running-bulk/".length));
+      const body = await readJson(req);
+      const entry = updateBulkRun(id, body);
+      if (!entry) {
+        send(res, 404, { error: "Bulk run not found" });
+        return;
+      }
+      send(res, 200, { run: entry });
+      return;
+    }
+
+    if (req.method === "DELETE" && path.startsWith("/api/activity/running-bulk/")) {
+      const id = decodeURIComponent(path.slice("/api/activity/running-bulk/".length));
+      const entry = finishBulkRun(id);
+      send(res, 200, { run: entry, existed: Boolean(entry) });
       return;
     }
 
@@ -1309,6 +1355,29 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && path === "/api/jobs/bulk-status") {
+      const body = await readJson(req);
+      const writeEvent = sse(res);
+      writeEvent("status", { phase: "starting" });
+      try {
+        const result = await bulkSetJobStatus({
+          ids: body.ids,
+          status: body.status,
+          force: body.force === true,
+          note: body.note,
+          onLine: (stream, line) => writeEvent("log", { stream, line }),
+        });
+        writeEvent("done", { result });
+      } catch (err) {
+        writeEvent("error", {
+          message: err?.message || String(err),
+          code: err?.code,
+        });
+      }
+      res.end();
+      return;
+    }
+
     notFound(res);
   } catch (err) {
     send(res, err?.status === 400 ? 400 : 500, {
@@ -1318,6 +1387,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 await ensureDataLayout();
+await ensureCvDiskNames().catch((err) => {
+  console.warn("[bridge] CV disk rename skipped:", err?.message || err);
+});
 
 server.on("error", async (err) => {
   if (err?.code !== "EADDRINUSE") {
