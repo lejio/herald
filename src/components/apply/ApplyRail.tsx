@@ -32,6 +32,8 @@ export type ApplyRailProps = {
   onMarkApplied: () => void;
   onNext?: () => void;
   onExit: () => void;
+  /** When set, Mark as applied advances to the next job in the Focused Apply run. */
+  focusedRun?: { current: number; total: number; isLast: boolean } | null;
 };
 
 export function ApplyRail(props: ApplyRailProps) {
@@ -233,8 +235,23 @@ export function ApplyRail(props: ApplyRailProps) {
   );
 }
 
-function SuccessCard({ job, state, marked, markBusy, onMarkApplied, onNext, onExit }: ApplyRailProps) {
+function SuccessCard({
+  job,
+  state,
+  marked,
+  markBusy,
+  onMarkApplied,
+  onNext,
+  onExit,
+  focusedRun,
+}: ApplyRailProps) {
   const result = state.session?.submitResult;
+  const inRun = Boolean(focusedRun);
+  const markLabel = inRun
+    ? focusedRun!.isLast
+      ? "Mark as applied · finish run"
+      : `Mark as applied · next (${focusedRun!.current}/${focusedRun!.total})`
+    : "Mark as applied";
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center" role="status">
       <motion.div
@@ -252,14 +269,21 @@ function SuccessCard({ job, state, marked, markBusy, onMarkApplied, onNext, onEx
         <p className="mt-1 text-sm text-muted-foreground">
           {result?.message || `Your application to ${job.company} was sent.`}
         </p>
+        {inRun ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Focused Apply {focusedRun!.current} of {focusedRun!.total}
+            {focusedRun!.isLast ? " · last in this run" : ""}
+          </p>
+        ) : null}
       </div>
       <div className="flex w-full max-w-xs flex-col gap-2">
-        {marked ? (
+        {marked && !inRun ? (
           <p className="text-sm font-medium text-status-accepted">Marked as applied</p>
         ) : (
-          <Button size="lg" disabled={markBusy} onClick={onMarkApplied}>
+          <Button size="lg" disabled={markBusy || marked} onClick={onMarkApplied}>
             {markBusy ? <Loader2 className="animate-spin" /> : <Check />}
-            Mark as applied
+            {markLabel}
+            {inRun && !focusedRun!.isLast ? <ArrowRight /> : null}
           </Button>
         )}
         {onNext ? (
@@ -269,7 +293,7 @@ function SuccessCard({ job, state, marked, markBusy, onMarkApplied, onNext, onEx
           </Button>
         ) : null}
         <Button variant="ghost" onClick={onExit}>
-          Back to pipeline
+          {inRun ? "End Focused Apply" : "Back to pipeline"}
         </Button>
       </div>
     </div>

@@ -36,6 +36,13 @@ import { TourProvider, tourForSection, useTours } from "@/lib/tours";
 import { AssistantProvider } from "@/components/assistant/AssistantProvider";
 import { AssistantMount } from "@/components/assistant/AssistantMount";
 import { startUiMcpBridge } from "@/lib/ui-mcp-bridge";
+import {
+  clearApplyRun,
+  createApplyRun,
+  loadApplyRun,
+  saveApplyRun,
+  type ApplyRun,
+} from "@/lib/apply-run";
 
 function initialContentRoute(): AppRoute {
   const initial = parseHash();
@@ -58,6 +65,8 @@ function AppInner() {
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [profile, setProfile] = useState<UserProfile>(emptyProfile());
   const [jobBadge, setJobBadge] = useState(0);
+  const [readyCount, setReadyCount] = useState(0);
+  const [applyRun, setApplyRun] = useState<ApplyRun | null>(() => loadApplyRun());
   const appearance = useAppearance();
   const tours = useTours();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -90,12 +99,13 @@ function AppInner() {
       try {
         const [state, jobs] = await Promise.all([
           api.profile(),
-          api.jobs("inbox").catch(() => null),
+          api.jobs().catch(() => null),
         ]);
         if (cancelled) return;
         setProfile(state.profile);
         setOnboardingCompleted(state.onboardingCompleted);
         setJobBadge(jobs?.counts?.inbox ?? 0);
+        setReadyCount(jobs?.counts?.ready ?? 0);
       } catch (err) {
         if (cancelled) return;
         setBootError(err instanceof Error ? err.message : String(err));
@@ -184,22 +194,42 @@ function AppInner() {
     setScanOpenSignal((n) => n + 1);
   }, [go]);
 
+  const endApplyRun = useCallback(() => {
+    clearApplyRun();
+    setApplyRun(null);
+  }, []);
+
+  const beginFocusedApply = useCallback(
+    (jobIds: number[]) => {
+      try {
+        const run = createApplyRun(jobIds);
+        saveApplyRun(run);
+        setApplyRun(run);
+        go({ section: "apply", jobId: String(run.jobIds[0]) });
+      } catch {
+        go({ section: "pipeline", status: "ready" });
+      }
+    },
+    [go],
+  );
+
   const startApplying = useCallback(async () => {
     try {
-      const res = await api.jobs("inbox");
+      const res = await api.jobs("ready");
       setJobBadge(res.counts?.inbox ?? 0);
-      const first = res.jobs.find(
-        (j) => (j.status ?? "inbox") === "inbox" && j.id != null,
-      );
-      if (first?.id != null) {
-        go({ section: "apply", jobId: String(first.id) });
+      setReadyCount(res.counts?.ready ?? 0);
+      const ids = res.jobs
+        .filter((j) => (j.status ?? "inbox") === "ready" && j.id != null)
+        .map((j) => j.id!);
+      if (ids.length > 0) {
+        beginFocusedApply(ids);
       } else {
-        go(NAV_TARGETS.pipeline);
+        go({ section: "pipeline", status: "ready" });
       }
     } catch {
-      go(NAV_TARGETS.pipeline);
+      go({ section: "pipeline", status: "ready" });
     }
-  }, [go]);
+  }, [go, beginFocusedApply]);
 
   const onHomeNavigate = useCallback(
     (target: HomeQuickLink) => {
@@ -374,11 +404,16 @@ function AppInner() {
                   go({ section: "pipeline", status })
                 }
                 onInboxCountChange={setJobBadge}
+                onReadyCountChange={setReadyCount}
                 refreshSignal={refreshSignal}
                 registerSearchFocus={(fn) => {
                   searchFocusRef.current = fn;
                 }}
-                onApply={(jobId) => go({ section: "apply", jobId: String(jobId) })}
+                onApply={(jobId) => {
+                  endApplyRun();
+                  go({ section: "apply", jobId: String(jobId) });
+                }}
+                onFocusedApply={beginFocusedApply}
                 onOpenCompany={async (name) => {
                   try {
                     const res = await api.upsertCompany({ name, tracked: true });
@@ -451,11 +486,26 @@ function AppInner() {
             {page.section === "apply" && (
               <ApplyMode
                 jobId={page.jobId}
-                onExit={() => go(NAV_TARGETS.pipeline)}
+                applyRun={applyRun}
+                onExit={() => {
+                  endApplyRun();
+                  go(
+                    applyRun
+                      ? { section: "pipeline", status: "ready" }
+                      : NAV_TARGETS.pipeline,
+                  );
+                }}
                 onInboxCountChange={setJobBadge}
                 onApplyNext={(jobId) =>
                   go({ section: "apply", jobId: String(jobId) })
                 }
+                onRunComplete={() => {
+                  endApplyRun();
+                  void api.jobs().then((res) => {
+                    setJobBadge(res.counts?.inbox ?? 0);
+                    setReadyCount(res.counts?.ready ?? 0);
+                  }).catch(() => {});
+                }}
               />
             )}
           </motion.div>
@@ -489,7 +539,7 @@ function AppInner() {
       ) : null}
       <HomeCover
         visible={coverVisible}
-        inboxCount={jobBadge}
+        readyCount={readyCount}
         displayName={displayName}
         onDismiss={dismissCover}
         onStartApplying={() => void startApplying()}

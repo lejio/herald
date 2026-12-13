@@ -122,6 +122,7 @@ beforeEach(() => {
     counts: {
       inbox: 2,
       evaluate: 0,
+      ready: 0,
       applied: 0,
       interview: 0,
       rejected: 0,
@@ -284,6 +285,39 @@ describe("ApplyMode", () => {
     expect(await screen.findByText(/marked as applied/i)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /next job/i }));
     expect(onApplyNext).toHaveBeenCalledWith(8);
+  });
+
+  it("in Focused Apply, Mark as applied advances to the next job", async () => {
+    const user = userEvent.setup();
+    const onApplyNext = vi.fn();
+    const onRunComplete = vi.fn();
+    const onExit = vi.fn();
+    mocks.setJobStatus.mockResolvedValue({
+      job: job(7, "applied"),
+      counts: { ready: 1 },
+    });
+    driver.submit.mockResolvedValue({
+      session: makeSession({
+        status: "submitted",
+        submitResult: { outcome: "submitted", message: "done" },
+      }),
+    });
+    renderMode({
+      onApplyNext,
+      onRunComplete,
+      onExit,
+      applyRun: { jobIds: [7, 8, 9], startedAt: "2026-01-01T00:00:00.000Z" },
+    });
+    await screen.findByLabelText(/first name/i);
+    expect(screen.getByLabelText(/focused apply 1 of 3/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /submit application/i }));
+    await user.click(screen.getByRole("button", { name: /confirm submit/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /mark as applied · next/i }),
+    );
+    await waitFor(() => expect(onApplyNext).toHaveBeenCalledWith(8));
+    expect(onRunComplete).not.toHaveBeenCalled();
+    expect(onExit).not.toHaveBeenCalled();
   });
 
   it("collapses the assist rail", async () => {

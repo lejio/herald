@@ -25,6 +25,10 @@ import {
   registerApplyMcpBridge,
   registerApplyMcpSnapshot,
 } from "@/lib/ui-mcp-bridge";
+import {
+  applyRunProgress,
+  type ApplyRun,
+} from "@/lib/apply-run";
 import { cn } from "@/lib/utils";
 
 const RAIL_RATIO_KEY = "px.applyRailRatio";
@@ -109,15 +113,23 @@ export function ApplyMode({
   onExit,
   onInboxCountChange,
   onApplyNext,
+  applyRun,
+  onRunComplete,
 }: {
   jobId: string;
   onExit: () => void;
   onInboxCountChange?: (count: number) => void;
   onApplyNext?: (jobId: number) => void;
+  /** Active Focused Apply queue; when set, Mark as applied advances to the next id. */
+  applyRun?: ApplyRun | null;
+  /** Called when the last job in a Focused Apply run is marked applied. */
+  onRunComplete?: () => void;
 }) {
   const [job, setJob] = useState<InboxJob | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [nextId, setNextId] = useState<number | null>(null);
+  const progress = applyRunProgress(applyRun, jobId);
+  const inFocusedRun = progress != null && progress.index >= 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -133,10 +145,30 @@ export function ApplyMode({
           return;
         }
         setJob(found);
-        const queue = res.jobs.filter(
-          (j) => (j.status ?? "inbox") === "inbox" && j.id != null && String(j.id) !== jobId,
-        );
-        setNextId(queue[0]?.id ?? null);
+        // Focused Apply uses the run queue; otherwise fall back to Ready, then inbox.
+        if (progress && progress.nextId != null) {
+          setNextId(progress.nextId);
+        } else if (progress && progress.isLast) {
+          setNextId(null);
+        } else {
+          const ready = res.jobs.filter(
+            (j) =>
+              (j.status ?? "inbox") === "ready" &&
+              j.id != null &&
+              String(j.id) !== jobId,
+          );
+          if (ready.length > 0) {
+            setNextId(ready[0]?.id ?? null);
+          } else {
+            const inbox = res.jobs.filter(
+              (j) =>
+                (j.status ?? "inbox") === "inbox" &&
+                j.id != null &&
+                String(j.id) !== jobId,
+            );
+            setNextId(inbox[0]?.id ?? null);
+          }
+        }
       } catch (err) {
         if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
       }
@@ -144,7 +176,7 @@ export function ApplyMode({
     return () => {
       cancelled = true;
     };
-  }, [jobId]);
+  }, [jobId, progress?.nextId, progress?.isLast]);
 
   // Esc leaves, unless the user is typing in the rail.
   const confirmingRef = useRef(false);
@@ -195,6 +227,8 @@ export function ApplyMode({
       onInboxCountChange={onInboxCountChange}
       onApplyNext={onApplyNext}
       confirmingRef={confirmingRef}
+      runProgress={inFocusedRun ? progress : null}
+      onRunComplete={onRunComplete}
     />
   );
 }
@@ -206,6 +240,8 @@ function Workspace({
   onInboxCountChange,
   onApplyNext,
   confirmingRef,
+  runProgress,
+  onRunComplete,
 }: {
   job: InboxJob;
   nextId: number | null;
@@ -213,6 +249,8 @@ function Workspace({
   onInboxCountChange?: (count: number) => void;
   onApplyNext?: (jobId: number) => void;
   confirmingRef: React.MutableRefObject<boolean>;
+  runProgress: ReturnType<typeof applyRunProgress>;
+  onRunComplete?: () => void;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const placeholderRef = useRef<HTMLDivElement>(null);
@@ -410,10 +448,20 @@ function Workspace({
       await api.setJobStatus(job.id, { status: "applied", force });
       setMarked(true);
       try {
-        const res = await api.jobs("inbox");
+        const res = await api.jobs("ready");
         if (typeof res.counts?.inbox === "number") onInboxCountChange?.(res.counts.inbox);
       } catch {
         /* badge refresh is best effort */
+      }
+      // Focused Apply: Mark as applied advances to the next selected job.
+      if (runProgress) {
+        if (runProgress.nextId != null && onApplyNext) {
+          onApplyNext(runProgress.nextId);
+          return;
+        }
+        onRunComplete?.();
+        onExit();
+        return;
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -457,6 +505,30 @@ function Workspace({
             <p className="truncate text-xs text-muted-foreground">{job.company}</p>
           </div>
         </div>
+        {runProgress ? (
+          <div
+            className="hidden items-center gap-2 sm:flex"
+            aria-label={`Focused Apply ${runProgress.current} of ${runProgress.total}`}
+          >
+            <span className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-accent-foreground tabular-nums">
+              {runProgress.current} / {runProgress.total}
+            </span>
+            <div
+              className="h-1.5 w-24 overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={runProgress.total}
+              aria-valuenow={runProgress.current}
+            >
+              <div
+                className="h-full rounded-full bg-status-ready transition-[width] duration-300"
+                style={{
+                  width: `${Math.round((runProgress.current / runProgress.total) * 100)}%`,
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
         <div className="flex-1" />
         <Stepper active={activeStep} />
         <div className="flex items-center gap-1">
@@ -564,9 +636,22 @@ function Workspace({
                 markBusy={markBusy}
                 onMarkApplied={() => void markApplied()}
                 onNext={
-                  nextId != null && onApplyNext ? () => onApplyNext(nextId) : undefined
+                  runProgress
+                    ? undefined
+                    : nextId != null && onApplyNext
+                      ? () => onApplyNext(nextId)
+                      : undefined
                 }
                 onExit={onExit}
+                focusedRun={
+                  runProgress
+                    ? {
+                        current: runProgress.current,
+                        total: runProgress.total,
+                        isLast: runProgress.isLast,
+                      }
+                    : null
+                }
               />
             </motion.aside>
           </>

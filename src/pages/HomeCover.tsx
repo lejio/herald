@@ -57,19 +57,20 @@ function formatDate(d: Date) {
 }
 
 /**
- * Full-screen cover: clock, quote, Start applying, and quick links.
+ * Full-screen cover: clock, quote, Focused Apply (Ready queue), and quick links.
  * Sits above the live page so idle return keeps prior UI state.
  */
 export function HomeCover({
   visible,
-  inboxCount,
+  readyCount,
   displayName,
   onDismiss,
   onStartApplying,
   onNavigate,
 }: {
   visible: boolean;
-  inboxCount: number;
+  /** Jobs in Ready — the Focused Apply queue. */
+  readyCount: number;
   displayName: string;
   onDismiss: () => void;
   onStartApplying: () => void;
@@ -174,24 +175,24 @@ export function HomeCover({
                 className="mt-12 flex flex-col items-center gap-4"
                 onPointerDown={(e) => e.stopPropagation()}
               >
-                {inboxCount > 0 ? (
+                {readyCount > 0 ? (
                   <Button size="lg" onClick={onStartApplying} className="min-w-[14rem]">
-                    Start applying
+                    Focused Apply
                     <span className="ml-1 rounded-md bg-primary-foreground/15 px-2 py-0.5 text-sm font-semibold tabular-nums">
-                      {inboxCount}
+                      {readyCount}
                     </span>
                   </Button>
                 ) : (
                   <div className="flex flex-col items-center gap-2">
                     <p className="text-sm text-muted-foreground">
-                      No applications ready
+                      Nothing in Ready yet
                     </p>
                     <Button
                       size="lg"
                       variant="outline"
-                      onClick={() => onNavigate("discover")}
+                      onClick={() => onNavigate("pipeline")}
                     >
-                      Find jobs in Discover
+                      Open pipeline
                     </Button>
                   </div>
                 )}
