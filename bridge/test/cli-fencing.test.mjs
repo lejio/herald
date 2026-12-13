@@ -22,6 +22,13 @@ describe("cli-fencing", () => {
     assert.ok(!args.includes("--search"));
   });
 
+  it("keeps apply-draft workers read-only without search", () => {
+    const caps = capabilitiesFor("apply-draft");
+    const args = fenceCodexArgs(["exec", "draft answers"], caps);
+    assert.ok(args.includes("sandbox_mode=read-only"));
+    assert.ok(!args.includes("--search"));
+  });
+
   it("reports partial fence for fetch-without-write", () => {
     const report = fencingReport({
       cliId: "codex",

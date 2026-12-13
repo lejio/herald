@@ -2,14 +2,20 @@
  * Draft application answers from profile + job context + CV text.
  * Output is gated: exact option matches only, no invented facts, EEO left blank
  * unless the profile already has self-ID answers the form asks for.
+ *
+ * Uses ChatGPT API or Codex CLI based on Settings → AI provider (same as evaluate).
  */
 
+import { spawn } from "node:child_process";
 import { getDb } from "./db.mjs";
 import { getEvaluateSettings, getEvaluation } from "./evaluate.mjs";
 import { getJobDetail } from "./job-details.mjs";
 import { getProfile } from "./profile.mjs";
+import { codeRoot, dataRoot } from "./paths.mjs";
 import { getCvText } from "./assistant/cv-text.mjs";
 import { streamChat, AssistantLlmError } from "./assistant/llm.mjs";
+import { capabilitiesFor } from "./worker-capabilities.mjs";
+import { fenceCodexArgs } from "./cli-fencing.mjs";
 import { isResumeLabel, pickComboboxOption } from "../shared/apply-core.mjs";
 
 const SENSITIVE_RX =
@@ -276,6 +282,88 @@ function parseJsonContent(text) {
   return null;
 }
 
+/** Flatten chat messages into one Codex exec prompt. */
+function flattenMessagesForCodex(messages) {
+  const parts = [
+    "Draft application form answers. Return ONLY the JSON object described below.",
+    "Do not run commands, edit files, browse the web, or call tools.",
+    "",
+  ];
+  for (const m of messages || []) {
+    const role = String(m?.role || "user").toUpperCase();
+    parts.push(`=== ${role} ===`);
+    parts.push(String(m?.content || ""));
+    parts.push("");
+  }
+  return parts.join("\n");
+}
+
+/**
+ * @param {{ messages: { role: string, content: string }[], signal?: AbortSignal }} p
+ * @returns {Promise<string>}
+ */
+async function runCodexApplyDraft(p) {
+  const prompt = flattenMessagesForCodex(p.messages);
+  const caps = capabilitiesFor("apply-draft");
+  const args = fenceCodexArgs(["exec", prompt], caps);
+  return await new Promise((resolve, reject) => {
+    const child = spawn("codex", args, {
+      cwd: codeRoot(),
+      env: {
+        ...process.env,
+        CAREER_OPS_ROOT: dataRoot(),
+        CAREER_OPS_CODE_ROOT: codeRoot(),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    const onAbort = () => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* ignore */
+      }
+    };
+    if (p.signal) {
+      if (p.signal.aborted) {
+        onAbort();
+        reject(Object.assign(new Error("Aborted"), { status: 499 }));
+        return;
+      }
+      p.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    child.stdout.on("data", (c) => {
+      stdout += c.toString("utf8");
+    });
+    child.stderr.on("data", (c) => {
+      stderr += c.toString("utf8");
+    });
+    child.on("error", (err) => {
+      p.signal?.removeEventListener("abort", onAbort);
+      const msg = err?.code === "ENOENT"
+        ? "Codex CLI not found. Install Codex or switch to ChatGPT API in Settings → AI."
+        : err?.message || String(err);
+      reject(Object.assign(new Error(msg), { status: 502, code: "CODEX_MISSING" }));
+    });
+    child.on("close", (code) => {
+      p.signal?.removeEventListener("abort", onAbort);
+      const text = (stdout || "").trim();
+      if (text) {
+        resolve(text);
+        return;
+      }
+      const err = new Error(
+        code
+          ? `Codex draft failed (exit ${code}).${stderr ? ` ${stderr.slice(0, 240)}` : ""}`
+          : "Codex returned no draft answers.",
+      );
+      err.status = 502;
+      reject(err);
+    });
+  });
+}
+
 /**
  * @param {{
  *   jobId: number,
@@ -284,6 +372,7 @@ function parseJsonContent(text) {
  *   signal?: AbortSignal,
  *   fetchImpl?: typeof fetch,
  *   streamChatFn?: typeof streamChat,
+ *   runCodexFn?: typeof runCodexApplyDraft,
  * }} p
  */
 export async function planApplyAnswers(p) {
@@ -347,16 +436,22 @@ export async function planApplyAnswers(p) {
     fields,
   });
 
-  const stream = p.streamChatFn || streamChat;
+  const provider = settings?.provider || "chatgpt";
   let content;
   try {
-    const res = await stream({
-      settings,
-      messages,
-      signal: p.signal,
-      fetchImpl: p.fetchImpl,
-    });
-    content = res.content;
+    if (provider === "codex") {
+      const runCodex = p.runCodexFn || runCodexApplyDraft;
+      content = await runCodex({ messages, signal: p.signal });
+    } else {
+      const stream = p.streamChatFn || streamChat;
+      const res = await stream({
+        settings,
+        messages,
+        signal: p.signal,
+        fetchImpl: p.fetchImpl,
+      });
+      content = res.content;
+    }
   } catch (err) {
     if (err instanceof AssistantLlmError) throw err;
     throw err;

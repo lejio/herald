@@ -48,10 +48,10 @@ export function AiSettings() {
   return (
     <form onSubmit={save} className="grid max-w-lg gap-4">
       <p className="text-sm text-muted-foreground">
-        Used to evaluate jobs and to power the floating assistant. Your key stays on this device. The assistant sends the
-        messages you type, plus the parts of your profile, CV text and saved memory it needs to answer, to the provider
-        below. It never sends your voluntary self-identification answers unless an application question asks for them.
-        The assistant needs the ChatGPT API option (the Codex CLI can't be used for chat).
+        Used to evaluate jobs, draft Apply answers, and (with ChatGPT API) power the floating assistant. Your key stays on
+        this device. Evaluate, cover letters, and Apply Fill work with either Codex CLI or ChatGPT API. The assistant
+        chat still needs the ChatGPT API option. It never sends your voluntary self-identification answers unless an
+        application question asks for them.
       </p>
       <Field label="Provider" htmlFor="ai-provider">
         <select id="ai-provider" value={provider} onChange={(e) => setProvider(e.target.value)} className={selectClass}>
