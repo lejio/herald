@@ -51,6 +51,7 @@ const FIXTURE_PROFILE = {
     authorizedToWork: "yes",
     workCountry: "United States",
     requiresSponsorship: "no",
+    futureSponsorship: "yes",
     status: "f1-stem-opt",
   },
   address: { country: "USA", city: "East Lansing", region: "MI" },
@@ -106,9 +107,12 @@ describe("career-ops-export", () => {
     assert.match(yml, /authorized_in:/);
     assert.match(yml, /- "United States"|- United States/);
     assert.match(yml, /needs_sponsorship: false/);
+    assert.match(yml, /needs_future_sponsorship: true/);
+    assert.match(yml, /on_ead: true/);
     assert.match(yml, /minimum: "?80000"?/);
     assert.match(yml, /- "Software Engineer"|- Software Engineer/);
     assert.match(yml, /STEM OPT|visa_status:/);
+    assert.match(yml, /without EAD or without sponsorship/i);
   });
 
   it("writes cv.md and profile.yml under data root", async () => {

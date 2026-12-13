@@ -196,6 +196,8 @@ function countryLabel(raw) {
   return s;
 }
 
+const EAD_STATUSES = new Set(["f1-stem-opt", "f1-opt"]);
+
 function visaStatusText(auth) {
   const status = String(auth?.status || "").trim();
   const other = String(auth?.statusOther || "").trim();
@@ -203,13 +205,27 @@ function visaStatusText(auth) {
   if (!status) return "";
   const map = {
     "f1-stem-opt":
-      "F-1 student on STEM OPT; currently work-authorized in the United States subject to STEM OPT requirements",
-    "f1-opt": "F-1 student on OPT; currently work-authorized in the United States",
+      "F-1 STEM OPT on EAD; currently work-authorized in the United States, but employers that require working without EAD or without sponsorship are a hard mismatch",
+    "f1-opt":
+      "F-1 OPT on EAD; currently work-authorized in the United States, but employers that require working without EAD or without sponsorship are a hard mismatch",
     citizen: "US citizen",
     "permanent-resident": "US permanent resident",
     h1b: "H-1B work authorization",
   };
   return map[status.toLowerCase()] || status.replace(/-/g, " ");
+}
+
+function authFlag(auth, key) {
+  return String(auth?.[key] || "").toLowerCase() === "yes";
+}
+
+function onEadStatus(auth) {
+  const status = String(auth?.status || "")
+    .trim()
+    .toLowerCase();
+  if (EAD_STATUSES.has(status)) return true;
+  const blob = `${visaStatusText(auth)} ${auth?.statusOther || ""}`.toLowerCase();
+  return /\bead\b|\bopt\b|\bstem opt\b/.test(blob);
 }
 
 /**
@@ -231,12 +247,13 @@ export function buildProfileYml(profile, prefs = {}) {
     ? prefs.titlesMustMatch.filter(Boolean)
     : [];
   const minSalary = Number(prefs.minSalaryUSD) || 0;
-  const needsSponsorship =
-    String(profile.authorization?.requiresSponsorship || "").toLowerCase() ===
-    "yes";
-  const authYes =
-    String(profile.authorization?.authorizedToWork || "").toLowerCase() ===
-    "yes";
+  const needsSponsorship = authFlag(profile.authorization, "requiresSponsorship");
+  const needsFutureSponsorship = authFlag(
+    profile.authorization,
+    "futureSponsorship",
+  );
+  const onEad = onEadStatus(profile.authorization);
+  const authYes = authFlag(profile.authorization, "authorizedToWork");
   const authorizedIn = authYes ? [country] : [];
   const visa = visaStatusText(profile.authorization);
 
@@ -292,6 +309,8 @@ export function buildProfileYml(profile, prefs = {}) {
   lines.push("  authorized_in:");
   lines.push(authorizedIn.length ? yamlList(authorizedIn, 4) : "    []");
   lines.push(`  needs_sponsorship: ${needsSponsorship}`);
+  lines.push(`  needs_future_sponsorship: ${needsFutureSponsorship}`);
+  lines.push(`  on_ead: ${onEad}`);
   lines.push("");
   lines.push("language:");
   lines.push("  output: en");
@@ -304,7 +323,16 @@ export function buildProfileYml(profile, prefs = {}) {
 function stubProfileMd(profile, prefs) {
   const titles = (prefs.titlesMustMatch || []).join(", ") || "software engineering roles";
   const min = Number(prefs.minSalaryUSD) || 0;
-  const visa = visaStatusText(profile.authorization) || "not stated";
+  const auth = profile.authorization || {};
+  const visa = visaStatusText(auth) || "not stated";
+  const needsNow = authFlag(auth, "requiresSponsorship");
+  const needsLater = authFlag(auth, "futureSponsorship");
+  const onEad = onEadStatus(auth);
+  const sponsorshipLine = [
+    `Needs sponsorship now: ${needsNow ? "yes" : "no"}`,
+    `Needs sponsorship later: ${needsLater ? "yes" : "no"}`,
+    `On EAD/OPT: ${onEad ? "yes" : "no"}`,
+  ].join(". ");
   return `# User Profile Context
 
 ## Your Target Roles
@@ -317,7 +345,9 @@ Frame claims only from cv.md. Do not invent metrics or authorship.
 ${min > 0 ? `USD ${min.toLocaleString("en-US")} annual minimum from Preferences.` : "No compensation floor set in Preferences."}
 
 ## Your Location Policy
-${visa}. Work authorization and sponsorship come from Profile.
+${visa}. ${sponsorshipLine}.
+Work authorization and sponsorship come from Profile / profile.yml.
+In evaluations: JD language requiring work without EAD and/or without sponsorship is a hard stop (Skip) when On EAD/OPT is yes, or either sponsorship answer is yes. Being currently authorized to work does not cancel that clash.
 `;
 }
 
