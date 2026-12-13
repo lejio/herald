@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   jobs: vi.fn(),
   verifyInbox: vi.fn(),
   getJobEvaluation: vi.fn(async () => ({ evaluation: null })),
+  runBulkStatusStream: vi.fn(async () => undefined),
 }));
 
 vi.mock("../api", () => ({
@@ -14,11 +15,17 @@ vi.mock("../api", () => ({
     jobs: mocks.jobs,
     verifyInbox: mocks.verifyInbox,
     getJobEvaluation: mocks.getJobEvaluation,
+    companies: vi.fn(async () => ({ companies: [] })),
+    startRunningBulk: vi.fn(async () => ({ run: null })),
+    updateRunningBulk: vi.fn(async () => ({ run: null })),
+    finishRunningBulk: vi.fn(async () => ({ run: null, existed: false })),
   },
   runEvaluateStream: vi.fn(),
   runTailoredCvStream: vi.fn(),
   runCoverStream: vi.fn(),
   runTriageStream: vi.fn(),
+  runBulkStatusStream: (...args: unknown[]) =>
+    mocks.runBulkStatusStream(...args),
 }));
 
 import { JobsPage } from "./JobsPage";
@@ -200,5 +207,20 @@ describe("JobsPage verify", () => {
     expect(
       screen.getByRole("button", { name: /evaluate selected|evaluate \(/i }),
     ).toBeTruthy();
+  });
+
+  it("bulk To evaluate streams status moves for checked inbox jobs", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Designer" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /to evaluate \(1\)/i }),
+    );
+    expect(mocks.runBulkStatusStream).toHaveBeenCalledWith(
+      { ids: [JOBS[1].id], status: "evaluate" },
+      expect.any(Function),
+    );
   });
 });

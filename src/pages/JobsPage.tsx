@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Inbox, Loader2, Play, Search, ShieldCheck } from "lucide-react";
 import {
   api,
+  runBulkStatusStream,
   runCoverStream,
   runEvaluateStream,
   runTailoredCvStream,
@@ -124,6 +125,12 @@ export function JobsPage({
   const [evalLog, setEvalLog] = useState<string>("");
   const [evaluation, setEvaluation] = useState<JobEvaluation | null>(null);
   const [workerHint, setWorkerHint] = useState<string | null>(null);
+  const [bulkProgress, setBulkProgress] = useState<{
+    label: string;
+    done: number;
+    total: number;
+    current?: string;
+  } | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [verifying, setVerifying] = useState(false);
   const [verifySummary, setVerifySummary] = useState<string | null>(null);
@@ -464,7 +471,7 @@ export function JobsPage({
     if (!job.id) throw new Error("Job id required");
     const jobId = job.id;
     startEvalSession(jobId);
-    if ((job.status ?? "inbox") !== "evaluate") {
+    if ((job.status ?? "inbox") === "inbox") {
       await api.setJobStatus(jobId, { status: "evaluate" });
       if (navigate) onStatusChange("evaluate");
     }
@@ -519,28 +526,67 @@ export function JobsPage({
     return filtered.filter((j) => checked.has(j.url));
   }
 
+  function jobProgressLabel(job: InboxJob) {
+    return [job.role, job.company].filter(Boolean).join(" · ") || job.url;
+  }
+
   async function evaluateSelected() {
     const targets = selectedJobs().filter((j) => j.id != null);
     if (!targets.length) {
       setError("Select at least one job to evaluate.");
       return;
     }
+    const runId = `evaluate-${Date.now()}`;
+    const total = targets.length;
     setBusy(true);
     setEvalLog("");
-    setWorkerHint(`Evaluating ${targets.length} job(s)…`);
+    setBulkProgress({ label: "Evaluating", done: 0, total });
+    setWorkerHint(`Evaluating 0/${total}`);
     setError(null);
     const errors: string[] = [];
     try {
-      for (const job of targets) {
-        setWorkerHint(`Evaluating ${job.role || job.company || job.url}…`);
+      await api.startRunningBulk({
+        id: runId,
+        kind: "evaluate_run",
+        title: `Evaluating ${total} job${total === 1 ? "" : "s"}`,
+        total,
+      });
+      for (let i = 0; i < targets.length; i++) {
+        const job = targets[i]!;
+        const current = jobProgressLabel(job);
+        setBulkProgress({ label: "Evaluating", done: i, total, current });
+        setWorkerHint(`Evaluating ${i + 1}/${total} · ${current}`);
+        try {
+          await api.updateRunningBulk(runId, { done: i, current });
+        } catch {
+          /* best effort */
+        }
         try {
           await runEvaluateJob(job, { navigate: false });
           await refresh();
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           if (job.id) finishEvalSession(job.id, { error: message });
-          errors.push(`${job.role || job.company || job.url}: ${message}`);
+          errors.push(`${current}: ${message}`);
         }
+        try {
+          await api.updateRunningBulk(runId, {
+            done: i + 1,
+            current,
+            stats: [
+              { label: "ok", value: i + 1 - errors.length },
+              { label: "errors", value: errors.length },
+            ],
+          });
+        } catch {
+          /* best effort */
+        }
+        setBulkProgress({
+          label: "Evaluating",
+          done: i + 1,
+          total,
+          current,
+        });
       }
       setChecked(new Set());
       if (errors.length) {
@@ -549,8 +595,14 @@ export function JobsPage({
         );
       }
     } finally {
+      try {
+        await api.finishRunningBulk(runId);
+      } catch {
+        /* best effort */
+      }
       setBusy(false);
       setWorkerHint(null);
+      setBulkProgress(null);
     }
   }
 
@@ -560,28 +612,56 @@ export function JobsPage({
       setError("Select at least one job.");
       return;
     }
+    const total = targets.length;
     setBusy(true);
+    setEvalLog("");
     setError(null);
-    const errors: string[] = [];
+    setBulkProgress({ label: `→ ${next}`, done: 0, total });
+    setWorkerHint(`Moving 0/${total} → ${next}`);
+    let resultErrors = 0;
     try {
-      for (const job of targets) {
-        try {
-          await api.setJobStatus(job.id!, { status: next });
-        } catch (err) {
-          errors.push(
-            `${job.role || job.url}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
+      await runBulkStatusStream(
+        { ids: targets.map((j) => j.id!), status: next },
+        (ev) => {
+          if (ev.type === "log") {
+            setEvalLog((prev) => `${prev}${ev.line}\n`);
+            const m = /^(\d+)\/(\d+)\s+(.+):/.exec(ev.line);
+            if (m) {
+              const done = Number(m[1]);
+              const current = m[3];
+              setBulkProgress({
+                label: `→ ${next}`,
+                done,
+                total: Number(m[2]),
+                current,
+              });
+              setWorkerHint(`Moving ${done}/${m[2]} → ${next} · ${current}`);
+            }
+          }
+          if (ev.type === "error") setError(ev.message);
+          if (ev.type === "done" && "result" in ev) {
+            const result = ev.result as { errors?: number; ok?: number };
+            resultErrors = result.errors ?? 0;
+            setEvalLog(
+              (prev) =>
+                `${prev}\nMoved ${result.ok ?? 0}/${total} → ${next}` +
+                (resultErrors ? ` (${resultErrors} error(s))` : "") +
+                "\n",
+            );
+          }
+        },
+      );
       setChecked(new Set());
       await refresh();
-      if (errors.length) {
-        setError(
-          `Updated with ${errors.length} error(s):\n${errors.join("\n")}`,
-        );
+      if (resultErrors) {
+        setError(`Updated with ${resultErrors} error(s). See log for details.`);
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+      setWorkerHint(null);
+      setBulkProgress(null);
     }
   }
 
@@ -635,26 +715,70 @@ export function JobsPage({
   }
 
   async function triageSelected() {
+    const urls =
+      checked.size > 0
+        ? filtered.filter((j) => checked.has(j.url)).map((j) => j.url)
+        : undefined;
+    const estimatedTotal = urls?.length ?? filtered.length;
     setBusy(true);
     setEvalLog("");
-    setWorkerHint("Triaging inbox…");
+    setBulkProgress({
+      label: "Triage",
+      done: 0,
+      total: estimatedTotal,
+    });
+    setWorkerHint(
+      estimatedTotal > 0 ? `Triaging 0/${estimatedTotal}` : "Triaging inbox…",
+    );
     setError(null);
     try {
-      const urls =
-        checked.size > 0
-          ? filtered.filter((j) => checked.has(j.url)).map((j) => j.url)
-          : undefined;
+      let done = 0;
       await runTriageStream({ urls, apply: true }, (ev) => {
-        if (ev.type === "log") setEvalLog((prev) => `${prev}${ev.line}\n`);
+        if (ev.type === "log") {
+          setEvalLog((prev) => `${prev}${ev.line}\n`);
+          const start = /^Triaging (\d+)/.exec(ev.line);
+          if (start) {
+            const total = Number(start[1]);
+            setBulkProgress({ label: "Triage", done: 0, total });
+            setWorkerHint(`Triaging 0/${total}`);
+            return;
+          }
+          if (
+            / → (evaluate|skip|leave)/.test(ev.line) ||
+            /\(dry-run\)/.test(ev.line)
+          ) {
+            done += 1;
+            const current = ev.line.split(":")[0]?.trim();
+            setBulkProgress((prev) => {
+              const total = prev?.total || estimatedTotal || done;
+              return prev
+                ? { ...prev, done, current }
+                : { label: "Triage", done, total, current };
+            });
+            setWorkerHint(
+              `Triaging ${done}/${estimatedTotal || done}${
+                current ? ` · ${current}` : ""
+              }`,
+            );
+          }
+        }
         if (ev.type === "error") setError(ev.message);
         if (ev.type === "done" && "result" in ev) {
           const result = ev.result as {
             movedEvaluate?: number;
             movedSkip?: number;
+            left?: number;
+            results?: unknown[];
           };
+          const total = result.results?.length ?? estimatedTotal;
+          setBulkProgress({
+            label: "Triage",
+            done: total,
+            total,
+          });
           setEvalLog(
             (prev) =>
-              `${prev}\nMoved to evaluate: ${result.movedEvaluate ?? 0}, skipped: ${result.movedSkip ?? 0}\n`,
+              `${prev}\nMoved to evaluate: ${result.movedEvaluate ?? 0}, skipped: ${result.movedSkip ?? 0}, left: ${result.left ?? 0}\n`,
           );
         }
       });
@@ -664,6 +788,7 @@ export function JobsPage({
     } finally {
       setBusy(false);
       setWorkerHint(null);
+      setBulkProgress(null);
     }
   }
 
@@ -1035,6 +1160,18 @@ export function JobsPage({
                   type="button"
                   size="sm"
                   variant="outline"
+                  disabled={busy || checkedCount === 0}
+                  onClick={() => void bulkSetStatus("evaluate")}
+                  title="Move selected jobs to Evaluate without running AI (V on a single job)"
+                >
+                  {checkedCount > 0
+                    ? `To evaluate (${checkedCount})`
+                    : "To evaluate"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
                   disabled={busy || filtered.length === 0}
                   onClick={() => void verify()}
                   title="Check whether these jobs are still available. Expired jobs are moved to Skip."
@@ -1151,6 +1288,43 @@ export function JobsPage({
           </>
         }
       />
+      {bulkProgress ? (
+        <div
+          className="mb-3 flex items-center gap-3 text-xs text-muted-foreground"
+          data-testid="bulk-progress"
+        >
+          <div
+            role="progressbar"
+            aria-label={`${bulkProgress.label} progress`}
+            aria-valuemin={0}
+            aria-valuemax={bulkProgress.total}
+            aria-valuenow={bulkProgress.done}
+            className="h-1.5 w-40 overflow-hidden rounded bg-muted"
+          >
+            <div
+              className="h-full bg-sky-500 transition-[width]"
+              style={{
+                width: `${
+                  bulkProgress.total > 0
+                    ? Math.min(
+                        100,
+                        Math.round(
+                          (bulkProgress.done / bulkProgress.total) * 100,
+                        ),
+                      )
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+          <span className="font-mono text-[11px] tabular-nums">
+            {bulkProgress.label} {bulkProgress.done}/{bulkProgress.total}
+          </span>
+          {bulkProgress.current ? (
+            <span className="truncate">{bulkProgress.current}</span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="mb-4" data-tour="pipeline-tabs">
         <Segmented
           ariaLabel="Job status"

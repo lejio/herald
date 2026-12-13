@@ -19,7 +19,16 @@ const RUNNING_POLL_MS = 2000;
 const FILTERS: { id: string; label: string; kinds?: ActivityKind[] }[] = [
   { id: "all", label: "All" },
   { id: "verify", label: "Verification", kinds: ["verify_run", "job_expired"] },
-  { id: "jobs", label: "Job changes", kinds: ["job_status", "job_removed"] },
+  {
+    id: "pipeline",
+    label: "Pipeline",
+    kinds: ["triage_run", "evaluate_run"],
+  },
+  {
+    id: "jobs",
+    label: "Job changes",
+    kinds: ["job_status", "job_removed", "bulk_status"],
+  },
   { id: "scans", label: "Scans", kinds: ["scan_completed"] },
 ];
 
@@ -29,6 +38,9 @@ const KIND_LABELS: Record<ActivityKind, string> = {
   job_status: "Status",
   job_removed: "Removed",
   scan_completed: "Scan",
+  triage_run: "Triage",
+  evaluate_run: "Evaluate",
+  bulk_status: "Bulk",
 };
 
 const KIND_STYLES: Record<ActivityKind, string> = {
@@ -37,6 +49,9 @@ const KIND_STYLES: Record<ActivityKind, string> = {
   job_status: "text-foreground/80",
   job_removed: "text-destructive",
   scan_completed: "text-emerald-500",
+  triage_run: "text-violet-500",
+  evaluate_run: "text-indigo-500",
+  bulk_status: "text-foreground/80",
 };
 
 function dayKey(ts: string): string {
@@ -167,7 +182,7 @@ export function ActivityPage({ refreshSignal }: { refreshSignal?: number }) {
     <>
       <PageHeader
         title="Activity"
-        description="What happened and when — verifications, status changes, removals, and scans"
+        description="What happened and when — verifications, triage, evaluations, status changes, and scans"
         actions={
           <>
             <Input
@@ -341,7 +356,7 @@ function RunningRow({ item }: { item: RunningActivity }) {
             />
           </div>
           <span className="font-mono text-[11px] tabular-nums">
-            {progress.done}/{progress.total} verified
+            {progress.done}/{progress.total}
           </span>
         </div>
       ) : null}
@@ -357,7 +372,6 @@ function RunningRow({ item }: { item: RunningActivity }) {
       </div>
       {item.current ? (
         <div className="mt-1 truncate text-muted-foreground" title={item.current}>
-          {item.progress ? "Checking: " : ""}
           {item.current}
         </div>
       ) : null}

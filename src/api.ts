@@ -102,6 +102,11 @@ export type JobEvaluation = {
     hardStops?: string[];
     softGaps?: string[];
     finalDecision?: string | null;
+    yearsRequired?: { min: number; max: number } | null;
+    yearsCandidate?: number | null;
+    yearsDelta?: number | null;
+    technicality?: "low" | "medium" | "high" | null;
+    technicalityFit?: "strong" | "partial" | "weak" | null;
   } | null;
   reportMd?: string;
   provider?: string;
@@ -183,7 +188,10 @@ export type ActivityKind =
   | "job_expired"
   | "job_status"
   | "job_removed"
-  | "scan_completed";
+  | "scan_completed"
+  | "triage_run"
+  | "evaluate_run"
+  | "bulk_status";
 
 export type ActivityEntry = {
   id: number;
@@ -653,6 +661,40 @@ export const api = {
   },
   activityRunning: () =>
     json<{ running: RunningActivity[] }>("/api/activity/running"),
+  startRunningBulk: (body: {
+    id: string;
+    kind: ActivityKind;
+    title: string;
+    total: number;
+    stats?: { label: string; value: number }[];
+    current?: string;
+  }) =>
+    json<{ run: RunningActivity }>("/api/activity/running-bulk", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateRunningBulk: (
+    id: string,
+    body: {
+      done?: number;
+      total?: number;
+      current?: string | null;
+      stats?: { label: string; value: number }[];
+      title?: string;
+    },
+  ) =>
+    json<{ run: RunningActivity }>(
+      `/api/activity/running-bulk/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    ),
+  finishRunningBulk: (id: string) =>
+    json<{ run: RunningActivity | null; existed: boolean }>(
+      `/api/activity/running-bulk/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
   scanHistory: (limit = 50) =>
     json<{ runs: ScanRun[]; path: string }>(
       `/api/scan/history?limit=${limit}`,
@@ -1096,6 +1138,8 @@ export type CvInfo = {
   kind: "uploaded" | "generated" | string;
   /** For studio CVs: `{ type: "studio", recipe, masterRev, report }`. */
   origin: Record<string, unknown> | null;
+  /** Absolute path on disk for Reveal in Finder (desktop). */
+  path?: string;
 };
 
 export type MasterBullet = { id: string; text: string };
@@ -1600,6 +1644,34 @@ export async function runTriageStream(
     },
     signal,
     "Triage failed to start",
+  );
+}
+
+export async function runBulkStatusStream(
+  body: {
+    ids: number[];
+    status: JobStatus;
+    force?: boolean;
+    note?: string;
+  },
+  onEvent: (ev: ScanLogEvent | { type: "done"; result: unknown }) => void,
+  signal?: AbortSignal,
+) {
+  await runSsePost(
+    "/api/jobs/bulk-status",
+    body,
+    (ev) => {
+      if (ev.type === "done") {
+        onEvent({
+          type: "done",
+          result: (ev.payload as { result?: unknown })?.result,
+        });
+      } else {
+        onEvent(ev);
+      }
+    },
+    signal,
+    "Bulk status failed to start",
   );
 }
 

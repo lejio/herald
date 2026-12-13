@@ -29,11 +29,11 @@ export function MonthHeatStrip({
   const total = months.reduce((n, m) => n + m.count, 0);
 
   return (
-    <div className={cn("min-w-[9rem]", className)}>
+    <div className={cn("w-full min-w-0", className)}>
       <div
         role="group"
         aria-label={`${companyName} application activity, last 12 calendar months: ${total} dated`}
-        className="flex gap-[3px] py-0.5"
+        className="flex gap-px py-0.5"
       >
         {months.map((m) => {
           const level = Math.min(3, m.count) as 0 | 1 | 2 | 3;
@@ -46,7 +46,7 @@ export function MonthHeatStrip({
               role="img"
               aria-label={tip}
               className={cn(
-                "inline-block size-[9px] h-3.5 w-[9px] shrink-0 rounded-[2px] border",
+                "inline-block h-3.5 min-w-0 flex-1 rounded-[2px] border",
                 LEVEL_CLASS[level],
               )}
             />
@@ -54,11 +54,11 @@ export function MonthHeatStrip({
         })}
       </div>
       <div className="mt-1 flex justify-between font-mono text-[9px] text-muted-foreground tabular-nums">
-        <span>{months[0]?.key}</span>
-        <span>{months[months.length - 1]?.key}</span>
+        <span className="truncate">{months[0]?.key}</span>
+        <span className="truncate">{months[months.length - 1]?.key}</span>
       </div>
       {undatedApplied > 0 ? (
-        <span className="mt-1 block text-[10px] text-muted-foreground">
+        <span className="mt-1 block truncate text-[10px] text-muted-foreground">
           +{undatedApplied} undated
         </span>
       ) : null}

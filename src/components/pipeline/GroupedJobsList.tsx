@@ -79,14 +79,14 @@ function CompanyContextCells({
   const inbox = c?.counts.inbox ?? 0;
   const usage = c ? trackingUsage(c) : null;
   const cell =
-    "company-context align-top border-l border-border bg-muted/20 px-2.5 py-2";
+    "company-context align-top border-l border-border bg-muted/20 px-1.5 py-2";
 
   return (
     <>
       <td rowSpan={rowSpan} className={cell}>
         <button
           type="button"
-          className="text-left"
+          className="min-w-0 text-left"
           title={
             c
               ? `View application history at ${group.name}`
@@ -102,7 +102,7 @@ function CompanyContextCells({
           >
             {applied}
           </strong>
-          <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground whitespace-nowrap">
+          <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground">
             {atLimit ? "At limit" : `${remaining} remaining`}
             {limit ? ` · limit ${limit}` : ""}
             {usage?.period
@@ -111,7 +111,7 @@ function CompanyContextCells({
           </span>
         </button>
       </td>
-      <td rowSpan={rowSpan} className={cell}>
+      <td rowSpan={rowSpan} className={cn(cell, "min-w-0")}>
         <MonthHeatStrip
           companyName={group.name}
           appliedAts={c?.appliedAts ?? []}
@@ -122,23 +122,23 @@ function CompanyContextCells({
         {c?.slug && onInboxDrilldown ? (
           <button
             type="button"
-            className="text-left"
+            className="min-w-0 text-left"
             title={`Show ${inbox} inbox job${inbox === 1 ? "" : "s"} at ${group.name}`}
             onClick={() => onInboxDrilldown(c.slug)}
           >
             <span className="block text-sm font-medium text-primary tabular-nums">
               {inbox}
             </span>
-            <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground whitespace-nowrap">
+            <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground">
               {inbox === 1 ? "pending role" : "pending roles"}
             </span>
           </button>
         ) : (
-          <div>
+          <div className="min-w-0">
             <span className="block text-sm font-medium tabular-nums text-muted-foreground">
               {inbox}
             </span>
-            <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground whitespace-nowrap">
+            <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground">
               {inbox === 1 ? "pending role" : "pending roles"}
             </span>
           </div>
@@ -227,13 +227,22 @@ export function GroupedJobsList({
         aria-label="Company grouped applications"
         tabIndex={0}
       >
-        <table className="w-full min-w-[720px] border-collapse text-left">
+        <table className="w-full table-fixed border-collapse text-left">
+          <colgroup>
+            {showRowChecks ? <col className="w-8" /> : null}
+            <col />
+            <col className="w-[4.5rem]" />
+            <col className="w-12" />
+            <col className="w-[14%]" />
+            <col className="w-[18%]" />
+            <col className="w-[11%]" />
+          </colgroup>
           <thead>
             <tr className="border-b border-border bg-card text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
               {showRowChecks ? (
-                <th scope="col" className="w-8 px-2.5 py-1.5" />
+                <th scope="col" className="px-1.5 py-1.5" />
               ) : null}
-              <th scope="col" className="min-w-[12rem] px-2.5 py-1.5">
+              <th scope="col" className="px-2 py-1.5">
                 <SortHead
                   sortKey="job"
                   label="Role"
@@ -241,7 +250,7 @@ export function GroupedJobsList({
                   onSort={onSort}
                 />
               </th>
-              <th scope="col" className="w-20 px-2 py-1.5">
+              <th scope="col" className="px-1.5 py-1.5">
                 <SortHead
                   sortKey="posted"
                   label="Posted"
@@ -249,7 +258,7 @@ export function GroupedJobsList({
                   onSort={onSort}
                 />
               </th>
-              <th scope="col" className="w-14 px-2 py-1.5 text-right">
+              <th scope="col" className="px-1.5 py-1.5 text-right">
                 <SortHead
                   sortKey="score"
                   label="Score"
@@ -259,7 +268,7 @@ export function GroupedJobsList({
                   className="w-full"
                 />
               </th>
-              <th scope="col" className="w-[7.5rem] px-2.5 py-1.5">
+              <th scope="col" className="px-1.5 py-1.5">
                 <SortHead
                   sortKey="applied"
                   label="Applied"
@@ -267,10 +276,10 @@ export function GroupedJobsList({
                   onSort={onSort}
                 />
               </th>
-              <th scope="col" className="w-[10rem] px-2.5 py-1.5">
+              <th scope="col" className="px-1.5 py-1.5">
                 Past 12 months
               </th>
-              <th scope="col" className="w-[5.5rem] px-2.5 py-1.5">
+              <th scope="col" className="px-1.5 py-1.5">
                 <SortHead
                   sortKey="inbox"
                   label="In inbox"
@@ -335,8 +344,8 @@ export function GroupedJobsList({
 
                 {closed ? (
                   <tr className="border-b border-border">
-                    {showRowChecks ? <td className="px-2.5" /> : null}
-                    <td className="px-2.5 py-2" colSpan={3}>
+                    {showRowChecks ? <td className="px-1.5" /> : null}
+                    <td className="px-2 py-2" colSpan={3}>
                       <button
                         type="button"
                         className="text-[12px] text-primary hover:underline"
@@ -368,7 +377,7 @@ export function GroupedJobsList({
                         )}
                       >
                         {showRowChecks ? (
-                          <td className="px-2.5 py-1.5 align-middle">
+                          <td className="px-1.5 py-1.5 align-middle">
                             <Checkbox
                               checked={checked.has(job.url)}
                               onCheckedChange={(v) =>
@@ -378,7 +387,7 @@ export function GroupedJobsList({
                             />
                           </td>
                         ) : null}
-                        <td className="min-w-0 px-2.5 py-1.5 align-middle">
+                        <td className="min-w-0 px-2 py-1.5 align-middle">
                           <button
                             type="button"
                             className="block w-full min-w-0 text-left"
@@ -395,7 +404,7 @@ export function GroupedJobsList({
                             ) : null}
                           </button>
                         </td>
-                        <td className="w-20 px-2 py-1.5 align-middle">
+                        <td className="px-1.5 py-1.5 align-middle">
                           <button
                             type="button"
                             className="block w-full truncate text-left text-[11px] text-muted-foreground"
@@ -404,10 +413,10 @@ export function GroupedJobsList({
                             {job.postedAt || "—"}
                           </button>
                         </td>
-                        <td className="w-14 px-2 py-1.5 text-right align-middle">
+                        <td className="px-1.5 py-1.5 text-right align-middle">
                           <button
                             type="button"
-                            className="inline-flex items-center justify-end gap-1"
+                            className="inline-flex max-w-full items-center justify-end gap-1"
                             onClick={() => onSelect(id)}
                           >
                             <ScoreBadge
