@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { parseHash, routeToHash } from "./routing";
 
 describe("routing", () => {
-  it("defaults unknown hashes to the pipeline inbox", () => {
-    expect(parseHash("#/nope")).toEqual({ section: "pipeline", status: "inbox" });
-    expect(parseHash("")).toEqual({ section: "pipeline", status: "inbox" });
+  it("defaults empty and unknown hashes to home", () => {
+    expect(parseHash("#/nope")).toEqual({ section: "home" });
+    expect(parseHash("")).toEqual({ section: "home" });
   });
 
   it("round-trips pipeline status routes", () => {

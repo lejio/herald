@@ -77,7 +77,14 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
 const DISCOVER_SUBS: DiscoverSub[] = ["scans", "schedules", "activity"];
 const SOURCE_KINDS: SourceKind[] = ["companies", "pages", "boards"];
 
-export const DEFAULT_ROUTE: AppRoute = { section: "pipeline", status: "inbox" };
+/** Landing route when the app opens with no (or unknown) hash. */
+export const DEFAULT_ROUTE: AppRoute = { section: "home" };
+
+/** Page shown under the home cover / after dismissing it with nowhere else to go. */
+export const DEFAULT_CONTENT_ROUTE: AppRoute = {
+  section: "pipeline",
+  status: "inbox",
+};
 
 function pick<T extends string>(
   list: readonly T[],
@@ -94,7 +101,7 @@ function pick<T extends string>(
 export function parseHash(hash = window.location.hash): AppRoute {
   const raw = hash.replace(/^#\/?/, "").trim();
   const parts = raw.split("/").filter(Boolean);
-  const section = (parts[0] || "pipeline").toLowerCase();
+  const section = (parts[0] || "home").toLowerCase();
   const second = parts[1];
 
   switch (section) {
@@ -147,7 +154,7 @@ export function parseHash(hash = window.location.hash): AppRoute {
     case "apply":
       return second
         ? { section: "apply", jobId: decodeURIComponent(second) }
-        : DEFAULT_ROUTE;
+        : DEFAULT_CONTENT_ROUTE;
     default:
       return DEFAULT_ROUTE;
   }

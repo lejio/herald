@@ -15,6 +15,7 @@ import { OnboardingWizard } from "./pages/OnboardingWizard";
 import { HomeCover, type HomeQuickLink } from "./pages/HomeCover";
 import { cn } from "@/lib/utils";
 import {
+  DEFAULT_CONTENT_ROUTE,
   DEFAULT_ROUTE,
   navigate,
   parseHash,
@@ -46,7 +47,7 @@ import {
 
 function initialContentRoute(): AppRoute {
   const initial = parseHash();
-  return initial.section === "home" ? DEFAULT_ROUTE : initial;
+  return initial.section === "home" ? DEFAULT_CONTENT_ROUTE : initial;
 }
 
 export default function App() {
@@ -163,7 +164,7 @@ function AppInner() {
     dismissIdle();
     if (routeRef.current.section === "home") {
       const back = contentRouteRef.current;
-      const next = back.section === "home" ? DEFAULT_ROUTE : back;
+      const next = back.section === "home" ? DEFAULT_CONTENT_ROUTE : back;
       setRoute(next);
       navigate(next);
     }
