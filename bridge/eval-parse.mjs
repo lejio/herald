@@ -61,6 +61,29 @@ function strings(v) {
     : [];
 }
 
+function finiteOrNull(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {{ min: number, max: number } | null}
+ */
+function yearsRange(raw) {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return { min: raw, max: raw };
+  }
+  if (typeof raw !== "object") return null;
+  const min = finiteOrNull(/** @type {{ min?: unknown }} */ (raw).min);
+  const max = finiteOrNull(/** @type {{ max?: unknown }} */ (raw).max);
+  if (min == null && max == null) return null;
+  const lo = min ?? max;
+  const hi = max ?? min;
+  return { min: lo, max: hi };
+}
+
 /**
  * @param {string} report
  * @returns {Record<string, unknown> | null}
@@ -72,6 +95,12 @@ export function parseMachineSummary(report) {
     raw.score_evidence && typeof raw.score_evidence === "object"
       ? raw.score_evidence
       : {};
+  const technicality = String(raw.technicality ?? "")
+    .trim()
+    .toLowerCase();
+  const technicalityFit = String(raw.technicality_fit ?? "")
+    .trim()
+    .toLowerCase();
   return {
     finalDecision: String(raw.final_decision ?? "").trim() || null,
     score: Number.isFinite(Number(raw.score)) ? Number(raw.score) : null,
@@ -85,6 +114,15 @@ export function parseMachineSummary(report) {
     requirementImportance: Array.isArray(raw.requirement_importance)
       ? raw.requirement_importance
       : [],
+    yearsRequired: yearsRange(raw.years_required),
+    yearsCandidate: finiteOrNull(raw.years_candidate),
+    yearsDelta: finiteOrNull(raw.years_delta),
+    technicality: ["low", "medium", "high"].includes(technicality)
+      ? technicality
+      : null,
+    technicalityFit: ["strong", "partial", "weak"].includes(technicalityFit)
+      ? technicalityFit
+      : null,
   };
 }
 

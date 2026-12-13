@@ -893,3 +893,11 @@ export function getCachedJdText(jobId) {
   const row = getJobDetailRow(jobId);
   return row && row.state === "ok" && row.jdText ? row.jdText : null;
 }
+
+/** Cached parsed JD facts for evaluation, or null. */
+export function getCachedJdFacts(jobId) {
+  const row = getJobDetailRow(jobId);
+  if (!row || row.state !== "ok") return null;
+  const facts = row.facts;
+  return facts && typeof facts === "object" ? facts : null;
+}

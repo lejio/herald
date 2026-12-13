@@ -17,6 +17,13 @@ company: Acme
 role: Engineer
 score: 4.2
 final_decision: Apply
+years_required:
+  min: 3
+  max: 5
+years_candidate: 2.6
+years_delta: -0.4
+technicality: medium
+technicality_fit: partial
 top_strengths:
   - Platform experience
 soft_gaps:
@@ -44,6 +51,16 @@ describe("eval-parse", () => {
     const summary = parseMachineSummary(md);
     assert.equal(summary.score, 4.2);
     assert.deepEqual(summary.strengths, ["Platform experience"]);
+  });
+
+  it("parses YOE and technicality fields from Machine Summary", () => {
+    const md = extractReportMarkdown(REPORT);
+    const summary = parseMachineSummary(md);
+    assert.deepEqual(summary.yearsRequired, { min: 3, max: 5 });
+    assert.equal(summary.yearsCandidate, 2.6);
+    assert.equal(summary.yearsDelta, -0.4);
+    assert.equal(summary.technicality, "medium");
+    assert.equal(summary.technicalityFit, "partial");
   });
 
   it("enriches with score band action", () => {

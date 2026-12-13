@@ -170,9 +170,46 @@ describe("JobDetailPanel", () => {
     expect(onSetStatus).not.toHaveBeenCalled();
   });
 
-  it("hides Apply for jobs already marked applied", () => {
+  it("shows Evaluate on ready stage", () => {
+    renderPanel({ onApply: vi.fn(), job: { ...job, status: "ready" } });
+    expect(screen.getByRole("button", { name: /^evaluate/i })).toBeTruthy();
+  });
+
+  it("shows Re-evaluate on ready when already evaluated", () => {
+    renderPanel({
+      onApply: vi.fn(),
+      job: { ...job, status: "ready", evaluationId: 12 },
+    });
+    expect(screen.getByRole("button", { name: /^re-evaluate/i })).toBeTruthy();
+  });
+
+  it("hides Apply and Evaluate for jobs already marked applied", () => {
     renderPanel({ onApply: vi.fn(), job: { ...job, status: "applied" } });
     expect(screen.queryByRole("button", { name: /^apply/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^evaluate/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^re-evaluate/i })).toBeNull();
+  });
+
+  it("shows YOE and technicality on the evaluation card", () => {
+    renderPanel({
+      evaluation: {
+        id: 12,
+        score: 3.8,
+        action: "Consider",
+        band: { id: "maybe", label: "Maybe", decision: "Consider", min: 3 },
+        verdict: "Solid stack match with a modest YOE gap",
+        summary: {
+          yearsCandidate: 2.6,
+          yearsRequired: { min: 3, max: 5 },
+          technicality: "high",
+          technicalityFit: "partial",
+          strengths: ["Go APIs"],
+          softGaps: ["Distributed systems depth"],
+        },
+      },
+    });
+    expect(screen.getByText(/YOE 2\.6 vs 3–5/i)).toBeTruthy();
+    expect(screen.getByText(/technicality high \(partial\)/i)).toBeTruthy();
   });
 });
 

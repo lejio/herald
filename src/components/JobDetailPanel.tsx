@@ -50,7 +50,7 @@ const NEXT_STATUSES: Record<JobStatus, JobStatus[]> = {
   skip: ["inbox"],
 };
 
-const EVAL_AI_STATUSES: JobStatus[] = ["inbox", "evaluate"];
+const EVAL_AI_STATUSES: JobStatus[] = ["inbox", "evaluate", "ready"];
 const TAILOR_COVER_STATUSES: JobStatus[] = ["evaluate", "ready", "applied"];
 const APPLY_STATUSES: JobStatus[] = ["ready"];
 
@@ -143,7 +143,7 @@ export function JobActions({
           onClick={onEvaluate}
           className="gap-1"
         >
-          Evaluate
+          {job.evaluationId ? "Re-evaluate" : "Evaluate"}
           <Kbd className="h-4 min-w-4">E</Kbd>
         </Button>
       ) : null}
@@ -184,9 +184,31 @@ export function JobActions({
   );
 }
 
+function yearsRangeLabel(y: { min: number; max: number }): string {
+  return y.min === y.max ? `${y.min}+` : `${y.min}–${y.max}`;
+}
+
+function fitMetaLine(summary: NonNullable<JobEvaluation["summary"]>): string | null {
+  const parts: string[] = [];
+  if (summary.yearsCandidate != null) {
+    const vs = summary.yearsRequired
+      ? ` vs ${yearsRangeLabel(summary.yearsRequired)}`
+      : "";
+    parts.push(`YOE ${summary.yearsCandidate}${vs}`);
+  } else if (summary.yearsRequired) {
+    parts.push(`YOE required ${yearsRangeLabel(summary.yearsRequired)}`);
+  }
+  if (summary.technicality) {
+    const fit = summary.technicalityFit ? ` (${summary.technicalityFit})` : "";
+    parts.push(`technicality ${summary.technicality}${fit}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
 function EvaluationCard({ evaluation }: { evaluation: JobEvaluation }) {
   const strengths = evaluation.summary?.strengths?.slice(0, 3) ?? [];
   const gaps = evaluation.summary?.softGaps?.slice(0, 3) ?? [];
+  const meta = evaluation.summary ? fitMetaLine(evaluation.summary) : null;
   return (
     <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -204,6 +226,9 @@ function EvaluationCard({ evaluation }: { evaluation: JobEvaluation }) {
           </span>
         ) : null}
       </div>
+      {meta ? (
+        <p className="text-[11px] leading-snug text-muted-foreground">{meta}</p>
+      ) : null}
       {evaluation.verdict ? (
         <p className="text-[12px] leading-snug text-muted-foreground">
           {evaluation.verdict}
