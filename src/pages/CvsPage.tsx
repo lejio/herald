@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { FileText, Hammer, Layers } from "lucide-react";
+import { FileText, Hammer, Layers, Pencil, Eye } from "lucide-react";
 import { api, type CvInfo, type CvRecipe, type MasterCv } from "@/api";
 import { CvStudio, type StudioSeed } from "@/components/cvs/CvStudio";
 import { ImportFromCv } from "@/components/cvs/ImportFromCv";
+import { MasterCvPreview } from "@/components/cvs/MasterCvPreview";
 import { MasterEditor } from "@/components/cvs/MasterEditor";
 import { PageHeader } from "@/components/PageHeader";
 import { CvLibrary, useCvs } from "@/components/profile/CvLibrary";
 import { SaveBadge } from "@/components/SaveBadge";
+import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { useAutosave } from "@/hooks/useAutosave";
 import { navigate, type CvPart } from "@/lib/routing";
@@ -29,6 +31,7 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
   const [master, setMaster] = useState<MasterCv | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [seed, setSeed] = useState<StudioSeed | null>(null);
+  const [editingMaster, setEditingMaster] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -76,6 +79,32 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
     go("studio");
   }
 
+  const masterToolbar = master ? (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <p className="max-w-md text-sm text-muted-foreground">
+        {editingMaster
+          ? "Everything about your career, written once. CVs in the studio are built from this, so a fix here reaches all of them. Contact details come from your Profile."
+          : "Your full career record as a PDF. Studio builds shorter versions from this. Contact details come from your Profile."}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <ImportFromCv
+          cvs={cvs ?? []}
+          hasContent={master.experience.length + master.education.length + master.skills.length + master.projects.length > 0}
+          onImport={edit}
+        />
+        {editingMaster ? (
+          <Button type="button" variant="outline" size="sm" onClick={() => setEditingMaster(false)}>
+            <Eye /> Preview
+          </Button>
+        ) : (
+          <Button type="button" variant="outline" size="sm" onClick={() => setEditingMaster(true)}>
+            <Pencil /> Edit
+          </Button>
+        )}
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div>
       <PageHeader
@@ -117,23 +146,11 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
         ) : !master || !loaded ? (
           <p className="text-sm text-muted-foreground">Loading your master CV…</p>
         ) : part === "master" ? (
-          <MasterEditor
-            master={master}
-            onChange={edit}
-            toolbar={
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <p className="max-w-md text-sm text-muted-foreground">
-                  Everything about your career, written once. CVs in the studio are built from this, so a
-                  fix here reaches all of them. Contact details come from your Profile.
-                </p>
-                <ImportFromCv
-                  cvs={cvs ?? []}
-                  hasContent={master.experience.length + master.education.length + master.skills.length + master.projects.length > 0}
-                  onImport={edit}
-                />
-              </div>
-            }
-          />
+          editingMaster ? (
+            <MasterEditor master={master} onChange={edit} toolbar={masterToolbar} />
+          ) : (
+            <MasterCvPreview master={master} baseRecipe={loaded.recipe} toolbar={masterToolbar} />
+          )
         ) : (
           <CvStudio
             master={master}

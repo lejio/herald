@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { api, emptyProfile, type CvInfo, type CvRecipe, type FitReport, type MasterCv } from "@/api";
 import { CvLibrary } from "@/components/profile/CvLibrary";
 import { CvStudio } from "./CvStudio";
+import { MasterCvPreview } from "./MasterCvPreview";
 import { MasterEditor } from "./MasterEditor";
 
 vi.mock("@/api", async (orig) => {
@@ -131,6 +132,70 @@ describe("MasterEditor", () => {
     await user.click(screen.getByRole("button", { name: /Add role/ }));
     await user.click(screen.getByRole("button", { name: /Remove role 1/ }));
     expect(onChange.mock.lastCall?.[0].experience).toHaveLength(0);
+  });
+});
+
+describe("MasterCvPreview", () => {
+  it("previews the full master with no page limit", async () => {
+    const recipe: CvRecipe = {
+      paper: "letter",
+      font: "sans",
+      accent: "ink",
+      maxPages: 1,
+      educationFirst: false,
+      headline: "Override",
+      summaryMode: "custom",
+      summaryText: "Custom",
+      hidden: ["b1"],
+    };
+    const report: FitReport = {
+      engine: "test",
+      paper: "letter",
+      maxPages: 0,
+      pages: 3,
+      fits: true,
+      level: 0,
+      levels: 5,
+      fontPt: 10.5,
+      fill: 0,
+      dropped: [],
+      attempts: 1,
+    };
+    vi.mocked(api.previewCv).mockResolvedValue({ pdfBase64: btoa("pdf"), report, recipe: { ...recipe, maxPages: 0 } });
+
+    render(
+      <MasterCvPreview
+        master={{
+          ...emptyMaster,
+          summary: "Wrote the first program.",
+          experience: [{ id: "x1", company: "Acme", role: "Engineer", location: "", start: "", end: "", current: false, bullets: [{ id: "b1", text: "Shipped it" }] }],
+        }}
+        baseRecipe={recipe}
+      />,
+    );
+
+    expect(await screen.findByTitle("Master CV preview")).toBeInTheDocument();
+    expect(screen.getByTestId("master-preview-fit")).toHaveTextContent("3 pages");
+    await waitFor(() => {
+      const sent = vi.mocked(api.previewCv).mock.lastCall?.[0];
+      expect(sent).toMatchObject({ maxPages: 0, hidden: [], summaryMode: "master", headline: null });
+    });
+  });
+
+  it("shows an empty state when there is nothing to preview", () => {
+    render(<MasterCvPreview master={emptyMaster} baseRecipe={{
+      paper: "letter",
+      font: "sans",
+      accent: "ink",
+      maxPages: 1,
+      educationFirst: false,
+      headline: null,
+      summaryMode: "master",
+      summaryText: "",
+      hidden: [],
+    }} />);
+    expect(screen.getByText("Your master CV is empty")).toBeInTheDocument();
+    expect(api.previewCv).not.toHaveBeenCalled();
   });
 });
 
