@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getDb, listInboxJobs } from "./db.mjs";
+import { getDb, listInboxJobs, logActivity, setJobStatus } from "./db.mjs";
 import { dataRoot, ensureDataLayout } from "./paths.mjs";
+
+/** Open pipeline stages moved to skip when a company is blacklisted. */
+const OPEN_STATUSES = new Set(["inbox", "evaluate", "ready"]);
 
 function nowIso() {
   return new Date().toISOString();
@@ -230,6 +233,8 @@ function summarize(base, jobs, evals) {
     .filter((j) => j.status === "inbox")
     .map((j) => evals.get(j.id)?.score)
     .filter((s) => typeof s === "number");
+  const appliedAts = applied.map((j) => j.appliedAt).filter(Boolean);
+  const undatedApplied = applied.filter((j) => !j.appliedAt).length;
   return {
     ...base,
     counts: {
@@ -250,6 +255,8 @@ function summarize(base, jobs, evals) {
         .filter(Boolean)
         .sort()
         .at(-1) || null,
+    appliedAts,
+    undatedApplied,
   };
 }
 
@@ -453,14 +460,40 @@ export function upsertCompany(input = {}) {
   return getCompany(slug);
 }
 
-export function setCompanyBlacklist(slug, blacklisted = true) {
+export async function setCompanyBlacklist(slug, blacklisted = true) {
   const db = companiesDb();
   const row = db.prepare(`SELECT * FROM companies WHERE slug = ?`).get(slug);
   if (!row) throw new Error("Company not found");
+  const aliases = parseAliases(row.aliases_json);
   db.prepare(
     `UPDATE companies SET blacklisted = ?, tracked = ?, updated_at = ? WHERE id = ?`,
   ).run(blacklisted ? 1 : 0, blacklisted ? 0 : row.tracked, nowIso(), row.id);
-  return getCompany(slug);
+
+  let skipped = 0;
+  if (blacklisted) {
+    const openJobs = jobsMatching(
+      listInboxJobs({ includeDone: true }),
+      row.name,
+      aliases,
+    ).filter((j) => OPEN_STATUSES.has(j.status || "inbox"));
+    const note = "Company blacklisted";
+    for (const job of openJobs) {
+      await setJobStatus(job.id, "skip", { note });
+      skipped += 1;
+    }
+    logActivity({
+      kind: "job_status",
+      company: row.name,
+      message:
+        skipped > 0
+          ? `Blacklisted ${row.name} — moved ${skipped} open job${skipped === 1 ? "" : "s"} to skip`
+          : `Blacklisted ${row.name}`,
+      details: { slug, blacklisted: true, skipped },
+    });
+  }
+
+  const company = getCompany(slug);
+  return skipped ? { ...company, skippedJobs: skipped } : company;
 }
 
 /**

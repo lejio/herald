@@ -795,7 +795,7 @@ const server = http.createServer(async (req, res) => {
       );
       const body = await readJson(req);
       send(res, 200, {
-        company: setCompanyBlacklist(slug, body.blacklisted !== false),
+        company: await setCompanyBlacklist(slug, body.blacklisted !== false),
       });
       return;
     }
