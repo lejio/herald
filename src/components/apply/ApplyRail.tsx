@@ -7,15 +7,14 @@ import {
   Loader2,
   PartyPopper,
   Send,
+  SkipForward,
   TriangleAlert,
 } from "lucide-react";
 import type { CvInfo, InboxJob, UserProfile } from "@/api";
 import { ApplyActions } from "@/components/apply/ApplyActions";
-import { FieldControl } from "@/components/apply/FieldControl";
 import { Button } from "@/components/ui/button";
-import { hasValue, type ApplyState } from "@/components/apply/useApplySession";
+import type { ApplyState } from "@/components/apply/useApplySession";
 import { openExternal } from "@/lib/native";
-import { cn } from "@/lib/utils";
 
 export type ApplyRailProps = {
   job: InboxJob;
@@ -29,7 +28,10 @@ export type ApplyRailProps = {
   setConfirming: (v: boolean) => void;
   marked: boolean;
   markBusy: boolean;
+  skipBusy?: boolean;
   onMarkApplied: () => void;
+  /** Pass on this job (status → skip) and advance / exit. */
+  onSkip?: () => void;
   onNext?: () => void;
   onExit: () => void;
   /** When set, Mark as applied advances to the next job in the Focused Apply run. */
@@ -37,16 +39,35 @@ export type ApplyRailProps = {
 };
 
 export function ApplyRail(props: ApplyRailProps) {
-  const { job, state, cvs, cvId, onCvChange, onCvsChange, confirming, setConfirming } = props;
   const {
-    session, starting, error, info, busy, current, fields, fillIssues, canUpload,
-    missingRequired, fillAll, submit, attachCv,
+    job,
+    state,
+    cvs,
+    cvId,
+    onCvChange,
+    onCvsChange,
+    confirming,
+    setConfirming,
+    skipBusy = false,
+    onSkip,
+    focusedRun,
+  } = props;
+  const {
+    session, starting, error, info, busy, fields, fillIssues, canUpload,
+    missingRequired, fillAll, submit,
   } = state;
 
   const cv = cvs?.find((c) => c.id === cvId) ?? cvs?.find((c) => c.isDefault) ?? cvs?.[0];
   const result = session?.submitResult ?? null;
   const submitted = session?.status === "submitted";
   const noForm = session?.status === "no_form" || session?.status === "error";
+  const showActions = Boolean(session) && !starting && !noForm;
+  const statusBusy = props.markBusy || skipBusy || props.marked;
+  const skipLabel = focusedRun
+    ? focusedRun.isLast
+      ? "Skip · finish run"
+      : `Skip · next (${focusedRun.current}/${focusedRun.total})`
+    : "Skip";
 
   if (submitted || (result && result.outcome !== "blocked")) {
     return <SuccessCard {...props} />;
@@ -88,7 +109,7 @@ export function ApplyRail(props: ApplyRailProps) {
           </div>
         ) : null}
 
-        {fields.length > 0 ? (
+        {showActions ? (
           <>
             <ApplyActions
               canUpload={canUpload}
@@ -99,6 +120,7 @@ export function ApplyRail(props: ApplyRailProps) {
               cvId={cv?.id}
               onCvChange={onCvChange}
               onCvsChange={onCvsChange}
+              tailoredCvId={job.tailoredCvId}
             />
 
             {fillIssues.length > 0 ? (
@@ -113,51 +135,6 @@ export function ApplyRail(props: ApplyRailProps) {
                 </ul>
               </div>
             ) : null}
-
-            <ul className="space-y-3" aria-label="Application fields">
-              {fields.map((f) => {
-                const active = f.index === current;
-                const done = hasValue(f);
-                return (
-                  <li
-                    key={`${f.index}-${f.name}`}
-                    className={cn(
-                      "space-y-1.5 rounded-xl px-1 py-1",
-                      active && "bg-accent/40",
-                    )}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={cn(
-                          "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                          done ? "border-transparent bg-status-accepted text-white" : "border-input",
-                        )}
-                        aria-hidden
-                      >
-                        {done ? <Check className="size-3" /> : null}
-                      </span>
-                      <label
-                        htmlFor={`apply-input-${f.index}`}
-                        className="min-w-0 flex-1 truncate text-sm font-medium leading-snug"
-                      >
-                        {f.label || f.name || "Field"}
-                        {f.required ? (
-                          <span className="ml-1 text-destructive" aria-label="required">
-                            *
-                          </span>
-                        ) : null}
-                      </label>
-                    </div>
-                    <FieldControl
-                      f={f}
-                      state={state}
-                      id={`apply-input-${f.index}`}
-                      onAttach={(field) => attachCv(field, cv?.id, cv?.label)}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
           </>
         ) : null}
 
@@ -196,7 +173,7 @@ export function ApplyRail(props: ApplyRailProps) {
                     disabled={busy}
                     onClick={() => {
                       setConfirming(false);
-                      submit();
+                      submit({ force: true });
                     }}
                   >
                     Confirm submit
@@ -214,12 +191,25 @@ export function ApplyRail(props: ApplyRailProps) {
             type="button"
             size="lg"
             className="flex-1"
-            disabled={busy || confirming || submitted || !session || !session.submitLabel || fields.length === 0}
+            disabled={busy || confirming || submitted || !session || !session.submitLabel}
             onClick={() => setConfirming(true)}
           >
             {busy ? <Loader2 className="animate-spin" /> : <Send />}
             Submit application
           </Button>
+          {onSkip ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              disabled={busy || confirming || statusBusy}
+              onClick={onSkip}
+              title="Pass on this job without applying"
+            >
+              {skipBusy ? <Loader2 className="animate-spin" /> : <SkipForward />}
+              {skipLabel}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="outline"

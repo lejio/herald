@@ -8,6 +8,7 @@ import {
   Minimize2,
   PanelRightClose,
   PanelRightOpen,
+  SkipForward,
 } from "lucide-react";
 import { api, type InboxJob, type UserProfile } from "@/api";
 import { ApplyRail } from "@/components/apply/ApplyRail";
@@ -133,7 +134,8 @@ export function ApplyMode({
 
   useEffect(() => {
     let cancelled = false;
-    setJob(null);
+    // Keep the current Workspace mounted while the next job loads — blanking
+    // to a spinner (and remounting) made the whole window jump on every job.
     setLoadError(null);
     void (async () => {
       try {
@@ -141,6 +143,7 @@ export function ApplyMode({
         if (cancelled) return;
         const found = res.jobs.find((j) => String(j.id) === jobId);
         if (!found) {
+          setJob(null);
           setLoadError("That job no longer exists.");
           return;
         }
@@ -220,7 +223,6 @@ export function ApplyMode({
   }
   return (
     <Workspace
-      key={job.id}
       job={job}
       nextId={nextId}
       onExit={onExit}
@@ -312,6 +314,7 @@ function Workspace({
   const [confirming, setConfirmingState] = useState(false);
   const [marked, setMarked] = useState(false);
   const [markBusy, setMarkBusy] = useState(false);
+  const [skipBusy, setSkipBusy] = useState(false);
   const [markError, setMarkError] = useState<string | null>(null);
   const [railRatio, setRailRatio] = useState(readRailRatio);
   const [collapsed, setCollapsed] = useState(readCollapsed);
@@ -326,6 +329,15 @@ function Workspace({
     },
     [confirmingRef],
   );
+
+  // Workspace stays mounted across Focused Apply jobs; reset per-job UI.
+  useEffect(() => {
+    setMarked(false);
+    setMarkBusy(false);
+    setSkipBusy(false);
+    setMarkError(null);
+    setConfirming(false);
+  }, [job.id, setConfirming]);
 
   useEffect(() => {
     let cancelled = false;
@@ -440,6 +452,26 @@ function Workspace({
     persistRatio(next);
   }
 
+  async function refreshInboxBadge() {
+    try {
+      const res = await api.jobs("ready");
+      if (typeof res.counts?.inbox === "number") onInboxCountChange?.(res.counts.inbox);
+    } catch {
+      /* badge refresh is best effort */
+    }
+  }
+
+  /** Focused Apply: move to the next selected job, or finish the run. */
+  function advanceFocusedRun() {
+    if (!runProgress) return;
+    if (runProgress.nextId != null && onApplyNext) {
+      onApplyNext(runProgress.nextId);
+      return;
+    }
+    onRunComplete?.();
+    onExit();
+  }
+
   async function markApplied(force = false) {
     if (job.id == null) return;
     setMarkBusy(true);
@@ -447,22 +479,9 @@ function Workspace({
     try {
       await api.setJobStatus(job.id, { status: "applied", force });
       setMarked(true);
-      try {
-        const res = await api.jobs("ready");
-        if (typeof res.counts?.inbox === "number") onInboxCountChange?.(res.counts.inbox);
-      } catch {
-        /* badge refresh is best effort */
-      }
+      await refreshInboxBadge();
       // Focused Apply: Mark as applied advances to the next selected job.
-      if (runProgress) {
-        if (runProgress.nextId != null && onApplyNext) {
-          onApplyNext(runProgress.nextId);
-          return;
-        }
-        onRunComplete?.();
-        onExit();
-        return;
-      }
+      if (runProgress) advanceFocusedRun();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setMarkError(msg);
@@ -471,9 +490,36 @@ function Workspace({
     }
   }
 
+  async function skipJob() {
+    if (job.id == null || markBusy || skipBusy || marked) return;
+    setSkipBusy(true);
+    setMarkError(null);
+    try {
+      await api.setJobStatus(job.id, { status: "skip" });
+      await refreshInboxBadge();
+      if (runProgress) {
+        advanceFocusedRun();
+        return;
+      }
+      onExit();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setMarkError(msg);
+    } finally {
+      setSkipBusy(false);
+    }
+  }
+
   const canForce = markError != null && /cap reached|blacklisted/i.test(markError);
+  const statusBusy = markBusy || skipBusy;
+  const skipLabel = runProgress
+    ? runProgress.isLast
+      ? "Skip · finish run"
+      : `Skip · next (${runProgress.current}/${runProgress.total})`
+    : "Skip";
 
   const submitted = session?.status === "submitted" || session?.submitResult?.outcome === "submitted";
+  const canSkip = !submitted && !marked && !statusBusy;
   const activeStep = submitted
     ? 3
     : confirming
@@ -532,6 +578,19 @@ function Workspace({
         <div className="flex-1" />
         <Stepper active={activeStep} />
         <div className="flex items-center gap-1">
+          {canSkip || skipBusy ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!canSkip}
+              onClick={() => void skipJob()}
+              aria-label={skipLabel}
+              title="Pass on this job and move on"
+            >
+              {skipBusy ? <Loader2 className="animate-spin" /> : <SkipForward />}
+              <span className="hidden sm:inline">{skipLabel}</span>
+            </Button>
+          ) : null}
           {isTauriApp() ? (
             <Button
               variant="ghost"
@@ -634,7 +693,9 @@ function Workspace({
                 setConfirming={setConfirming}
                 marked={marked}
                 markBusy={markBusy}
+                skipBusy={skipBusy}
                 onMarkApplied={() => void markApplied()}
+                onSkip={canSkip || skipBusy ? () => void skipJob() : undefined}
                 onNext={
                   runProgress
                     ? undefined
