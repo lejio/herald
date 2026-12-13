@@ -62,6 +62,7 @@ describe("jobs", () => {
 
   it("filters and counts", () => {
     expect(jobMatchesFilter(jobs[0], "open")).toBe(true);
+    expect(jobMatchesFilter(job({ status: "ready" }), "open")).toBe(true);
     expect(jobMatchesFilter(jobs[3], "applied")).toBe(true);
     expect(jobMatchesFilter(jobs[4], "skipped")).toBe(true);
     expect(jobFilterCounts(jobs)).toEqual({

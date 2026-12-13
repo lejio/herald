@@ -18,6 +18,13 @@ describe("routing", () => {
     expect(routeToHash({ section: "pipeline", status: "evaluate" })).toBe(
       "#/pipeline/evaluate",
     );
+    expect(parseHash("#/pipeline/ready")).toEqual({
+      section: "pipeline",
+      status: "ready",
+    });
+    expect(routeToHash({ section: "pipeline", status: "ready" })).toBe(
+      "#/pipeline/ready",
+    );
   });
 
   it("redirects legacy hashes", () => {

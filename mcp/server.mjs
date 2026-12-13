@@ -32,7 +32,7 @@ const server = new McpServer(
       "Call health first if unsure the bridge is running.",
       "How many skipped applications? → count_jobs with status=\"skip\" (or \"skipped\"). Read the returned count field.",
       "Call tool_help (or tool_help with name=\"count_jobs\") for full parameter types and enums.",
-      "Job pipeline status values: inbox, evaluate, applied, interview, rejected, accepted, skip (alias: skipped).",
+      "Job pipeline status values: inbox, evaluate, ready, applied, interview, rejected, accepted, skip (alias: skipped). Ready = queued to apply; Focused Apply runs through Ready jobs.",
       "get_context / navigate / apply_* (UI) need the Project X UI open and syncing.",
       "Destructive tools (reset_data, clear_storage, apply_submit, clear_inbox, …) require confirm: true.",
     ].join(" "),

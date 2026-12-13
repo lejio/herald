@@ -58,6 +58,43 @@ describe("jobs status + companies", () => {
     assert.equal(counts.inbox, 0);
   });
 
+  it("attaches evaluation score on listed jobs", async () => {
+    db.upsertInboxJobs([
+      { url: "https://jobs.example.com/scored", company: "Acme", role: "Eng" },
+    ]);
+    const job = db.listInboxJobs()[0];
+    assert.equal(job.score, undefined);
+
+    const conn = db.getDb();
+    const ts = new Date().toISOString();
+    const info = conn
+      .prepare(
+        `INSERT INTO evaluations
+          (job_id, url, company, role, score, verdict, report_md, provider, model, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        job.id,
+        job.url,
+        job.company,
+        job.role,
+        4.2,
+        "Strong fit",
+        "# report",
+        "chatgpt",
+        "gpt-test",
+        ts,
+      );
+    conn
+      .prepare(`UPDATE inbox_jobs SET evaluation_id = ?, updated_at = ? WHERE id = ?`)
+      .run(Number(info.lastInsertRowid), ts, job.id);
+
+    const listed = db.listInboxJobs({ includeDone: true }).find((j) => j.id === job.id);
+    assert.equal(listed?.score, 4.2);
+    assert.equal(listed?.verdict, "Strong fit");
+    assert.equal(listed?.evaluationId, Number(info.lastInsertRowid));
+  });
+
   it("tracks companies and enforces caps", async () => {
     companies.upsertCompany({
       name: "Acme",
@@ -81,6 +118,8 @@ describe("jobs status + companies", () => {
 
     const detail = companies.getCompany("acme");
     assert.equal(detail.counts.lifetimeApplied, 1);
+    assert.ok(Array.isArray(detail.appliedAts));
+    assert.equal(detail.appliedAts.length + detail.undatedApplied, 1);
     assert.ok(detail.activity.length === 12);
   });
 
@@ -186,6 +225,44 @@ describe("jobs status + companies", () => {
     companies.setTrackingDefaults({ lifetimeLimit: 9 });
     assert.equal(companies.getCompany("legacy-default").lifetimeLimit, 9);
     assert.equal(companies.getCompany("legacy-custom").lifetimeLimit, 7);
+  });
+
+  it("blacklisting a company skips open jobs and logs activity", async () => {
+    companies.upsertCompany({ name: "Lockheed" });
+    db.upsertInboxJobs([
+      { url: "https://jobs.example.com/lk-1", company: "Lockheed", role: "Eng" },
+      { url: "https://jobs.example.com/lk-2", company: "Lockheed", role: "PM" },
+      { url: "https://jobs.example.com/other", company: "Acme", role: "Eng" },
+    ]);
+    const [applied] = db.listInboxJobs({ status: "inbox" }).filter((j) =>
+      j.url.endsWith("/lk-2"),
+    );
+    await db.setJobStatus(applied.id, "applied");
+
+    const company = await companies.setCompanyBlacklist("lockheed", true);
+    assert.equal(company.blacklisted, true);
+    assert.equal(company.tracked, false);
+    assert.equal(company.skippedJobs, 1);
+
+    const all = db.listInboxJobs({ includeDone: true });
+    assert.equal(all.find((j) => j.url.endsWith("/lk-1"))?.status, "skip");
+    assert.equal(all.find((j) => j.url.endsWith("/lk-2"))?.status, "applied");
+    assert.equal(all.find((j) => j.url.endsWith("/other"))?.status, "inbox");
+
+    const { entries: activity } = db.listActivity({ limit: 20 });
+    assert.ok(
+      activity.some((a) => /Blacklisted Lockheed/i.test(a.message)),
+      "expected company blacklist activity entry",
+    );
+    assert.ok(
+      activity.some(
+        (a) =>
+          a.kind === "job_status" &&
+          a.company === "Lockheed" &&
+          /→ skip/i.test(a.message),
+      ),
+      "expected per-job skip activity",
+    );
   });
 
   it("attaches evaluation scores to jobs and best fit to the summary", () => {

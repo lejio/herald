@@ -60,6 +60,7 @@ export type PortalsResponse = {
 export type JobStatus =
   | "inbox"
   | "evaluate"
+  | "ready"
   | "applied"
   | "interview"
   | "rejected"
@@ -84,6 +85,9 @@ export type InboxJob = {
   evaluationId?: number;
   tailoredCvId?: string;
   hasCover?: boolean;
+  /** Fit score (0–5) from the linked evaluation, when one exists. */
+  score?: number;
+  verdict?: string;
 };
 
 export type JobEvaluation = {
@@ -279,6 +283,10 @@ export type CompanySummary = {
   atLimit: boolean;
   bestScore: number | null;
   lastApplied?: string | null;
+  /** ISO submission dates for applied-state jobs (heatmap / month strip). */
+  appliedAts: string[];
+  /** Applied-state jobs with no recorded submission date. */
+  undatedApplied: number;
 };
 
 export type TrackingDefaults = {

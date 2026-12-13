@@ -58,7 +58,7 @@ export function registerMetaTools(server) {
             "Page section: home | pipeline | discover | sources | preferences | cvs | profile | settings | apply",
           ),
         status: z
-          .enum(["inbox", "evaluate", "applied", "interview", "rejected", "accepted", "skip"])
+          .enum(["inbox", "evaluate", "ready", "applied", "interview", "rejected", "accepted", "skip"])
           .optional()
           .describe("For section=pipeline"),
         sub: z

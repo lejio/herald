@@ -6,7 +6,7 @@
  */
 
 const APP_MAP = `Pages in Project X (reachable with the navigate tool):
-- pipeline: the user's jobs by stage (inbox, evaluate, applied, interview, rejected, accepted, skip). Apply mode opens from a job.
+- pipeline: the user's jobs by stage (inbox, evaluate, ready, applied, interview, rejected, accepted, skip). Ready holds jobs the user intends to apply to; Focused Apply runs through them. Apply mode opens from a job.
 - discover: scans, schedules and the activity log (sub: scans | schedules | activity).
 - sources: companies the user follows (companies), career pages (pages) and job boards (boards).
 - preferences: titles, seniority, locations, salary and posting age used by scans.

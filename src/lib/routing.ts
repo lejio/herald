@@ -1,6 +1,7 @@
 export type JobStatus =
   | "inbox"
   | "evaluate"
+  | "ready"
   | "applied"
   | "interview"
   | "rejected"
@@ -54,6 +55,7 @@ export type SectionId = AppRoute["section"];
 export const JOB_STATUSES: JobStatus[] = [
   "inbox",
   "evaluate",
+  "ready",
   "applied",
   "interview",
   "rejected",
@@ -64,6 +66,7 @@ export const JOB_STATUSES: JobStatus[] = [
 export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   inbox: "Inbox",
   evaluate: "Evaluate",
+  ready: "Ready",
   applied: "Applied",
   interview: "Interview",
   rejected: "Rejected",

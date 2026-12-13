@@ -66,7 +66,7 @@ const TOOLS = [
       "List jobs in the pipeline. Filter by status and/or a text query on company or role.",
       {
         properties: {
-          status: { type: "string", enum: ["inbox", "evaluate", "applied", "interview", "rejected", "accepted", "skip"] },
+          status: { type: "string", enum: ["inbox", "evaluate", "ready", "applied", "interview", "rejected", "accepted", "skip"] },
           query: { type: "string" },
           limit: { type: "integer", minimum: 1, maximum: MAX_JOBS },
         },
@@ -148,7 +148,7 @@ const TOOLS = [
       {
         properties: {
           section: { type: "string", enum: ["pipeline", "discover", "sources", "preferences", "cvs", "profile", "settings", "apply"] },
-          status: { type: "string", enum: ["inbox", "evaluate", "applied", "interview", "rejected", "accepted", "skip"] },
+          status: { type: "string", enum: ["inbox", "evaluate", "ready", "applied", "interview", "rejected", "accepted", "skip"] },
           sub: { type: "string", enum: ["scans", "schedules", "activity"] },
           kind: { type: "string", enum: ["companies", "pages", "boards"] },
           slug: { type: "string" },

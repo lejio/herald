@@ -18,6 +18,7 @@ const SCHEMA_VERSION = 4;
 export const JOB_STATUSES = [
   "inbox",
   "evaluate",
+  "ready",
   "applied",
   "interview",
   "rejected",
@@ -792,10 +793,17 @@ export async function clearInbox() {
 
 function mapJobRow(row, index = 0) {
   const status = row.status || (row.done ? "skip" : "inbox");
+  const score =
+    typeof row.eval_score === "number"
+      ? row.eval_score
+      : typeof row.score === "number"
+        ? row.score
+        : undefined;
+  const verdict = row.eval_verdict || row.verdict || undefined;
   return {
     id: row.id,
     line: index + 1,
-    done: status !== "inbox" && status !== "evaluate",
+    done: status !== "inbox" && status !== "evaluate" && status !== "ready",
     status,
     url: row.url,
     company: row.company || "",
@@ -810,7 +818,20 @@ function mapJobRow(row, index = 0) {
     evaluationId: row.evaluation_id || undefined,
     tailoredCvId: row.tailored_cv_id || undefined,
     hasCover: Boolean(row.cover_md),
+    score: score ?? undefined,
+    verdict: verdict || undefined,
   };
+}
+
+/** SELECT inbox_jobs with latest evaluation score/verdict attached. */
+const JOB_SELECT_WITH_EVAL = `SELECT j.*, e.score AS eval_score, e.verdict AS eval_verdict
+  FROM inbox_jobs j
+  LEFT JOIN evaluations e ON e.id = j.evaluation_id`;
+
+function getJobRowWithEval(db, jobId) {
+  return db
+    .prepare(`${JOB_SELECT_WITH_EVAL} WHERE j.id = ?`)
+    .get(jobId);
 }
 
 function safeJson(text) {
@@ -827,21 +848,21 @@ export function listInboxJobs({ includeDone = false, status } = {}) {
   if (status) {
     rows = db
       .prepare(
-        `SELECT * FROM inbox_jobs WHERE status = ? ORDER BY sort_order ASC, id ASC`,
+        `${JOB_SELECT_WITH_EVAL} WHERE j.status = ? ORDER BY j.sort_order ASC, j.id ASC`,
       )
       .all(status);
   } else if (includeDone) {
     rows = db
       .prepare(
-        `SELECT * FROM inbox_jobs ORDER BY
-          CASE status WHEN 'inbox' THEN 0 ELSE 1 END ASC,
-          sort_order ASC, id ASC`,
+        `${JOB_SELECT_WITH_EVAL} ORDER BY
+          CASE j.status WHEN 'inbox' THEN 0 ELSE 1 END ASC,
+          j.sort_order ASC, j.id ASC`,
       )
       .all();
   } else {
     rows = db
       .prepare(
-        `SELECT * FROM inbox_jobs WHERE status = 'inbox' ORDER BY sort_order ASC, id ASC`,
+        `${JOB_SELECT_WITH_EVAL} WHERE j.status = 'inbox' ORDER BY j.sort_order ASC, j.id ASC`,
       )
       .all();
   }
@@ -928,9 +949,7 @@ export async function setJobStatus(jobId, toStatus, opts = {}) {
   if (!row) throw new Error("Job not found");
   await setJobStatusInternal(db, jobId, toStatus, opts);
   await exportPipelineMarkdown(db);
-  return mapJobRow(
-    db.prepare(`SELECT * FROM inbox_jobs WHERE id = ?`).get(jobId),
-  );
+  return mapJobRow(getJobRowWithEval(db, jobId));
 }
 
 async function setJobStatusInternal(db, jobId, toStatus, opts = {}) {
@@ -940,7 +959,10 @@ async function setJobStatusInternal(db, jobId, toStatus, opts = {}) {
   if (from === toStatus) return;
 
   const ts = nowIso();
-  const done = toStatus === "inbox" || toStatus === "evaluate" ? 0 : 1;
+  const done =
+    toStatus === "inbox" || toStatus === "evaluate" || toStatus === "ready"
+      ? 0
+      : 1;
   const appliedAt =
     toStatus === "applied"
       ? ts
@@ -1032,9 +1054,11 @@ export function upsertInboxJobs(jobs = []) {
         );
       } else {
         const status = job.status || (job.done ? "skip" : "inbox");
+        const open =
+          status === "inbox" || status === "evaluate" || status === "ready";
         insert.run(
           job.url,
-          status === "inbox" ? 0 : 1,
+          open ? 0 : 1,
           status,
           ts,
           job.company || "",
@@ -1102,12 +1126,9 @@ export function ingestOfferToInbox(job) {
       ts,
       existing.id,
     );
-    const row = db
-      .prepare(`SELECT * FROM inbox_jobs WHERE id = ?`)
-      .get(existing.id);
     return {
       created: false,
-      job: mapJobRow(row),
+      job: mapJobRow(getJobRowWithEval(db, existing.id)),
       counts: jobStatusCounts(),
     };
   }
@@ -1116,6 +1137,8 @@ export function ingestOfferToInbox(job) {
     db.prepare(`SELECT COALESCE(MAX(sort_order), -1) AS n FROM inbox_jobs`).get()
       ?.n ?? -1;
   const status = job.status || (job.done ? "skip" : "inbox");
+  const open =
+    status === "inbox" || status === "evaluate" || status === "ready";
   const info = db
     .prepare(
       `INSERT INTO inbox_jobs
@@ -1124,7 +1147,7 @@ export function ingestOfferToInbox(job) {
     )
     .run(
       job.url,
-      status === "inbox" ? 0 : 1,
+      open ? 0 : 1,
       status,
       ts,
       job.company || "",
@@ -1138,12 +1161,9 @@ export function ingestOfferToInbox(job) {
       ts,
       ts,
     );
-  const row = db
-    .prepare(`SELECT * FROM inbox_jobs WHERE id = ?`)
-    .get(info.lastInsertRowid);
   return {
     created: true,
-    job: mapJobRow(row),
+    job: mapJobRow(getJobRowWithEval(db, info.lastInsertRowid)),
     counts: jobStatusCounts(),
   };
 }

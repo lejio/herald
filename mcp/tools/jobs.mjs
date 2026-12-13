@@ -6,7 +6,7 @@ import { tool } from "../util.mjs";
 const JobStatusInput = z
   .string()
   .describe(
-    "Pipeline status: inbox | evaluate | applied | interview | rejected | accepted | skip. Alias: skipped → skip.",
+    "Pipeline status: inbox | evaluate | ready | applied | interview | rejected | accepted | skip. Alias: skipped → skip.",
   );
 
 function normalizeJobStatus(status) {
@@ -14,12 +14,12 @@ function normalizeJobStatus(status) {
   const s = String(status).trim().toLowerCase();
   if (s === "skipped" || s === "skip") return "skip";
   if (
-    ["inbox", "evaluate", "applied", "interview", "rejected", "accepted"].includes(s)
+    ["inbox", "evaluate", "ready", "applied", "interview", "rejected", "accepted"].includes(s)
   ) {
     return s;
   }
   const err = new Error(
-    `Unknown status "${status}". Use inbox, evaluate, applied, interview, rejected, accepted, or skip.`,
+    `Unknown status "${status}". Use inbox, evaluate, ready, applied, interview, rejected, accepted, or skip.`,
   );
   err.code = "INVALID_STATUS";
   throw err;
@@ -69,7 +69,7 @@ export function registerJobTools(server) {
     {
       title: "List jobs",
       description:
-        "List pipeline jobs, optionally filtered by status (inbox, evaluate, applied, interview, rejected, accepted, skip). Use status=skip for skipped jobs (not 'skipped'). Returns jobs, total, and status counts — prefer counts.skip for a skipped total. For count-only questions use count_jobs instead.",
+        "List pipeline jobs, optionally filtered by status (inbox, evaluate, ready, applied, interview, rejected, accepted, skip). Use status=skip for skipped jobs (not 'skipped'). Returns jobs, total, and status counts — prefer counts.skip for a skipped total. For count-only questions use count_jobs instead.",
       inputSchema: {
         status: JobStatusInput.optional(),
         query: z.string().optional().describe("Filter by company or role substring"),
@@ -143,7 +143,7 @@ export function registerJobTools(server) {
     {
       title: "Set job status",
       description:
-        "Move a job in the pipeline (inbox/evaluate/applied/interview/rejected/accepted/skip; alias skipped→skip). Marking applied may hit company apply caps unless force is true.",
+        "Move a job in the pipeline (inbox/evaluate/ready/applied/interview/rejected/accepted/skip; alias skipped→skip). Marking applied may hit company apply caps unless force is true.",
       inputSchema: {
         jobId: z.number().int(),
         status: JobStatusInput,
