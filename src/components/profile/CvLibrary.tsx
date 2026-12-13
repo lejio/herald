@@ -457,16 +457,20 @@ export function CvLibrary({
           if (!o) setPreview(null);
         }}
       >
-        <DialogContent className="h-[80vh] sm:max-w-3xl">
+        <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>{preview?.cv.label}</DialogTitle>
           </DialogHeader>
           {preview?.cv.mime === "application/pdf" ? (
-            <iframe
-              title={preview.cv.label}
-              src={preview.url}
-              className="h-full w-full rounded-lg border border-border"
-            />
+            <div className="max-h-[min(75vh,60rem)] overflow-auto rounded-lg border border-border bg-muted/40">
+              <div className="relative w-full bg-white" style={{ aspectRatio: "8.5 / 11" }}>
+                <iframe
+                  title={preview.cv.label}
+                  src={`${preview.url}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+                  className="absolute inset-0 h-full w-full border-0"
+                />
+              </div>
+            </div>
           ) : (
             <p className="text-sm text-muted-foreground">
               Preview is available for PDFs. This file will still be attached to applications.

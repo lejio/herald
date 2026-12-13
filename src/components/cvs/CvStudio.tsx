@@ -347,9 +347,25 @@ export function CvStudio({
       <div className="order-first space-y-3 lg:order-none">
         {preview ? <FitSummary report={preview.report} /> : null}
 
-        <div className="relative overflow-hidden rounded-2xl border border-border bg-muted/40">
+        <div className="relative max-h-[min(78vh,60rem)] overflow-auto rounded-2xl border border-border bg-muted/40">
           {preview ? (
-            <iframe title="CV preview" src={`${preview.url}#toolbar=0&navpanes=0&view=FitH`} className="h-[min(78vh,60rem)] w-full" />
+            // Size the frame to the paper (× page count). A fixed tall iframe
+            // letterboxes FitH and leaves a large empty band above the page.
+            <div
+              className="relative w-full bg-white"
+              style={{
+                aspectRatio:
+                  recipe.paper === "a4"
+                    ? `210 / ${297 * Math.max(1, preview.report.pages)}`
+                    : `8.5 / ${11 * Math.max(1, preview.report.pages)}`,
+              }}
+            >
+              <iframe
+                title="CV preview"
+                src={`${preview.url}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+                className="absolute inset-0 h-full w-full border-0"
+              />
+            </div>
           ) : (
             <div className="flex h-96 items-center justify-center text-sm text-muted-foreground">
               {error ? null : (
@@ -360,7 +376,7 @@ export function CvStudio({
             </div>
           )}
           {loading && preview ? (
-            <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-background/90 px-2.5 py-1 text-xs shadow">
+            <span className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-background/90 px-2.5 py-1 text-xs shadow">
               <Loader2 className="size-3 animate-spin" /> Updating
             </span>
           ) : null}
