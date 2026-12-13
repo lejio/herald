@@ -265,6 +265,53 @@ describe("jobs status + companies", () => {
     );
   });
 
+  it("ingests new jobs for blacklisted companies as skip (name + alias)", async () => {
+    companies.upsertCompany({
+      name: "Lockheed Martin",
+      aliases: ["Lockheed"],
+    });
+    await companies.setCompanyBlacklist("lockheed-martin", true);
+
+    db.upsertInboxJobs([
+      {
+        url: "https://jobs.example.com/lk-new",
+        company: "Lockheed Martin",
+        role: "Eng",
+      },
+      {
+        url: "https://jobs.example.com/lk-alias",
+        company: "Lockheed",
+        role: "Eng",
+      },
+      {
+        url: "https://jobs.example.com/ok",
+        company: "Acme",
+        role: "Eng",
+      },
+    ]);
+
+    const all = db.listInboxJobs({ includeDone: true });
+    assert.equal(all.find((j) => j.url.endsWith("/lk-new"))?.status, "skip");
+    assert.equal(all.find((j) => j.url.endsWith("/lk-alias"))?.status, "skip");
+    assert.equal(all.find((j) => j.url.endsWith("/ok"))?.status, "inbox");
+    assert.match(
+      all.find((j) => j.url.endsWith("/lk-new"))?.note || "",
+      /Company blacklisted/i,
+    );
+
+    const ingested = db.ingestOfferToInbox({
+      url: "https://jobs.example.com/lk-offer",
+      company: "lockheed martin",
+      role: "SWE",
+    });
+    assert.equal(ingested.created, true);
+    assert.equal(ingested.job.status, "skip");
+    assert.equal(
+      companies.isCompanyBlacklisted("Lockheed"),
+      "Lockheed Martin",
+    );
+  });
+
   it("attaches evaluation scores to jobs and best fit to the summary", () => {
     companies.upsertCompany({ name: "Scored" });
     db.upsertInboxJobs([

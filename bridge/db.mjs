@@ -400,6 +400,9 @@ export const ACTIVITY_KINDS = [
   "job_status",
   "job_removed",
   "scan_completed",
+  "triage_run",
+  "evaluate_run",
+  "bulk_status",
 ];
 
 /**
@@ -1006,6 +1009,67 @@ async function setJobStatusInternal(db, jobId, toStatus, opts = {}) {
   }
 }
 
+/** Normalize company names for blacklist matching (mirrors companies.mjs). */
+function normalizeCompanyName(name) {
+  return String(name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/**
+ * Build normalized name/alias → canonical name for blacklisted companies.
+ * Kept in db.mjs (not imported from companies.mjs) to avoid a circular import.
+ * @returns {Map<string, string>}
+ */
+function loadBlacklistedCompanyKeys(db = getDb()) {
+  /** @type {Map<string, string>} */
+  const keys = new Map();
+  let rows = [];
+  try {
+    rows = db
+      .prepare(
+        `SELECT name, aliases_json FROM companies WHERE blacklisted = 1`,
+      )
+      .all();
+  } catch {
+    return keys;
+  }
+  for (const row of rows) {
+    const aliases = [];
+    if (row.aliases_json) {
+      try {
+        const parsed = JSON.parse(row.aliases_json);
+        if (Array.isArray(parsed)) aliases.push(...parsed.map(String));
+      } catch {
+        /* ignore bad JSON */
+      }
+    }
+    for (const label of [row.name, ...aliases]) {
+      const key = normalizeCompanyName(label);
+      if (key) keys.set(key, row.name);
+    }
+  }
+  return keys;
+}
+
+function resolveNewJobStatus(job, blacklistedKeys) {
+  const blacklistedAs = blacklistedKeys.get(
+    normalizeCompanyName(job.company),
+  );
+  if (blacklistedAs) {
+    return {
+      status: "skip",
+      done: 1,
+      note: job.note || "Company blacklisted",
+    };
+  }
+  const status = job.status || (job.done ? "skip" : "inbox");
+  const open =
+    status === "inbox" || status === "evaluate" || status === "ready";
+  return { status, done: open ? 0 : 1, note: job.note || null };
+}
+
 /**
  * Merge jobs parsed from pipeline.md into the inbox table (upsert by URL).
  * Used after scans that still write markdown.
@@ -1029,6 +1093,7 @@ export function upsertInboxJobs(jobs = []) {
   );
 
   const ts = nowIso();
+  const blacklistedKeys = loadBlacklistedCompanyKeys(db);
   const tx = db.prepare("BEGIN IMMEDIATE");
   const commit = db.prepare("COMMIT");
   const rollback = db.prepare("ROLLBACK");
@@ -1053,20 +1118,18 @@ export function upsertInboxJobs(jobs = []) {
           existing.id,
         );
       } else {
-        const status = job.status || (job.done ? "skip" : "inbox");
-        const open =
-          status === "inbox" || status === "evaluate" || status === "ready";
+        const resolved = resolveNewJobStatus(job, blacklistedKeys);
         insert.run(
           job.url,
-          open ? 0 : 1,
-          status,
+          resolved.done,
+          resolved.status,
           ts,
           job.company || "",
           job.role || "",
           job.location || null,
           job.compensation || null,
           job.postedAt || null,
-          job.note || null,
+          resolved.note,
           labels,
           index,
           ts,
@@ -1136,9 +1199,7 @@ export function ingestOfferToInbox(job) {
   const maxOrder =
     db.prepare(`SELECT COALESCE(MAX(sort_order), -1) AS n FROM inbox_jobs`).get()
       ?.n ?? -1;
-  const status = job.status || (job.done ? "skip" : "inbox");
-  const open =
-    status === "inbox" || status === "evaluate" || status === "ready";
+  const resolved = resolveNewJobStatus(job, loadBlacklistedCompanyKeys(db));
   const info = db
     .prepare(
       `INSERT INTO inbox_jobs
@@ -1147,15 +1208,15 @@ export function ingestOfferToInbox(job) {
     )
     .run(
       job.url,
-      open ? 0 : 1,
-      status,
+      resolved.done,
+      resolved.status,
       ts,
       job.company || "",
       job.role || "",
       job.location || null,
       job.compensation || null,
       job.postedAt || null,
-      job.note || null,
+      resolved.note,
       labels,
       maxOrder + 1,
       ts,

@@ -497,6 +497,27 @@ export async function setCompanyBlacklist(slug, blacklisted = true) {
 }
 
 /**
+ * Match a job company string against blacklisted companies (name + aliases).
+ * @param {string} companyName
+ * @returns {string | null} canonical company name if blacklisted
+ */
+export function isCompanyBlacklisted(companyName) {
+  if (!companyName?.trim()) return null;
+  const key = normalizeName(companyName);
+  if (!key) return null;
+  const db = companiesDb();
+  const rows = db
+    .prepare(`SELECT name, aliases_json FROM companies WHERE blacklisted = 1`)
+    .all();
+  for (const row of rows) {
+    if (nameKeys(row.name, parseAliases(row.aliases_json)).has(key)) {
+      return row.name;
+    }
+  }
+  return null;
+}
+
+/**
  * Check lifetime + period caps before applying.
  * @returns {{ ok: boolean, reason?: string, company?: object }}
  */

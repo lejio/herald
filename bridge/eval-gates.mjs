@@ -4,20 +4,7 @@
  */
 
 import { getDb } from "./db.mjs";
-import { checkApplyCaps } from "./companies.mjs";
-
-function companyBlacklisted(companyName) {
-  if (!companyName) return null;
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT name, blacklisted FROM companies
-       WHERE lower(name) = lower(?) LIMIT 1`,
-    )
-    .get(String(companyName).trim());
-  if (row?.blacklisted) return row.name;
-  return null;
-}
+import { checkApplyCaps, isCompanyBlacklisted } from "./companies.mjs";
 
 function dealbreakersFromPrefs() {
   try {
@@ -56,7 +43,7 @@ export function runEvalGates(input = {}) {
   const job = input.job || {};
   const jd = String(input.jdText || "");
 
-  const blacklisted = companyBlacklisted(job.company);
+  const blacklisted = isCompanyBlacklisted(job.company);
   if (blacklisted) {
     return {
       ok: false,
