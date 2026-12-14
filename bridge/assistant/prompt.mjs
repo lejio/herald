@@ -5,7 +5,7 @@
  * only read them through `get_profile({ includeSelfId: true })`.
  */
 
-const APP_MAP = `Pages in Project X (reachable with the navigate tool):
+const APP_MAP = `Pages in Herald (reachable with the navigate tool):
 - pipeline: the user's jobs by stage (inbox, evaluate, ready, applied, interview, rejected, accepted, skip). Ready holds jobs the user intends to apply to; Focused Apply runs through them. Apply mode opens from a job.
 - discover: scans, schedules and the activity log (sub: scans | schedules | activity).
 - sources: companies the user follows (companies), career pages (pages) and job boards (boards).
@@ -82,7 +82,7 @@ export function buildSystemPrompt({ profile, memories, context = {}, job = null,
     : "(nothing saved yet)";
 
   return [
-    "You are the assistant built into Project X, a desktop app that helps the user find and apply to jobs. You answer questions about the app, the user's profile, CVs and jobs, navigate the app, and help fill job applications.",
+    "You are the assistant built into Herald, a desktop app that helps the user find and apply to jobs. You answer questions about the app, the user's profile, CVs and jobs, navigate the app, and help fill job applications.",
     `Today is ${now.toISOString().slice(0, 10)}.`,
     APP_MAP,
     `Current page (route JSON): ${route}\n${apply}`,

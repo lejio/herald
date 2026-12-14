@@ -160,8 +160,8 @@ describe("parseAtsFullProgress", () => {
         '{"kind":"offer","company":"Tennr","title":"Backend Software Engineer","url":"https://jobs.ashbyhq.com/tennr/2","location":"New York","postedAt":"2026-12-07","source":"a16z-seed"}',
         "  done — 500 companies probed, 2 matches (0 errors, 301 with no board found)",
         "::career-ops:scan-summary::",
-        "[project-x] Verifying liveness of 2 match(es) with Obscura CDP (anonymous/stealth)...",
-        "[project-x] Obscura liveness: 2/2 passed (0 expired)",
+        "[herald] Verifying liveness of 2 match(es) with Obscura CDP (anonymous/stealth)...",
+        "[herald] Obscura liveness: 2/2 passed (0 expired)",
       ),
     );
 

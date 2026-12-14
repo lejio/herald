@@ -11,7 +11,7 @@ export function registerHelpTools(server, getCatalog) {
     {
       title: "Tool documentation",
       description:
-        "Full Project X MCP docs: types, enums, required params, and what each tool returns. " +
+        "Full Herald MCP docs: types, enums, required params, and what each tool returns. " +
         "Call with name for one tool, query to search, or neither for a short index of all tools. " +
         "Use this when the client only shows bare signatures like list_jobs(status, query, limit).",
       inputSchema: {

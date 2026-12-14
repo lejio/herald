@@ -169,7 +169,7 @@ function summarizeProfile(profile) {
   }
   const bank = (profile.answers || [])
     .filter((x) => x?.question && x?.answer)
-    .slice(0, 12)
+    .slice(0, 24)
     .map((x) => `Q: ${x.question}\nA: ${x.answer}`)
     .join("\n\n");
   if (bank) lines.push(`Answer bank:\n${bank}`);

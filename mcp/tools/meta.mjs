@@ -8,7 +8,7 @@ export function registerMetaTools(server) {
     {
       title: "Bridge health",
       description:
-        "Check whether the Project X bridge is up, plus data paths, active scan, and whether the live UI context is fresh.",
+        "Check whether the Herald bridge is up, plus data paths, active scan, and whether the live UI context is fresh.",
       inputSchema: {},
     },
     tool(async () => {
@@ -39,7 +39,7 @@ export function registerMetaTools(server) {
     {
       title: "Current UI context",
       description:
-        "Read the page the user is on (route/hash), whether Apply mode is open, focused field, drafts, and form field summaries. Requires the Project X UI to be open and syncing.",
+        "Read the page the user is on (route/hash), whether Apply mode is open, focused field, drafts, and form field summaries. Requires the Herald UI to be open and syncing.",
       inputSchema: {},
     },
     tool(async () => bridgeFetch("/api/ui/context")),
@@ -50,7 +50,7 @@ export function registerMetaTools(server) {
     {
       title: "Navigate UI",
       description:
-        "Change the Project X page. Same sections as the in-app assistant: home, pipeline (status), discover (sub), sources (kind/slug), preferences, cvs (part), profile (part), settings (part), apply (jobId). Requires the UI to be open.",
+        "Change the Herald page. Same sections as the in-app assistant: home, pipeline (status), discover (sub), sources (kind/slug), preferences, cvs (part), profile (part), settings (part), apply (jobId). Requires the UI to be open.",
       inputSchema: {
         section: z
           .string()

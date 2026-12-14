@@ -23,7 +23,7 @@ describe("scan_runs persistence", () => {
     await ctx.cleanup();
   });
 
-  it("inserts a Project X Reverse ATS row with logs and metrics", () => {
+  it("inserts a Herald Reverse ATS row with logs and metrics", () => {
     const timestamp = "2026-12-08T03:11:00.000Z";
     const inserted = insertScanRun({
       timestamp,
@@ -41,7 +41,7 @@ describe("scan_runs persistence", () => {
         },
         { stream: "stderr", line: "⚙  greenhouse — 500 companies" },
       ],
-      source: "project-x",
+      source: "herald",
     });
 
     assert.ok(inserted.id > 0);

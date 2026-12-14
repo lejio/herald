@@ -1,6 +1,6 @@
-# Mode: Project X Fit (slim)
+# Mode: Herald Fit (slim)
 
-Fast, self-contained job fit evaluation for Project X. Do **not** invent interview plans, company research, posting-legitimacy essays, or draft application answers.
+Fast, self-contained job fit evaluation for Herald. Do **not** invent interview plans, company research, posting-legitimacy essays, or draft application answers.
 
 ## Rubric (single global score 0–5)
 

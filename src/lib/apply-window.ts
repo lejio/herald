@@ -23,7 +23,7 @@ const UNKNOWN_SCREEN_WIDTH = 900;
 
 /**
  * Pick a screen rectangle for the browser window so it sits right beside the
- * Project X window. When there isn't room beside the app, fall back to the
+ * Herald window. When there isn't room beside the app, fall back to the
  * right half of the screen (`beside: false`) so the UI can tell the user to
  * make room.
  */

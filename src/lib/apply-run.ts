@@ -1,10 +1,11 @@
 /**
- * Focused Apply run: an ordered queue of job ids the user selected from Ready
+ * Focused Apply run: an ordered queue of job ids the user selected from Filtered
  * (or started from Home). Lives in sessionStorage so a refresh mid-run can
  * resume; cleared when the run ends or the user leaves Apply without a queue.
  */
 
-const STORAGE_KEY = "project-x:apply-run";
+const STORAGE_KEY = "herald:apply-run";
+const LEGACY_STORAGE_KEY = "project-x:apply-run";
 
 export type ApplyRun = {
   /** Ordered job ids in this run. */
@@ -56,9 +57,11 @@ export function saveApplyRun(run: ApplyRun | null): void {
   try {
     if (!run || run.jobIds.length === 0) {
       sessionStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(LEGACY_STORAGE_KEY);
       return;
     }
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(run));
+    sessionStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     /* private mode / quota — run still works in-memory via App state */
   }
@@ -66,10 +69,17 @@ export function saveApplyRun(run: ApplyRun | null): void {
 
 export function loadApplyRun(): ApplyRun | null {
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const raw =
+      sessionStorage.getItem(STORAGE_KEY) ||
+      sessionStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
-    return isValidRun(parsed) ? parsed : null;
+    if (!isValidRun(parsed)) return null;
+    if (!sessionStorage.getItem(STORAGE_KEY)) {
+      sessionStorage.setItem(STORAGE_KEY, raw);
+      sessionStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+    return parsed;
   } catch {
     return null;
   }

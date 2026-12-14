@@ -160,7 +160,7 @@ export function waitForCommandResult(id, waitMs = DEFAULT_WAIT_MS) {
     cmd.done = true;
     cmd.ok = false;
     cmd.error =
-      "Project X UI is not connected. Open the app so it can sync context and run commands.";
+      "Herald UI is not connected. Open the app so it can sync context and run commands.";
     return Promise.resolve(publicCommand(cmd));
   }
 
@@ -172,7 +172,7 @@ export function waitForCommandResult(id, waitMs = DEFAULT_WAIT_MS) {
       if (cmd.done) return;
       cmd.done = true;
       cmd.ok = false;
-      cmd.error = `Timed out waiting for UI to run "${cmd.name}" (${ms}ms). Is Project X open?`;
+      cmd.error = `Timed out waiting for UI to run "${cmd.name}" (${ms}ms). Is Herald open?`;
       cmd.resolve = undefined;
       resolve(publicCommand(cmd));
     }, ms);

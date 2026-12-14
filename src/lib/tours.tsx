@@ -30,7 +30,7 @@ export const TOURS: TourDef[] = [
     steps: [
       {
         popover: {
-          title: "Welcome to Project X",
+          title: "Welcome to Herald",
           description:
             "Everything here lives on your machine. This quick tour shows you around. You can leave any time with Esc.",
         },

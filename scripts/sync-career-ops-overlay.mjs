@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Copy Project X overlay files onto the pinned career-ops checkout (codeRoot).
+ * Copy Herald overlay files onto the pinned career-ops checkout (codeRoot).
  *
  * Overlay lives in vendor/career-ops-overlay/ and is the source of truth for:
  *   - modes/px-fit.md (PX-only slim fit mode)
@@ -69,21 +69,21 @@ for (const rel of OVERLAY_FILES) {
 }
 
 const pinSrc = join(appRoot, "vendor", "CAREER_OPS_PINNED_COMMIT.txt");
-const pinDest = join(code, "PROJECT_X_PINNED_COMMIT.txt");
+const pinDest = join(code, "HERALD_PINNED_COMMIT.txt");
 if (existsSync(pinSrc) && !dryRun) {
   await copyFile(pinSrc, pinDest);
-  copied.push("PROJECT_X_PINNED_COMMIT.txt");
+  copied.push("HERALD_PINNED_COMMIT.txt");
 }
 
-const readme = `# Project X overlay (generated)
+const readme = `# Herald overlay (generated)
 
 These files were copied from \`vendor/career-ops-overlay\` by
 \`npm run sync:career-ops\`. Do not edit them here — edit the overlay and re-sync.
 
-Pinned commit: see PROJECT_X_PINNED_COMMIT.txt / vendor/CAREER_OPS_PINNED_COMMIT.txt
+Pinned commit: see HERALD_PINNED_COMMIT.txt / vendor/CAREER_OPS_PINNED_COMMIT.txt
 `;
 if (!dryRun) {
-  await writeFile(join(code, "README.PROJECT_X.md"), readme, "utf8");
+  await writeFile(join(code, "README.HERALD.md"), readme, "utf8");
 }
 
 console.log(

@@ -1,12 +1,12 @@
 /**
- * Obscura CDP session manager for Project X.
+ * Obscura CDP session manager for Herald.
  *
  * Starts `obscura serve --stealth` (anonymous: no --storage-dir), connects
  * puppeteer-core over CDP, and opens a fresh BrowserContext per page so
  * cookies/localStorage never persist across checks. Reusable later for apply.
  *
  * Requires a render+stealth Obscura build that supports `serve`. Point
- * PROJECT_X_OBSCURA_BIN (or CAREER_OPS_OBSCURA_BIN) at that binary.
+ * HERALD_OBSCURA_BIN, PROJECT_X_OBSCURA_BIN, or CAREER_OPS_OBSCURA_BIN at that binary.
  */
 
 import { spawn } from "node:child_process";
@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { workspaceRoot } from "./paths.mjs";
+import { envFirst, workspaceRoot } from "./paths.mjs";
 
 /** @typedef {import('puppeteer-core').Browser} Browser */
 /** @typedef {import('puppeteer-core').Page} Page */
@@ -32,9 +32,12 @@ import { workspaceRoot } from "./paths.mjs";
 let activeSession = null;
 
 export function resolveObscuraBin() {
-  const fromEnv =
-    process.env.PROJECT_X_OBSCURA_BIN || process.env.CAREER_OPS_OBSCURA_BIN;
-  if (fromEnv?.trim()) return resolve(fromEnv.trim());
+  const fromEnv = envFirst(
+    "HERALD_OBSCURA_BIN",
+    "PROJECT_X_OBSCURA_BIN",
+    "CAREER_OPS_OBSCURA_BIN",
+  );
+  if (fromEnv) return resolve(fromEnv);
   return resolve(
     workspaceRoot,
     "career-ops-tools",
@@ -46,7 +49,7 @@ export function resolveObscuraBin() {
 async function assertExecutable(bin) {
   if (!existsSync(bin)) {
     throw new Error(
-      `Obscura binary not found at ${bin}. Set PROJECT_X_OBSCURA_BIN to a render+stealth Obscura build that supports \`serve\`.`,
+      `Obscura binary not found at ${bin}. Set HERALD_OBSCURA_BIN to a render+stealth Obscura build that supports \`serve\`.`,
     );
   }
   try {
@@ -128,7 +131,7 @@ async function waitForReadyFile(readyFile, child, timeoutMs = 30_000) {
     await delay(100);
   }
   throw new Error(
-    `Timed out waiting for Obscura CDP ready file (${readyFile}). Confirm PROJECT_X_OBSCURA_BIN points at a render+stealth build.`,
+    `Timed out waiting for Obscura CDP ready file (${readyFile}). Confirm HERALD_OBSCURA_BIN points at a render+stealth build.`,
   );
 }
 
@@ -144,7 +147,7 @@ export async function startSession(opts = {}) {
   const bin = resolveObscuraBin();
   await assertExecutable(bin);
 
-  const scratch = await mkdtemp(join(tmpdir(), "project-x-obscura-"));
+  const scratch = await mkdtemp(join(tmpdir(), "herald-obscura-"));
   const readyFile = join(scratch, "ready");
   const port = await freePort();
   const stealth = opts.stealth !== false;
@@ -163,7 +166,7 @@ export async function startSession(opts = {}) {
   );
 
   opts.onLog?.(
-    `[project-x] starting Obscura CDP serve (anonymous/stealth) on 127.0.0.1:${port}`,
+    `[herald] starting Obscura CDP serve (anonymous/stealth) on 127.0.0.1:${port}`,
   );
 
   const child = spawn(bin, args, {
@@ -219,7 +222,7 @@ export async function startSession(opts = {}) {
   }
 
   activeSession = { child, browser, wsEndpoint, readyFile, scratch };
-  opts.onLog?.(`[project-x] Obscura CDP connected (${wsEndpoint})`);
+  opts.onLog?.(`[herald] Obscura CDP connected (${wsEndpoint})`);
   return activeSession;
 }
 

@@ -1,6 +1,6 @@
 /**
  * Storage usage, targeted clean-ups and resets for the Settings > Storage and
- * Settings > Data pages. Only files Project X itself creates are ever touched.
+ * Settings > Data pages. Only files Herald itself creates are ever touched.
  */
 
 import { existsSync } from "node:fs";
@@ -212,7 +212,7 @@ export async function writeExportFile(payload) {
   const dir = join(dataRoot(), "exports");
   await mkdir(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const path = join(dir, `project-x-export-${stamp}.json`);
+  const path = join(dir, `herald-export-${stamp}.json`);
   const text = JSON.stringify(payload, null, 2);
   await writeFile(path, text);
   return { path, bytes: Buffer.byteLength(text) };

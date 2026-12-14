@@ -80,9 +80,9 @@ const PARKED_RE = /⏸\s+parked\s+(\S+?)(?:\/(\S+))?:\s*(.+)$/i;
 const STOPPED_RE = /⛔\s+(?:stopped\s+(\S+?)(?:\/(\S+))?:\s*(.+)|(.+))$/i;
 const SUMMARY_MARKER = "::career-ops:scan-summary::";
 const LIVENESS_START_RE =
-  /\[project-x\]\s+Verifying liveness of\s+(\d+)\s+match/i;
+  /\[(?:herald|project-x)\]\s+Verifying liveness of\s+(\d+)\s+match/i;
 const LIVENESS_DONE_RE =
-  /\[project-x\]\s+Obscura liveness:\s+(\d+)\/(\d+)\s+passed/i;
+  /\[(?:herald|project-x)\]\s+Obscura liveness:\s+(\d+)\/(\d+)\s+passed/i;
 
 const PORTALS_HEADER_RE =
   /^Scanning\s+(.+?)\s+via providers$/i;
@@ -1078,7 +1078,7 @@ function detectKind(logs: LogLine[]): ScanKind | null {
 }
 
 /**
- * Parse progress for any Project X scan type. Prefer scanType when known;
+ * Parse progress for any Herald scan type. Prefer scanType when known;
  * otherwise auto-detect from log fingerprints.
  */
 export function parseScanProgress(

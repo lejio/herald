@@ -1,6 +1,6 @@
 /**
  * What a headless worker needs — CLI-agnostic capability records.
- * Ported from career-ops-ref/web/src/lib/worker-capabilities.mjs for Project X.
+ * Ported from career-ops-ref/web/src/lib/worker-capabilities.mjs for Herald.
  */
 
 /** @typedef {false|"search"|"fetch"} WebAccess */
@@ -13,7 +13,7 @@ export const CAPS = Object.freeze({
   workspaceWrite: Object.freeze({ writes: true, network: "fetch" }),
 });
 
-/** Worker kinds Project X dispatches. */
+/** Worker kinds Herald dispatches. */
 export const KNOWN_KINDS = Object.freeze([
   "evaluate",
   "pdf",

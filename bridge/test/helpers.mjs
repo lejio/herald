@@ -4,16 +4,18 @@ import { join } from "node:path";
 import { resetDatabaseForTests } from "../db.mjs";
 
 /**
- * Point PROJECT_X_DATA / PROJECT_X_DB at a fresh temp dir and reset the DB singleton.
+ * Point HERALD_DATA / HERALD_DB at a fresh temp dir and reset the DB singleton.
  * @returns {Promise<{ dataRoot: string, dbPath: string, cleanup: () => Promise<void> }>}
  */
 export async function withTempDataRoot() {
   resetDatabaseForTests();
-  const dataRoot = await mkdtemp(join(tmpdir(), "project-x-test-"));
-  const dbFile = join(dataRoot, "project-x.sqlite");
-  process.env.PROJECT_X_DATA = dataRoot;
+  const dataRoot = await mkdtemp(join(tmpdir(), "herald-test-"));
+  const dbFile = join(dataRoot, "herald.sqlite");
+  process.env.HERALD_DATA = dataRoot;
   process.env.CAREER_OPS_ROOT = dataRoot;
-  process.env.PROJECT_X_DB = dbFile;
+  process.env.HERALD_DB = dbFile;
+  delete process.env.PROJECT_X_DATA;
+  delete process.env.PROJECT_X_DB;
   delete process.env.CAREER_OPS_PORTALS;
   delete process.env.CAREER_OPS_PIPELINE;
 

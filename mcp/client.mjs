@@ -1,11 +1,15 @@
 /**
- * Thin HTTP/SSE client for the Project X bridge (127.0.0.1:1470).
+ * Thin HTTP/SSE client for the Herald bridge (127.0.0.1:1470).
  */
 
 const DEFAULT_BASE = "http://127.0.0.1:1470";
 
 export function bridgeBase() {
-  return (process.env.PROJECT_X_BRIDGE_URL || DEFAULT_BASE).replace(/\/$/, "");
+  return (
+    process.env.HERALD_BRIDGE_URL ||
+    process.env.PROJECT_X_BRIDGE_URL ||
+    DEFAULT_BASE
+  ).replace(/\/$/, "");
 }
 
 export class BridgeError extends Error {

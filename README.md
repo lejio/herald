@@ -1,10 +1,12 @@
-# Project X
+# Herald
 
 Local desktop/web UI for **portals**, **job scanning**, and an **inbox** of found jobs.
 
-v1 wraps the upstream Career Ops scanner as a **git submodule** at [`vendor/career-ops`](vendor/career-ops) (pin in [`vendor/CAREER_OPS_PINNED_COMMIT.txt`](vendor/CAREER_OPS_PINNED_COMMIT.txt)). PX-specific modes/patches live in [`vendor/career-ops-overlay`](vendor/career-ops-overlay). Your customized `career-ops` / Compass installs are left alone. Details: [docs/CAREER_OPS.md](docs/CAREER_OPS.md).
+v1 wraps the upstream Career Ops scanner as a **git submodule** at [`vendor/career-ops`](vendor/career-ops) (pin in [`vendor/CAREER_OPS_PINNED_COMMIT.txt`](vendor/CAREER_OPS_PINNED_COMMIT.txt)). Herald-specific modes/patches live in [`vendor/career-ops-overlay`](vendor/career-ops-overlay). Your customized `career-ops` / Compass installs are left alone. Details: [docs/CAREER_OPS.md](docs/CAREER_OPS.md).
 
-Data lives in [`../project-x-data`](../project-x-data). **SQLite** (`project-x.sqlite`) is the source of truth for portals, filters, inbox, and scan history. The bridge still exports `portals.yml` / `data/pipeline.md` / TSV files so the upstream Career Ops scanner can read and write them, then syncs results back into SQLite.
+**Data:** fresh installs use `~/Library/Application Support/Herald` (`herald.sqlite`). Dev checkouts use sibling [`../herald-data`](../herald-data) (auto-migrated from `../project-x-data` when present). Override with `HERALD_DATA` / `PROJECT_X_DATA` / `CAREER_OPS_ROOT`. The bridge still exports `portals.yml` / `data/pipeline.md` / TSV files for the Career Ops scanner.
+
+Personal macOS DMG instructions: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Requirements
 
@@ -15,7 +17,7 @@ Data lives in [`../project-x-data`](../project-x-data). **SQLite** (`project-x.s
 ## Quick start (browser — hot reload)
 
 ```bash
-cd project-x
+cd project-x   # checkout folder name; parent Workspace/Project X left as-is
 git submodule update --init --depth 1 vendor/career-ops
 npm install
 npm run setup:career-ops   # pin checkout + npm install in submodule + overlay sync
@@ -30,7 +32,7 @@ Open http://localhost:1420. React/CSS edits hot-reload immediately. Bridge/API e
 npm run import:portals
 ```
 
-This loads `vendor/career-ops/templates/portals.example.yml` (~205 companies + 32 boards), overlays title/location/salary/`max_posting_age_days` from `career-ops-data/portals.yml`, backs up the current file, and writes `project-x-data/portals.yml`. You can also use **Sources → Career pages → Import seed** in the UI (or the starter-list step in onboarding).
+This loads `vendor/career-ops/templates/portals.example.yml` (~205 companies + 32 boards), overlays title/location/salary/`max_posting_age_days` from `career-ops-data/portals.yml`, backs up the current file, and writes `herald-data/portals.yml`. You can also use **Sources → Career pages → Import seed** in the UI (or the starter-list step in onboarding).
 
 ## Tauri desktop
 
@@ -47,7 +49,7 @@ source "$HOME/.cargo/env"
 # or add that line to ~/.zshrc
 ```
 
-Packaged builds can spawn the bridge with `PROJECT_X_SPAWN_BRIDGE=1` (requires `node` on PATH).
+Packaged release builds spawn the bridge by default (requires `node` on PATH). Override with `HERALD_SPAWN_BRIDGE=1` / `PROJECT_X_SPAWN_BRIDGE=1`. Build a DMG with `npm run dist` (see [docs/INSTALL.md](docs/INSTALL.md)).
 
 ## Updates (stub)
 
@@ -64,21 +66,22 @@ App updates are separate from bumping the career-ops submodule pin (see [docs/CA
 | Variable | Default | Purpose |
 |---|---|---|
 | `CAREER_OPS_CODE_ROOT` | `vendor/career-ops` (fallback `../career-ops-ref`) | Scanner checkout |
-| `CAREER_OPS_ROOT` / `PROJECT_X_DATA` | `../project-x-data` | User data |
-| `PROJECT_X_DB` | `$DATA/project-x.sqlite` | SQLite database |
-| `PROJECT_X_BRIDGE_PORT` | `1470` | Bridge HTTP port |
-| `PROJECT_X_BRIDGE_URL` | `http://127.0.0.1:1470` | Base URL used by the MCP server (`npm run mcp`) |
-| `PROJECT_X_OBSCURA_BIN` | `../career-ops-tools/obscura-v0.2.6/obscura` (or `CAREER_OPS_OBSCURA_BIN`) | Obscura binary for reverse-ATS **Liveness**, inbox **Verify** and Apply mode's hidden browser (not used by the desktop app's embedded browser) |
+| `CAREER_OPS_ROOT` / `HERALD_DATA` / `PROJECT_X_DATA` | Application Support/Herald (or sibling `../herald-data`) | User data |
+| `HERALD_DB` / `PROJECT_X_DB` | `$DATA/herald.sqlite` | SQLite database |
+| `HERALD_BRIDGE_PORT` / `PROJECT_X_BRIDGE_PORT` | `1470` | Bridge HTTP port |
+| `HERALD_BRIDGE_URL` / `PROJECT_X_BRIDGE_URL` | `http://127.0.0.1:1470` | Base URL used by the MCP server (`npm run mcp`) |
+| `HERALD_OBSCURA_BIN` / `PROJECT_X_OBSCURA_BIN` | `../career-ops-tools/obscura-v0.2.6/obscura` (or `CAREER_OPS_OBSCURA_BIN`) | Obscura binary for reverse-ATS **Liveness**, inbox **Verify** and Apply mode's hidden browser (not used by the desktop app's embedded browser) |
+| `HERALD_BROWSER_BIN` / `PROJECT_X_BROWSER_BIN` | auto-detect Chrome/etc. | Visible Apply browser |
 
 ### Obscura CDP liveness (reverse ATS)
 
 Find jobs → **Reverse ATS discovery** can verify matches with Obscura instead of Playwright:
 
 1. Install a **render + stealth** Obscura build that supports `obscura serve` (the no-render archive used for fetch-only extraction is not enough for CDP).
-2. Point `PROJECT_X_OBSCURA_BIN` at that binary (and keep `obscura-worker` beside it).
+2. Point `HERALD_OBSCURA_BIN` (or `PROJECT_X_OBSCURA_BIN`) at that binary (and keep `obscura-worker` beside it).
 3. Enable **Liveness (Obscura)** on the Find jobs form.
 
-Project X starts `obscura serve --stealth` on a loopback port (anonymous: no `--storage-dir`), connects via `puppeteer-core`, and checks each match in a fresh browser context before writing the inbox.
+Herald starts `obscura serve --stealth` on a loopback port (anonymous: no `--storage-dir`), connects via `puppeteer-core`, and checks each match in a fresh browser context before writing the inbox.
 
 ## Using the app
 
@@ -121,30 +124,30 @@ Coming from career-ops? `node scripts/import-career-ops-cv.mjs [path/to/cv.md] [
 
 ### MCP (Cursor chat)
 
-Project X exposes a **Model Context Protocol** server so Cursor (or any MCP host) can read and drive the app from chat: pipeline jobs, scans, schedules, sources, profile/CVs, apply fields, and the page you are on.
+Herald exposes a **Model Context Protocol** server so Cursor (or any MCP host) can read and drive the app from chat: pipeline jobs, scans, schedules, sources, profile/CVs, apply fields, and the page you are on.
 
 **Prerequisites**
 
 1. Bridge running (`npm start` or `npm run bridge`) on `127.0.0.1:1470`
-2. For **live page / navigate / apply field** tools: the Project X UI open (it heartbeats context to the bridge and runs UI commands)
+2. For **live page / navigate / apply field** tools: the Herald UI open (it heartbeats context to the bridge and runs UI commands)
 
 **Cursor config** (`~/.cursor/mcp.json` or project MCP settings):
 
 ```json
 {
   "mcpServers": {
-    "project-x": {
+    "herald": {
       "command": "node",
       "args": ["/ABS/PATH/TO/project-x/mcp/server.mjs"],
       "env": {
-        "PROJECT_X_BRIDGE_URL": "http://127.0.0.1:1470"
+        "HERALD_BRIDGE_URL": "http://127.0.0.1:1470"
       }
     }
   }
 }
 ```
 
-Or run `npm run mcp` from the repo (same entrypoint). Optional env: `PROJECT_X_BRIDGE_URL` (default `http://127.0.0.1:1470`).
+Or run `npm run mcp` from the repo (same entrypoint). Optional env: `HERALD_BRIDGE_URL` / `PROJECT_X_BRIDGE_URL` (default `http://127.0.0.1:1470`).
 
 **Useful tools**
 
@@ -158,13 +161,13 @@ Or run `npm run mcp` from the repo (same entrypoint). Optional env: `PROJECT_X_B
 - Destructive ops (`reset_data`, `clear_storage`, `clear_inbox`, …) require `confirm: true`
 - Job status values: `inbox` | `applied` | `interview` | `rejected` | `accepted` | `skip` (alias `skipped`)
 
-Resources: `project-x://context`, `project-x://health`, `project-x://scan/active`.
+Resources: `herald://context`, `herald://health`, `herald://scan/active`.
 
 Smoke test: `node mcp/smoke-test.mjs` (add `--live` when the bridge is up).
 
 ### Assistant
 
-A floating sparkle button (bottom-right, or <kbd>⌘J</kbd>) opens an AI chat that is wired into the whole app. It needs the **ChatGPT API** provider and a key in **Settings → AI** (the Codex CLI can't be used for chat). The key stays on the bridge.
+A floating sparkle button (bottom-right, or <kbd>⌘J</kbd>) opens an AI chat that is wired into the whole app. It needs the **ChatGPT API** and a key in **Settings → AI**. The key stays on the bridge.
 
 - **Navigate**: "take me to my applied jobs", "open my CVs", "go to AI settings". It can only reach real pages (checked against the router).
 - **Answer questions**: about the app, your profile, your CVs (text is extracted from PDF, DOCX, RTF and text files and cached beside the CV) and your jobs (including cached job descriptions).
@@ -186,8 +189,8 @@ The rail walks you through the form one field at a time (with **Prev / Next**), 
 
 How the page is shown depends on where you run the app:
 
-- **Desktop app (Tauri, macOS): embedded browser.** The application page opens in a native webview *inside* the Project X window (WKWebView) on the left of Apply mode. Click, sign in or solve a CAPTCHA directly in it; ATS logins persist between sessions (macOS 14+). Needs no Chrome and no Obscura. Because a native webview always paints above HTML, overlays (dialogs, menus, guided tours) temporarily hide it.
-- **Plain browser dev mode (`npm run dev:app`): bridge browser.** A real Chrome window placed beside the app (or the hidden Obscura browser) driven over CDP by the Node bridge. Use the checkbox on the left to switch to hidden Obscura (also the fallback if no Chrome-compatible browser is found). Chrome, Brave, Chromium, Edge or Arc is auto-detected; set `PROJECT_X_BROWSER_BIN` to choose one. The window uses a dedicated profile under the data root (`apply-browser-profile`).
+- **Desktop app (Tauri, macOS): embedded browser.** The application page opens in a native webview *inside* the Herald window (WKWebView) on the left of Apply mode. Click, sign in or solve a CAPTCHA directly in it; ATS logins persist between sessions (macOS 14+). Needs no Chrome and no Obscura. Because a native webview always paints above HTML, overlays (dialogs, menus, guided tours) temporarily hide it.
+- **Plain browser dev mode (`npm run dev:app`): bridge browser.** A real Chrome window placed beside the app (or the hidden Obscura browser) driven over CDP by the Node bridge. Use the checkbox on the left to switch to hidden Obscura (also the fallback if no Chrome-compatible browser is found). Chrome, Brave, Chromium, Edge or Arc is auto-detected; set `HERALD_BROWSER_BIN` to choose one. The window uses a dedicated profile under the data root (`apply-browser-profile`).
 
 Both modes share the same flow:
 

@@ -7,19 +7,19 @@ function textResource(uri, name, description, read) {
 export function registerResources(server) {
   const resources = [
     textResource(
-      "project-x://context",
+      "herald://context",
       "UI context",
       "Live page route, apply fields/focus, and connection status",
       async () => bridgeFetch("/api/ui/context"),
     ),
     textResource(
-      "project-x://health",
+      "herald://health",
       "Bridge health",
       "Bridge health, paths, and active scan",
       async () => bridgeFetch("/api/health"),
     ),
     textResource(
-      "project-x://scan/active",
+      "herald://scan/active",
       "Active scan",
       "Currently running scan session",
       async () => bridgeFetch("/api/scan/active"),

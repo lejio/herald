@@ -87,7 +87,7 @@ export const STATUS_STYLES: Record<
   ready: {
     dot: "bg-status-ready",
     badge: "bg-status-ready/12 text-status-ready",
-    label: "Ready",
+    label: "Filtered",
   },
   applied: {
     dot: "bg-status-applied",

@@ -38,7 +38,7 @@ export default defineConfig(() => ({
     },
     proxy: {
       "/api": {
-        target: `http://127.0.0.1:${process.env.PROJECT_X_BRIDGE_PORT || 1470}`,
+        target: `http://127.0.0.1:${process.env.HERALD_BRIDGE_PORT || process.env.PROJECT_X_BRIDGE_PORT || 1470}`,
         changeOrigin: true,
       },
     },

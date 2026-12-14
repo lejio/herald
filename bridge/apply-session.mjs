@@ -1,5 +1,5 @@
 /**
- * Apply sessions for Project X.
+ * Apply sessions for Herald.
  *
  * Opens a job's application URL in an anonymous Obscura CDP page, finds the
  * application form, and lets the UI fill it field by field. Nothing is ever

@@ -174,7 +174,7 @@ function numOr(value, fallback = 0) {
 
 /**
  * Build a history payload from the in-memory session + scanner receipt.
- * Reverse ATS does not write data/scan-runs.tsv, so Project X owns this row.
+ * Reverse ATS does not write data/scan-runs.tsv, so Herald owns this row.
  * @param {NonNullable<typeof scanSession>} session
  * @param {{ receipt?: Record<string, unknown> | null, exitCode?: number | null, timestampsBefore?: Set<string> }} [opts]
  */
@@ -225,7 +225,7 @@ function buildScanRunPayload(session, opts = {}) {
     error: session.error || null,
     receipt,
     logs: session.logs || [],
-    source: "project-x",
+    source: "herald",
   };
 }
 
@@ -417,7 +417,7 @@ export async function runScan(opts = {}) {
 
   const wantWrite = !opts.dryRun;
   const useObscuraLiveness = scanType === "ats-full" && Boolean(opts.liveness);
-  // Liveness always dry-runs the scanner, then Project X writes survivors.
+  // Liveness always dry-runs the scanner, then Herald writes survivors.
   const scannerDryRun = Boolean(opts.dryRun) || useObscuraLiveness;
   // Commit findings to inbox as they stream when the scanner itself will write.
   const commitOffersLive = wantWrite && !scannerDryRun;
@@ -464,7 +464,7 @@ export async function runScan(opts = {}) {
     if (opts.shuffle) args.push("--shuffle");
     const seeds = normalizeSeeds(opts.seeds);
     if (seeds.length) args.push("--seeds", seeds.join(","));
-    // Never pass career-ops --liveness (Playwright); Project X owns Obscura.
+    // Never pass career-ops --liveness (Playwright); Herald owns Obscura.
   }
 
   const session = beginScanSession(scanType);
@@ -663,18 +663,18 @@ export async function runScan(opts = {}) {
 
         emitLine(
           "stderr",
-          `[project-x] Wrote ${toWrite.length} live offer(s) after Obscura liveness`,
+          `[herald] Wrote ${toWrite.length} live offer(s) after Obscura liveness`,
         );
       } else if (wantWrite) {
         emitLine(
           "stderr",
-          "[project-x] No live offers left after Obscura liveness — nothing written",
+          "[herald] No live offers left after Obscura liveness — nothing written",
         );
       }
     } catch (err) {
       emitLine(
         "stderr",
-        `[project-x] Obscura liveness failed: ${err?.message || err}`,
+        `[herald] Obscura liveness failed: ${err?.message || err}`,
       );
       // Surface as non-zero so the UI flags the run.
       if (result.exitCode === 0) result.exitCode = 1;
@@ -735,7 +735,7 @@ export async function runScan(opts = {}) {
   } catch (err) {
     emitLine(
       "stderr",
-      `[project-x] failed to sync scanner files into SQLite: ${err?.message || err}`,
+      `[herald] failed to sync scanner files into SQLite: ${err?.message || err}`,
     );
   }
 
@@ -756,7 +756,7 @@ export async function runScan(opts = {}) {
       exitCode: result.exitCode,
       timestampsBefore,
     });
-    emitLine("stderr", `[project-x] Recorded scan run #${runId} in history`);
+    emitLine("stderr", `[herald] Recorded scan run #${runId} in history`);
     try {
       const offers = scanSession?.offers || [];
       const found = offers.length;
@@ -775,7 +775,7 @@ export async function runScan(opts = {}) {
   } catch (err) {
     emitLine(
       "stderr",
-      `[project-x] failed to record scan history: ${err?.message || err}`,
+      `[herald] failed to record scan history: ${err?.message || err}`,
     );
   }
 

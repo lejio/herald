@@ -1,4 +1,4 @@
-# Project X career-ops overlay
+# Herald career-ops overlay
 
 Source of truth for PX-specific files applied onto the pinned `vendor/career-ops` submodule.
 

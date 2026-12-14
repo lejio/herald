@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * OS scheduler entrypoint: run due Project X scan schedules.
+ * OS scheduler entrypoint: run due Herald scan schedules.
  * Install via launchd/cron pointing at: node scripts/run-due-schedules.mjs
  */
 import { ensureDataLayout } from "../bridge/paths.mjs";

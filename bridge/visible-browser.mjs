@@ -3,10 +3,10 @@
  *
  * Obscura is headless, so to let the user see and use the real application
  * page this launches an installed Chromium-based browser over CDP
- * (puppeteer-core) in a normal window, positioned beside the Project X window.
+ * (puppeteer-core) in a normal window, positioned beside the Herald window.
  * The same field scan / fill / submit logic in apply-session.mjs drives it.
  *
- * Override the binary with PROJECT_X_BROWSER_BIN. By default a dedicated
+ * Override the binary with HERALD_BROWSER_BIN or PROJECT_X_BROWSER_BIN. By default a dedicated
  * profile under the data root is used (so ATS logins persist); if that profile
  * is locked a throwaway profile is used instead.
  */
@@ -32,7 +32,7 @@ const CANDIDATES = [
 
 /** @returns {string | null} */
 export function findBrowserBin(env = process.env, exists = existsSync) {
-  const fromEnv = env.PROJECT_X_BROWSER_BIN?.trim();
+  const fromEnv = (env.HERALD_BROWSER_BIN || env.PROJECT_X_BROWSER_BIN)?.trim();
   if (fromEnv) return exists(fromEnv) ? fromEnv : null;
   for (const c of CANDIDATES) if (exists(c)) return c;
   // Playwright's bundled Chromium, if present.
@@ -110,7 +110,7 @@ export async function launchVisiblePage(opts = {}) {
   const bin = opts.bin !== undefined ? opts.bin : findBrowserBin();
   if (!bin) {
     const err = new Error(
-      "No Chrome-compatible browser found. Install Google Chrome or set PROJECT_X_BROWSER_BIN.",
+      "No Chrome-compatible browser found. Install Google Chrome or set HERALD_BROWSER_BIN.",
     );
     /** @type {any} */ (err).code = "NO_BROWSER";
     throw err;
@@ -157,7 +157,7 @@ export async function launchVisiblePage(opts = {}) {
     });
   } catch {
     // Profile locked (another window still open) or unusable: use a throwaway one.
-    scratch = await mkdtemp(join(tmpdir(), "project-x-apply-"));
+    scratch = await mkdtemp(join(tmpdir(), "herald-apply-"));
     try {
       // Scratch profiles are always fresh — place beside the app.
       browser = await launch({

@@ -46,7 +46,10 @@ function getAiSettings() {
     }
   }
   return {
-    provider: process.env.PROJECT_X_AI_PROVIDER || "chatgpt",
+    provider:
+      process.env.HERALD_AI_PROVIDER ||
+      process.env.PROJECT_X_AI_PROVIDER ||
+      "chatgpt",
     apiKey: process.env.OPENAI_API_KEY || "",
     baseUrl: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
     model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
@@ -59,8 +62,11 @@ export function getEvaluateSettings() {
 
 export function setEvaluateSettings(input = {}) {
   const current = getAiSettings();
+  // Product UI is ChatGPT-only for now; coerce legacy "codex" on save.
+  let provider = input.provider || current.provider || "chatgpt";
+  if (provider === "codex") provider = "chatgpt";
   const next = {
-    provider: input.provider || current.provider || "chatgpt",
+    provider,
     apiKey: input.apiKey !== undefined ? input.apiKey : current.apiKey,
     baseUrl: input.baseUrl || current.baseUrl,
     model: input.model || current.model,
@@ -100,7 +106,7 @@ function spawnLogged(cmd, args, { cwd, env, onLine }) {
   });
 }
 
-/** Slim Project X fit mode — self-contained, no full oferta/_shared A–H. */
+/** Slim Herald fit mode — self-contained, no full oferta/_shared A–H. */
 export const PX_FIT_MODE_FILE = "modes/px-fit.md";
 const PX_FIT_MAX_TOKENS = "4096";
 
@@ -297,7 +303,7 @@ export async function buildCodexEvalPrompt({
   }
   const parts = [];
   parts.push(
-    "You are Project X's slim job-fit evaluator, HEADLESS, on the user's own machine.",
+    "You are Herald's slim job-fit evaluator, HEADLESS, on the user's own machine.",
   );
   parts.push(
     "Follow modes/px-fit.md exactly. Do NOT invent interview plans, company research, or legitimacy essays. Do NOT use modes/oferta.md or the full career-ops A–H report.",
@@ -381,7 +387,7 @@ async function runChatGptEval({
   await mkdir(jdDir, { recursive: true });
   const prefix = buildUntrustedJdPrefix({ job, parsedYears, facts });
   const fileBody = prefix ? `${prefix}\n\n${jdText}` : jdText;
-  const jdFile = join(jdDir, `project-x-${Date.now()}.txt`);
+  const jdFile = join(jdDir, `herald-${Date.now()}.txt`);
   await writeFile(jdFile, fileBody, "utf8");
 
   const args = [

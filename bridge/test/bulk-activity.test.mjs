@@ -93,25 +93,25 @@ describe("bulk triage / evaluate / status activity", () => {
     assert.ok(db.ACTIVITY_KINDS.includes("bulk_status"));
   });
 
-  it("triage moves PASS/FAIL, logs triage_run, and clears running progress", async () => {
+  it("triage skips FAIL, leaves PASS in inbox, logs triage_run, and clears running progress", async () => {
     const lines = [];
     const result = await triage.triageInbox({
       apply: true,
       onLine: (_stream, line) => lines.push(line),
     });
 
-    assert.equal(result.movedEvaluate, 1);
+    assert.equal(result.movedEvaluate, 0);
     assert.equal(result.movedSkip, 2);
-    assert.equal(result.left ?? 0, 0);
+    assert.equal(result.left ?? 0, 1);
     assert.equal(triage.getTriageProgress(), null);
     assert.equal(
       running.listRunningActivities().some((r) => r.kind === "triage_run"),
       false,
     );
 
-    const evaluateJobs = db.listInboxJobs({ status: "evaluate" });
-    assert.equal(evaluateJobs.length, 1);
-    assert.equal(evaluateJobs[0].role, "Software Engineer");
+    const inboxJobs = db.listInboxJobs({ status: "inbox" });
+    assert.ok(inboxJobs.some((j) => j.role === "Software Engineer"));
+    assert.equal(db.listInboxJobs({ status: "evaluate" }).length, 0);
 
     const skipped = db.listInboxJobs({ status: "skip" });
     assert.equal(skipped.length, 2);
@@ -121,10 +121,10 @@ describe("bulk triage / evaluate / status activity", () => {
     const { entries } = db.listActivity({ kind: "triage_run" });
     assert.equal(entries.length, 1);
     assert.match(entries[0].message, /Triaged 3/);
-    assert.match(entries[0].message, /evaluate/);
+    assert.match(entries[0].message, /left in inbox/);
     assert.match(entries[0].message, /skip/);
     assert.ok(lines.some((l) => /Software Engineer/.test(l)));
-    assert.ok(lines.some((l) => / → evaluate| → skip| → leave/.test(l)));
+    assert.ok(lines.some((l) => / → skip| → leave/.test(l)));
   });
 
   it("triage skips jobs from blacklisted companies", async () => {

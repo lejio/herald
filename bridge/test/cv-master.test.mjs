@@ -19,15 +19,15 @@ let root;
 let prev;
 
 beforeEach(async () => {
-  prev = process.env.PROJECT_X_DATA;
+  prev = process.env.HERALD_DATA;
   root = await mkdtemp(join(tmpdir(), "px-master-"));
-  process.env.PROJECT_X_DATA = root;
+  process.env.HERALD_DATA = root;
   delete process.env.CAREER_OPS_ROOT;
 });
 
 afterEach(async () => {
-  if (prev === undefined) delete process.env.PROJECT_X_DATA;
-  else process.env.PROJECT_X_DATA = prev;
+  if (prev === undefined) delete process.env.HERALD_DATA;
+  else process.env.HERALD_DATA = prev;
   await rm(root, { recursive: true, force: true });
 });
 

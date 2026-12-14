@@ -1,6 +1,6 @@
 # Career Ops dependency
 
-Project X wraps the upstream [career-ops](https://github.com/career-ops-hq/career-ops) scanner as a **whole-package** git submodule. File-level submodules are not used — scans need most of `providers/` + `lib/`.
+Herald wraps the upstream [career-ops](https://github.com/career-ops-hq/career-ops) scanner as a **whole-package** git submodule. File-level submodules are not used — scans need most of `providers/` + `lib/`.
 
 ## Layout
 
@@ -9,7 +9,7 @@ Project X wraps the upstream [career-ops](https://github.com/career-ops-hq/caree
 | `vendor/career-ops` | Git submodule (pinned engine) |
 | `vendor/CAREER_OPS_PINNED_COMMIT.txt` | Recorded pin SHA |
 | `vendor/career-ops-overlay/` | PX patches / `px-fit` mode (source of truth) |
-| `../project-x-data` | User data (SQLite, exported YAML/TSV) |
+| `../herald-data` | User data (SQLite, exported YAML/TSV) |
 | `../career-ops-ref` | Legacy sibling clone — used only if the submodule is missing |
 
 Override the engine path with `CAREER_OPS_CODE_ROOT`.
@@ -37,8 +37,8 @@ npm run sparse:career-ops
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `CAREER_OPS_CODE_ROOT` | `vendor/career-ops` (else `../career-ops-ref`) | Scanner checkout |
-| `CAREER_OPS_ROOT` / `PROJECT_X_DATA` | `../project-x-data` | User data |
-| `PROJECT_X_OBSCURA_BIN` | `../career-ops-tools/.../obscura` | Obscura binary (separate from submodule) |
+| `CAREER_OPS_ROOT` / `HERALD_DATA` / `PROJECT_X_DATA` | `../herald-data` | User data |
+| `HERALD_OBSCURA_BIN` / `PROJECT_X_OBSCURA_BIN` | `../career-ops-tools/.../obscura` | Obscura binary (separate from submodule) |
 
 ## Bump the pin
 
@@ -65,7 +65,7 @@ App auto-update (Tauri) is separate from this pin — see [UPDATER.md](./UPDATER
 
 Edit files under `vendor/career-ops-overlay/`, then `npm run sync:career-ops`. See that folder’s README. Prefer overlay over dirty edits inside the submodule.
 
-After sync, `git status` inside `vendor/career-ops` will show modified/untracked overlay files (`modes/px-fit.md`, `openai-eval.mjs`, …). That is expected — **do not commit them to upstream**. Only the submodule **gitlink** (pin SHA) belongs in the Project X commit. Bridge resolve also prefers the overlay at runtime, so evaluate works even before sync.
+After sync, `git status` inside `vendor/career-ops` will show modified/untracked overlay files (`modes/px-fit.md`, `openai-eval.mjs`, …). That is expected — **do not commit them to upstream**. Only the submodule **gitlink** (pin SHA) belongs in the Herald commit. Bridge resolve also prefers the overlay at runtime, so evaluate works even before sync.
 
 ## Legacy sibling
 

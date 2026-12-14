@@ -57,7 +57,7 @@ function formatDate(d: Date) {
 }
 
 /**
- * Full-screen cover: clock, quote, Focused Apply (Ready queue), and quick links.
+ * Full-screen cover: clock, quote, Focused Apply (Filtered queue), and quick links.
  * Sits above the live page so idle return keeps prior UI state.
  */
 export function HomeCover({
@@ -69,7 +69,7 @@ export function HomeCover({
   onNavigate,
 }: {
   visible: boolean;
-  /** Jobs in Ready — the Focused Apply queue. */
+  /** Jobs in Filtered (ready) — the Focused Apply queue. */
   readyCount: number;
   displayName: string;
   onDismiss: () => void;
@@ -103,7 +103,7 @@ export function HomeCover({
 
   const greeting = displayName
     ? `Welcome back, ${displayName.split(/\s+/)[0]}`
-    : "Project X";
+    : "Herald";
 
   return (
     <AnimatePresence>
@@ -185,7 +185,7 @@ export function HomeCover({
                 ) : (
                   <div className="flex flex-col items-center gap-2">
                     <p className="text-sm text-muted-foreground">
-                      Nothing in Ready yet
+                      Nothing in Filtered yet
                     </p>
                     <Button
                       size="lg"

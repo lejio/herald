@@ -58,7 +58,7 @@ const gitDir = resolveGitDir();
 mkdirSync(join(gitDir, "info"), { recursive: true });
 
 // Non-cone patterns: keep runtime, drop heavy non-scanner trees.
-const patterns = `# Project X sparse-checkout — scanner runtime only (not file-level entrypoints)
+const patterns = `# Herald sparse-checkout — scanner runtime only (not file-level entrypoints)
 /*
 !/tests/
 !/docs/

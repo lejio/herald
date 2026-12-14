@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,7 +8,82 @@ const bridgeDir = dirname(fileURLToPath(import.meta.url));
 export const appRoot = resolve(bridgeDir, "..");
 export const workspaceRoot = resolve(appRoot, "..");
 
-/** Project X patches / modes applied onto the pinned career-ops checkout. */
+/** First non-empty env value among the given keys. */
+export function envFirst(...keys) {
+  for (const key of keys) {
+    const value = process.env[key];
+    if (value != null && String(value).trim()) return String(value).trim();
+  }
+  return undefined;
+}
+
+/** Default OS user-data directory for Herald (fresh installs / packaged). */
+export function defaultApplicationSupportRoot() {
+  const home = homedir();
+  if (process.platform === "darwin") {
+    return join(home, "Library", "Application Support", "Herald");
+  }
+  if (process.platform === "win32") {
+    return join(process.env.APPDATA || join(home, "AppData", "Roaming"), "Herald");
+  }
+  return join(process.env.XDG_DATA_HOME || join(home, ".local", "share"), "Herald");
+}
+
+function siblingHeraldDataRoot() {
+  return join(workspaceRoot, "herald-data");
+}
+
+function legacySiblingDataRoot() {
+  return join(workspaceRoot, "project-x-data");
+}
+
+function dataHasDb(root) {
+  return (
+    existsSync(join(root, "herald.sqlite")) ||
+    existsSync(join(root, "project-x.sqlite"))
+  );
+}
+
+/**
+ * One-time: rename ../project-x-data → ../herald-data when safe.
+ * Returns the herald-data path if it exists (after rename) or null.
+ */
+function migrateLegacySiblingDataRoot() {
+  const next = siblingHeraldDataRoot();
+  const legacy = legacySiblingDataRoot();
+  if (existsSync(next)) return next;
+  if (existsSync(legacy) && dataHasDb(legacy)) {
+    try {
+      renameSync(legacy, next);
+      return next;
+    } catch {
+      // Fall through — still usable via legacy path below.
+      return null;
+    }
+  }
+  return existsSync(next) ? next : null;
+}
+
+/**
+ * One-time: project-x.sqlite → herald.sqlite inside a data root.
+ */
+function migrateLegacyDbFile(root) {
+  const heraldDb = join(root, "herald.sqlite");
+  const legacyDb = join(root, "project-x.sqlite");
+  if (existsSync(heraldDb) || !existsSync(legacyDb)) return;
+  try {
+    renameSync(legacyDb, heraldDb);
+    for (const suffix of ["-wal", "-shm"]) {
+      const from = `${legacyDb}${suffix}`;
+      const to = `${heraldDb}${suffix}`;
+      if (existsSync(from) && !existsSync(to)) renameSync(from, to);
+    }
+  } catch {
+    /* keep using legacy filename via dbPath() */
+  }
+}
+
+/** Herald patches / modes applied onto the pinned career-ops checkout. */
 export function overlayRoot() {
   return resolve(appRoot, "vendor", "career-ops-overlay");
 }
@@ -28,7 +104,7 @@ export function codeRoot() {
 }
 
 /**
- * Resolve a file that may live in the PX overlay and/or the career-ops checkout.
+ * Resolve a file that may live in the overlay and/or the career-ops checkout.
  * Overlay wins when present (keeps upstream tree clean until sync copies files).
  */
 export function resolveCodeOrOverlay(...relParts) {
@@ -37,29 +113,61 @@ export function resolveCodeOrOverlay(...relParts) {
   return join(codeRoot(), ...relParts);
 }
 
+/**
+ * User data root.
+ * Priority: CAREER_OPS_ROOT → HERALD_DATA → PROJECT_X_DATA →
+ * ../herald-data (migrating from ../project-x-data when possible) →
+ * Application Support/Herald.
+ */
 export function dataRoot() {
-  return resolve(
-    process.env.CAREER_OPS_ROOT ||
-      process.env.PROJECT_X_DATA ||
-      join(workspaceRoot, "project-x-data"),
-  );
+  const fromEnv = envFirst("CAREER_OPS_ROOT", "HERALD_DATA", "PROJECT_X_DATA");
+  if (fromEnv) return resolve(fromEnv);
+
+  const migrated = migrateLegacySiblingDataRoot();
+  if (migrated && dataHasDb(migrated)) {
+    migrateLegacyDbFile(migrated);
+    return resolve(migrated);
+  }
+
+  const heraldSibling = siblingHeraldDataRoot();
+  if (dataHasDb(heraldSibling)) {
+    migrateLegacyDbFile(heraldSibling);
+    return resolve(heraldSibling);
+  }
+
+  const legacy = legacySiblingDataRoot();
+  if (dataHasDb(legacy)) {
+    migrateLegacyDbFile(legacy);
+    return resolve(legacy);
+  }
+
+  return resolve(defaultApplicationSupportRoot());
 }
 
+/**
+ * SQLite path. Prefer HERALD_DB / PROJECT_X_DB.
+ * Default file is herald.sqlite; falls back to project-x.sqlite if still present.
+ */
 export function dbPath() {
-  return (
-    process.env.PROJECT_X_DB || join(dataRoot(), "project-x.sqlite")
-  );
+  const fromEnv = envFirst("HERALD_DB", "PROJECT_X_DB");
+  if (fromEnv) return resolve(fromEnv);
+
+  const root = dataRoot();
+  migrateLegacyDbFile(root);
+  const heraldDb = join(root, "herald.sqlite");
+  const legacyDb = join(root, "project-x.sqlite");
+  if (existsSync(heraldDb)) return heraldDb;
+  if (existsSync(legacyDb)) return legacyDb;
+  return heraldDb;
 }
 
 export function portalsPath() {
-  return (
-    process.env.CAREER_OPS_PORTALS || join(dataRoot(), "portals.yml")
-  );
+  return envFirst("CAREER_OPS_PORTALS") || join(dataRoot(), "portals.yml");
 }
 
 export function pipelinePath() {
   return (
-    process.env.CAREER_OPS_PIPELINE ||
+    envFirst("CAREER_OPS_PIPELINE") ||
     join(dataRoot(), "data", "pipeline.md")
   );
 }
@@ -70,7 +178,7 @@ export function scanRunsPath() {
 
 export function scanHistoryPath() {
   return (
-    process.env.CAREER_OPS_SCAN_HISTORY ||
+    envFirst("CAREER_OPS_SCAN_HISTORY") ||
     join(dataRoot(), "data", "scan-history.tsv")
   );
 }
@@ -79,16 +187,18 @@ export function portalHealthPath() {
   return join(dataRoot(), "data", "portal-health.tsv");
 }
 
+export function bridgePort() {
+  return Number(envFirst("HERALD_BRIDGE_PORT", "PROJECT_X_BRIDGE_PORT") || 1470);
+}
+
 export async function ensureDataLayout() {
   const root = dataRoot();
   await mkdir(join(root, "data"), { recursive: true });
 
-  // Open/migrate SQLite (creates DB, imports YAML/TSV once, clears inbox).
   const { openDatabase, dbInfo, exportPortalsYaml, exportPipelineMarkdown } =
     await import("./db.mjs");
   await openDatabase();
 
-  // Ensure scanner-facing stubs exist even on a fresh install.
   const portals = portalsPath();
   const pipeline = pipelinePath();
   if (!existsSync(portals)) {
@@ -98,7 +208,6 @@ export async function ensureDataLayout() {
     await exportPipelineMarkdown();
   }
 
-  // Empty TSV stubs for the scanner if missing.
   for (const file of [scanRunsPath(), scanHistoryPath(), portalHealthPath()]) {
     if (!existsSync(file)) {
       await writeFile(file, "", "utf8");

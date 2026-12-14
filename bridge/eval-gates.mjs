@@ -1,6 +1,6 @@
 /**
  * Pre-evaluation gates: blacklist, dealbreakers, optional liveness.
- * Mirrors Career Ops gate order where Project X already has the data.
+ * Mirrors Career Ops gate order where Herald already has the data.
  */
 
 import { getDb } from "./db.mjs";

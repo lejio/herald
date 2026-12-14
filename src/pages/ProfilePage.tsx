@@ -185,7 +185,7 @@ export function ProfilePage({ part, onSaved }: Props) {
       <PageHeader
         eyebrow="You"
         title="Profile"
-        description="Fill this in once. Project X uses it to complete applications for you."
+        description="Fill this in once. Herald uses it to complete applications for you."
         actions={
           <Button variant="outline" size="sm" onClick={() => navigate({ section: "cvs" })}>
             <FileText /> Your CVs

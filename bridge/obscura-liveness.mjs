@@ -1,5 +1,5 @@
 /**
- * Project X Obscura liveness pass for reverse-ATS offers.
+ * Herald Obscura liveness pass for reverse-ATS offers.
  *
  * Uses an anonymous Obscura CDP session (see obscura-browser.mjs) and
  * career-ops-ref classifyLiveness. Keeps active + uncertain; drops expired.
@@ -143,7 +143,7 @@ export async function verifyOffers(offers, opts = {}) {
 
   const classifyLiveness = await loadClassifyLiveness();
   log(
-    `[project-x] Verifying ${checkable.length} job(s) with Obscura CDP (anonymous/stealth)...`,
+    `[herald] Verifying ${checkable.length} job(s) with Obscura CDP (anonymous/stealth)...`,
   );
   await startSession({ stealth: true, onLog: (line) => log(line) });
   try {
@@ -204,7 +204,7 @@ export async function filterLiveOffers(offers, opts = {}) {
   const log = (line) => opts.onLog?.("stderr", line);
   const classifyLiveness = await loadClassifyLiveness();
   log(
-    `[project-x] Verifying liveness of ${list.length} match(es) with Obscura CDP (anonymous/stealth)...`,
+    `[herald] Verifying liveness of ${list.length} match(es) with Obscura CDP (anonymous/stealth)...`,
   );
 
   await startSession({
@@ -248,7 +248,7 @@ export async function filterLiveOffers(offers, opts = {}) {
   }
 
   log(
-    `[project-x] Obscura liveness: ${live.length}/${list.length} passed (${failed} expired)`,
+    `[herald] Obscura liveness: ${live.length}/${list.length} passed (${failed} expired)`,
   );
   return {
     live,

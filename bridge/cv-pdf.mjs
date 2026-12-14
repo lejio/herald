@@ -40,7 +40,7 @@ async function launchBrowser(bin) {
 
 function noBrowser() {
   return new CvPdfError(
-    "Making a PDF needs Google Chrome (or another Chromium browser). Install one, or set PROJECT_X_BROWSER_BIN.",
+    "Making a PDF needs Google Chrome (or another Chromium browser). Install one, or set HERALD_BROWSER_BIN.",
     "NO_BROWSER",
     501,
   );

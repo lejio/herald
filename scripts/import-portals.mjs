@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Import stock career-ops-ref portals seed + personal filters into project-x-data.
+ * Import stock career-ops portals seed + personal filters into herald-data.
  *
  * Usage:
  *   node scripts/import-portals.mjs

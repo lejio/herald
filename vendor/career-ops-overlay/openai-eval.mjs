@@ -163,7 +163,7 @@ let baseUrl    = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').re
 let apiKey     = process.env.OPENAI_API_KEY || '';
 let saveReport = true;
 let noCompress = false;
-/** Relative to ROOT, e.g. modes/px-fit.md — Project X slim fit mode. */
+/** Relative to ROOT, e.g. modes/px-fit.md — Herald slim fit mode. */
 let modeFile   = (process.env.EVAL_MODE_FILE || '').trim();
 
 // Value flags are read through lib/cli-flags.mjs, which sees both
@@ -384,7 +384,7 @@ if (budgetReport.compressed) {
 }
 
 const systemPrompt = slimFit
-  ? `You are Project X's slim job-fit evaluator.
+  ? `You are Herald's slim job-fit evaluator.
 Follow the methodology below exactly. Output ONLY what it asks for (short markdown, Machine Summary YAML, VERDICT line). No interview plans, company research, or legitimacy essays.
 
 ${contextBody}
