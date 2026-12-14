@@ -36,6 +36,7 @@ import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 import { TourProvider, tourForSection, useTours } from "@/lib/tours";
 import { AssistantProvider } from "@/components/assistant/AssistantProvider";
 import { AssistantMount } from "@/components/assistant/AssistantMount";
+import { FocusedApplyFab } from "@/components/FocusedApplyFab";
 import { startUiMcpBridge } from "@/lib/ui-mcp-bridge";
 import {
   clearApplyRun,
@@ -319,12 +320,13 @@ function AppInner() {
 
   if (booting) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground">
+        <img src="/herald-mark.svg" alt="" width={48} height={48} className="rounded-xl bg-white" />
         <motion.div
           animate={{ opacity: [0.4, 1, 0.4] }}
           transition={{ duration: 1.6, repeat: Infinity }}
         >
-          Loading Project X…
+          Loading Herald…
         </motion.div>
       </div>
     );
@@ -336,7 +338,7 @@ function AppInner() {
         <div className="max-w-md space-y-3 text-center">
           <h1 className="text-lg font-semibold">The local bridge isn't running</h1>
           <p className="text-sm text-muted-foreground">
-            Project X keeps your profile on this machine. Start the bridge with{" "}
+            Herald keeps your profile on this machine. Start the bridge with{" "}
             <code className="font-mono text-xs">npm run bridge</code> or{" "}
             <code className="font-mono text-xs">npm start</code>, then reload.
           </p>
@@ -531,6 +533,12 @@ function AppInner() {
         onOpenChange={setHelpOpen}
         shortcuts={shortcuts}
       />
+      {!coverVisible && !pageInApply ? (
+        <FocusedApplyFab
+          count={readyCount}
+          onClick={() => void startApplying()}
+        />
+      ) : null}
       {!coverVisible ? (
         <AssistantMount
           toggleRef={assistantToggleRef}

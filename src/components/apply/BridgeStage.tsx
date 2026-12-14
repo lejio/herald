@@ -34,9 +34,9 @@ export function BridgeStage({ state }: { state: ApplyState }) {
             Fill fields in the panel or directly in that window. Both stay in sync. Attach files,
             sign in, or solve any CAPTCHA there.
             {placement === "half"
-              ? " There wasn't room beside this app, so the window opened on the right half of the screen. Drag or resize it to sit beside Project X."
+              ? " There wasn't room beside this app, so the window opened on the right half of the screen. Drag or resize it to sit beside Herald."
               : placement === "unknown"
-                ? " Couldn't measure this window, so the browser opened where it was last. Drag it beside Project X. It remembers the spot next time."
+                ? " Couldn't measure this window, so the browser opened where it was last. Drag it beside Herald. It remembers the spot next time."
                 : ""}
           </p>
         ) : (
