@@ -3,7 +3,12 @@ import { writeFile, mkdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getDb, listInboxJobs, logActivity, setJobStatus } from "./db.mjs";
-import { codeRoot, dataRoot, ensureDataLayout } from "./paths.mjs";
+import {
+  codeRoot,
+  dataRoot,
+  ensureDataLayout,
+  resolveCodeOrOverlay,
+} from "./paths.mjs";
 import {
   getCachedJdFacts,
   getCachedJdText,
@@ -286,8 +291,7 @@ export async function buildCodexEvalPrompt({
   parsedYears,
   facts,
 } = {}) {
-  const code = codeRoot();
-  const fitPath = join(code, "modes", "px-fit.md");
+  const fitPath = resolveCodeOrOverlay("modes", "px-fit.md");
   if (!existsSync(fitPath)) {
     throw new Error(`Missing slim eval mode: ${fitPath}`);
   }
@@ -361,7 +365,18 @@ async function runChatGptEval({
   facts,
 }) {
   const code = codeRoot();
+  // Must run from codeRoot (relative imports). Keep overlay in sync via npm run sync:career-ops.
   const script = join(code, "openai-eval.mjs");
+  if (!existsSync(script)) {
+    throw new Error(
+      `Missing ${script} — run: npm run sync:career-ops`,
+    );
+  }
+  // Absolute path so slim mode works even if modes/px-fit.md was not copied yet.
+  const fitPath = resolveCodeOrOverlay("modes", "px-fit.md");
+  if (!existsSync(fitPath)) {
+    throw new Error(`Missing slim eval mode: ${fitPath}`);
+  }
   const jdDir = join(dataRoot(), "jds");
   await mkdir(jdDir, { recursive: true });
   const prefix = buildUntrustedJdPrefix({ job, parsedYears, facts });
@@ -374,7 +389,7 @@ async function runChatGptEval({
     "--file",
     jdFile,
     "--mode-file",
-    PX_FIT_MODE_FILE,
+    fitPath,
     "--url",
     settings.baseUrl || "https://api.openai.com/v1",
     "--model",
@@ -389,7 +404,7 @@ async function runChatGptEval({
       ...process.env,
       CAREER_OPS_ROOT: dataRoot(),
       CAREER_OPS_CODE_ROOT: code,
-      EVAL_MODE_FILE: PX_FIT_MODE_FILE,
+      EVAL_MODE_FILE: fitPath,
       CAREER_OPS_MAX_TOKENS: PX_FIT_MAX_TOKENS,
       OPENAI_API_KEY: settings.apiKey || process.env.OPENAI_API_KEY || "",
       OPENAI_BASE_URL: settings.baseUrl || process.env.OPENAI_BASE_URL || "",
@@ -477,7 +492,7 @@ export async function evaluateJob({
   provider,
   onLine,
   onStatus,
-  moveToEvaluate = true,
+  moveToEvaluate = false,
   skipGates = false,
   getDetail,
   detailOpts,

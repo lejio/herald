@@ -23,8 +23,8 @@ describe("px-fit slim evaluate prompt", () => {
     await env.cleanup();
   });
 
-  it("ships modes/px-fit.md under codeRoot", () => {
-    const fit = join(paths.codeRoot(), "modes", "px-fit.md");
+  it("ships modes/px-fit.md under overlay (or synced codeRoot)", () => {
+    const fit = paths.resolveCodeOrOverlay("modes", "px-fit.md");
     assert.equal(existsSync(fit), true);
     assert.equal(evaluate.PX_FIT_MODE_FILE, "modes/px-fit.md");
   });

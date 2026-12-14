@@ -16,4 +16,4 @@ Project X is a Tauri app. Desktop auto-update is planned via `@tauri-apps/plugin
 4. Register `tauri_plugin_updater::Builder::new().build()` in `src-tauri/src/lib.rs`
 5. Call check/install from the UI on launch
 
-Keep **career-ops-ref** updates separate (git pull / pin bump). App updater ≠ scanner updater.
+Keep **career-ops** submodule updates separate (pin bump in `vendor/` — see [CAREER_OPS.md](./CAREER_OPS.md)). App updater ≠ scanner updater.

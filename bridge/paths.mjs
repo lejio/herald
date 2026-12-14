@@ -7,10 +7,34 @@ const bridgeDir = dirname(fileURLToPath(import.meta.url));
 export const appRoot = resolve(bridgeDir, "..");
 export const workspaceRoot = resolve(appRoot, "..");
 
+/** Project X patches / modes applied onto the pinned career-ops checkout. */
+export function overlayRoot() {
+  return resolve(appRoot, "vendor", "career-ops-overlay");
+}
+
+/**
+ * Prefer vendored submodule, then sibling career-ops-ref (legacy workspace layout).
+ * CAREER_OPS_CODE_ROOT always wins when set.
+ */
 export function codeRoot() {
-  return resolve(
-    process.env.CAREER_OPS_CODE_ROOT || join(workspaceRoot, "career-ops-ref"),
-  );
+  if (process.env.CAREER_OPS_CODE_ROOT) {
+    return resolve(process.env.CAREER_OPS_CODE_ROOT);
+  }
+  const vendored = join(appRoot, "vendor", "career-ops");
+  if (existsSync(join(vendored, "scan.mjs"))) {
+    return resolve(vendored);
+  }
+  return resolve(join(workspaceRoot, "career-ops-ref"));
+}
+
+/**
+ * Resolve a file that may live in the PX overlay and/or the career-ops checkout.
+ * Overlay wins when present (keeps upstream tree clean until sync copies files).
+ */
+export function resolveCodeOrOverlay(...relParts) {
+  const overlayPath = join(overlayRoot(), ...relParts);
+  if (existsSync(overlayPath)) return overlayPath;
+  return join(codeRoot(), ...relParts);
 }
 
 export function dataRoot() {
@@ -83,6 +107,7 @@ export async function ensureDataLayout() {
 
   return {
     codeRoot: codeRoot(),
+    overlayRoot: overlayRoot(),
     dataRoot: root,
     db: dbPath(),
     portals,

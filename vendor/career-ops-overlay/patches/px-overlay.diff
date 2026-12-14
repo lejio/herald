@@ -1,0 +1,125 @@
+diff --git a/modes/oferta.md b/modes/oferta.md
+index 4f73719..9e5ad3b 100644
+--- a/modes/oferta.md
++++ b/modes/oferta.md
+@@ -154,22 +154,25 @@ The flag is an additive line only — Block B's existing content stays unchanged
+ 
+ ### Work-authorization check
+ 
+-After the Role Summary table, compare the candidate's work authorization against what the JD says about sponsorship and work eligibility. Read the candidate's work rights from `config/profile.yml` → `location.authorized_in` (list of countries/regions where they already hold authorization) and `location.needs_sponsorship`, falling back to the free-text `location.visa_status` when those structured keys are absent. Classify into exactly one tier:
++After the Role Summary table, compare the candidate's work authorization against what the JD says about sponsorship and work eligibility. Read the candidate's work rights from `config/profile.yml` → `location.authorized_in`, `location.needs_sponsorship`, `location.needs_future_sponsorship`, `location.on_ead`, falling back to the free-text `location.visa_status` when those structured keys are absent. Classify into exactly one tier:
+ 
+ - ✅ **Sponsors** — the JD explicitly offers visa sponsorship or relocation, and the role is in a country **not** in `authorized_in`.
+-- ➖ **Not needed** — the role is in a country listed in `authorized_in` (or is genuinely location-agnostic remote the candidate can work from an authorized country), **or** `needs_sponsorship` is false.
++- ➖ **Not needed** — the role is in a country listed in `authorized_in` (or is genuinely location-agnostic remote the candidate can work from an authorized country), **and** the JD does **not** reject EAD / require working without sponsorship while the candidate is on EAD/OPT or needs sponsorship now/later.
+ - ⚠️ **Unstated** — the role is outside `authorized_in` and the JD says nothing about sponsorship. Silence is absence of signal, not a refusal — this tier is **NEUTRAL**.
+-- ⛔ **No sponsorship** — the JD explicitly states it will **not** sponsor (e.g. "no visa sponsorship", "must have existing work authorization", "we are unable to sponsor"), **and** the role is outside `authorized_in`.
++- ⛔ **No sponsorship / no EAD** — any of:
++  - The JD explicitly states it will **not** sponsor (e.g. "no visa sponsorship", "without sponsorship", "we are unable to sponsor", "must not require sponsorship") **and** (`needs_sponsorship` or `needs_future_sponsorship` is true, **or** the role is outside `authorized_in`)
++  - The JD requires working **without EAD** / “can work without EAD or sponsorship” / similar **and** (`on_ead` is true, or visa_status indicates OPT/EAD/STEM OPT, or either sponsorship flag is true)
+ 
+ Rules (mirror the Geo-mismatch discipline):
+ - Quote the JD **verbatim** — never paraphrase the sponsorship language.
+-- A generic "must be authorized to work in {country}" where {country} **is** in `authorized_in` is ➖ Not needed, not ⛔.
+-- If the profile has no `authorized_in`/`needs_sponsorship` keys and only the free-text `visa_status`, infer conservatively and default to ⚠️ Unstated rather than guessing a blocker.
+-- **Scoring (aligns with `modes/_profile.md` "Your Location Policy"):** ✅ / ➖ / ⚠️ are score-neutral — do **not** apply a location or relocation penalty. Only ⛔ **No sponsorship** for a role the candidate cannot take from an authorized country is a genuine hard blocker: score location low and record it as a `hard_stop`.
++- A generic "must be authorized to work in {country}" where {country} **is** in `authorized_in` is ➖ Not needed, not ⛔ — unless the same JD also bans EAD or sponsorship as above.
++- Being currently authorized (including on EAD/OPT) does **not** cancel a ⛔ when the JD rejects EAD holders or people who need sponsorship now or later.
++- If the profile has no `authorized_in`/`needs_sponsorship` keys and only the free-text `visa_status`, infer conservatively and default to ⚠️ Unstated rather than guessing a blocker — except when visa_status clearly indicates OPT/EAD and the JD bans EAD/sponsorship.
++- **Scoring (aligns with `modes/_profile.md` "Your Location Policy"):** ✅ / ➖ / ⚠️ are score-neutral — do **not** apply a location or relocation penalty. Only ⛔ **No sponsorship / no EAD** is a genuine hard blocker: score location low and record it as a `hard_stop`.
+ 
+ On a ⛔ determination, add exactly one flag line at the top of Block B in the report, quoting the evidence **verbatim**:
+ 
+-`⛔ **No sponsorship:** JD states "{verbatim JD line}" and role is outside your authorized_in`
++`⛔ **No sponsorship:** JD states "{verbatim JD line}" — conflicts with candidate EAD/OPT and/or sponsorship needs`
+ 
+ The flag is additive only; ✅ / ➖ / ⚠️ emit no flag line.
+ 
+diff --git a/openai-eval.mjs b/openai-eval.mjs
+index 6a42cbb..c288f43 100644
+--- a/openai-eval.mjs
++++ b/openai-eval.mjs
+@@ -163,6 +163,8 @@ let baseUrl    = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').re
+ let apiKey     = process.env.OPENAI_API_KEY || '';
+ let saveReport = true;
+ let noCompress = false;
++/** Relative to ROOT, e.g. modes/px-fit.md — Project X slim fit mode. */
++let modeFile   = (process.env.EVAL_MODE_FILE || '').trim();
+ 
+ // Value flags are read through lib/cli-flags.mjs, which sees both
+ // `--flag value` and `--flag=value`. The loop that read them before matched each
+@@ -172,7 +174,7 @@ let noCompress = false;
+ // fell back to the environment the same way, each without a word. A flag with
+ // an empty or missing value was skipped too; it now stops the run before any
+ // request.
+-const VALUE_FLAGS = ['--file', '--model', '--url', '--key', '--posting-url'];
++const VALUE_FLAGS = ['--file', '--model', '--url', '--key', '--posting-url', '--mode-file'];
+ // Every occurrence is checked before any is used, so in `--model=a --model` the
+ // second flag's missing value stops the run rather than going unnoticed.
+ args.forEach((arg, i) => {
+@@ -204,6 +206,7 @@ for (let i = 0; i < args.length; i++) {
+   else if (flag === '--url') baseUrl = value.replace(/\/$/, '');
+   else if (flag === '--key') apiKey = value;
+   else if (flag === '--posting-url') postingUrl = value;
++  else if (flag === '--mode-file') modeFile = value;
+   else {
+     const filePath = value;
+     if (!existsSync(filePath)) {
+@@ -313,8 +316,18 @@ function readFile(path, label) {
+ // ---------------------------------------------------------------------------
+ console.log('\n📂  Loading context files...');
+ 
+-const sharedContext = readFile(PATHS.shared,     'modes/_shared.md');
+-const ofertaLogic   = readFile(PATHS.oferta,     'modes/oferta.md');
++const slimFit = Boolean(modeFile);
++const modePath = slimFit
++  ? (modeFile.startsWith('/') ? modeFile : join(ROOT, modeFile))
++  : PATHS.oferta;
++if (slimFit) {
++  console.log(`✂️   Slim mode: ${modeFile} (skipping _shared.md + oferta.md A–H)`);
++}
++
++const sharedContext = slimFit ? '' : readFile(PATHS.shared, 'modes/_shared.md');
++const ofertaLogic   = slimFit
++  ? readFile(modePath, modeFile)
++  : readFile(PATHS.oferta, 'modes/oferta.md');
+ const cvContent     = readFile(PATHS.cv,         'cv.md');
+ const profileYml    = readFile(PATHS.profileYml, 'config/profile.yml');
+ const profileContent = readFile(PATHS.profile,   'modes/_profile.md');
+@@ -327,10 +340,9 @@ const languageInstruction = outputLanguageInstruction(parseOutputLanguage(profil
+ // model's price before generating anything, and answers HTTP 402 when the
+ // balance cannot cover that reservation, even when the report costs cents.
+ //
+-// 32768 holds a full A-G report (about 9K tokens at the 99th percentile) plus
+-// the reasoning a thinking model spends before it (up to ~26K seen), so the cap
+-// bounds the reservation without cutting a normal evaluation short.
+-const DEFAULT_MAX_TOKENS = 32768;
++// Slim PX fit mode needs a short note + YAML (~1–2K tokens). Full A–G reports
++// need a large reservation (thinking models + long prose).
++const DEFAULT_MAX_TOKENS = slimFit ? 4096 : 32768;
+ 
+ // Empty means unset, as for every other variable here. Digits only, so "8k"
+ // is refused instead of being read as 8.
+@@ -371,7 +383,21 @@ if (budgetReport.compressed) {
+   console.log(`📊  Token budget: ${budgetReport.totalTokens} tokens (within ${budgetReport.budget} limit)`);
+ }
+ 
+-const systemPrompt = `You are career-ops, an AI-powered job search assistant.
++const systemPrompt = slimFit
++  ? `You are Project X's slim job-fit evaluator.
++Follow the methodology below exactly. Output ONLY what it asks for (short markdown, Machine Summary YAML, VERDICT line). No interview plans, company research, or legitimacy essays.
++
++${contextBody}
++
++═══════════════════════════════════════════════════════
++OPERATING RULES
++═══════════════════════════════════════════════════════
++1. You do NOT have access to tools or the web. Use only the CV, profile, and JD in context.
++2. ${languageInstruction}
++3. Do not invent compensation, company history, or facts absent from the JD/CV.
++4. Wrap the short markdown + Machine Summary in <<report-md>> … <</report-md>>, then end with VERDICT.
++`
++  : `You are career-ops, an AI-powered job search assistant.
+ You evaluate job offers against the user's CV using a structured A-G scoring system.
+ 
+ Your evaluation methodology is defined below. Follow it exactly.

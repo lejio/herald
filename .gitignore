@@ -34,3 +34,6 @@ dist-ssr
 *.tsbuildinfo
 vite.config.js
 vite.config.d.ts
+
+# career-ops overlay sync stamp (local)
+vendor/career-ops-overlay/.last-sync.json
