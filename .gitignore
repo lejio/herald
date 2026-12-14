@@ -19,7 +19,21 @@ dist-ssr
 *.sqlite-shm
 *.db
 
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+
+# Local user data (if nested under checkout by mistake)
+herald-data/
+project-x-data/
+
 # Editor directories and files
+.cursor/*
+!.cursor/mcp.json.example
 .vscode/*
 !.vscode/extensions.json
 .idea

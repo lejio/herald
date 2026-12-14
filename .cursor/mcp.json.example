@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "herald": {
+      "command": "node",
+      "args": ["/ABS/PATH/TO/project-x/mcp/server.mjs"],
+      "env": {
+        "HERALD_BRIDGE_URL": "http://127.0.0.1:1470"
+      }
+    }
+  }
+}
