@@ -25,21 +25,24 @@ export function ApplyActions({
   tailoredCvId?: string;
 }) {
   return (
-    <div className="space-y-1.5" data-tour="apply-autofill">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" onClick={onFill} disabled={disabled || busy}>
-          {busy ? <Loader2 className="animate-spin" /> : <Sparkles />}
-          Fill
-        </Button>
-        <ChooseCv
-          cvs={cvs}
-          cvId={cvId}
-          onCvChange={onCvChange}
-          onCvsChange={onCvsChange}
-          disabled={busy}
-          tailoredCvId={tailoredCvId}
-        />
-      </div>
+    <div className="space-y-3" data-tour="apply-autofill">
+      <ChooseCv
+        cvs={cvs}
+        cvId={cvId}
+        onCvChange={onCvChange}
+        onCvsChange={onCvsChange}
+        disabled={busy}
+        tailoredCvId={tailoredCvId}
+      />
+      <Button
+        size="lg"
+        className="w-full"
+        onClick={onFill}
+        disabled={disabled || busy}
+      >
+        {busy ? <Loader2 className="animate-spin" /> : <Sparkles />}
+        Fill
+      </Button>
       {!canUpload ? (
         <p className="text-xs text-muted-foreground">
           This page won&apos;t take an automatic attach — use Show in Finder, then upload that file in the browser.

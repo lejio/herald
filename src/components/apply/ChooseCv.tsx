@@ -6,6 +6,7 @@ import { fileToUpload } from "@/components/profile/CvLibrary";
 import { CV_ACCEPT } from "@/lib/files";
 import { revealPath } from "@/lib/native";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const UPLOAD = "__upload__";
 
@@ -95,8 +96,11 @@ export function ChooseCv({
   }
 
   return (
-    <div className="min-w-0 flex-1 space-y-1" data-tour="apply-cv">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="w-full min-w-0 space-y-1.5" data-tour="apply-cv">
+      <label className="text-[13px] font-medium" htmlFor="apply-choose-cv">
+        Resume
+      </label>
+      <div className="flex min-w-0 items-center gap-2">
         <input
           ref={inputRef}
           type="file"
@@ -105,8 +109,9 @@ export function ChooseCv({
           onChange={(e) => void uploadFiles(e.target.files)}
         />
         <select
+          id="apply-choose-cv"
           aria-label="Choose CV"
-          className={selectClass}
+          className={cn(selectClass, "h-11 flex-1 text-base md:text-base")}
           disabled={disabled || busy}
           value={selected?.id ?? ""}
           onChange={(e) => {
@@ -136,7 +141,7 @@ export function ChooseCv({
         </select>
         <Button
           type="button"
-          size="sm"
+          size="lg"
           variant="outline"
           className="shrink-0"
           disabled={disabled || revealBusy}
@@ -144,7 +149,7 @@ export function ChooseCv({
           title="Show CV file in Finder"
           aria-label="Show CV file in Finder"
         >
-          {revealBusy ? <Loader2 className="size-3.5 animate-spin" /> : <FolderOpen className="size-3.5" />}
+          {revealBusy ? <Loader2 className="size-4 animate-spin" /> : <FolderOpen className="size-4" />}
         </Button>
       </div>
       {selected ? (
