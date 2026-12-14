@@ -13,8 +13,9 @@ describe("routing", () => {
     expect(routeToHash(route)).toBe("#/pipeline/skip");
     expect(parseHash("#/pipeline/evaluate")).toEqual({
       section: "pipeline",
-      status: "evaluate",
+      status: "inbox",
     });
+    // Legacy evaluate status still serializes if constructed directly.
     expect(routeToHash({ section: "pipeline", status: "evaluate" })).toBe(
       "#/pipeline/evaluate",
     );

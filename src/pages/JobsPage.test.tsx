@@ -33,6 +33,7 @@ import { JobsPage } from "./JobsPage";
 const COUNTS = {
   inbox: 2,
   evaluate: 0,
+  ready: 0,
   applied: 0,
   interview: 0,
   rejected: 0,
@@ -197,30 +198,105 @@ describe("JobsPage verify", () => {
     ).toBeTruthy();
   });
 
-  it("shows Evaluate selected on the evaluate tab", async () => {
+  it("shows Evaluate selected on the inbox tab", async () => {
     mocks.jobs.mockResolvedValue({
-      jobs: [{ ...JOBS[0], status: "evaluate" }],
+      jobs: [{ ...JOBS[0], status: "inbox" }],
       counts: COUNTS,
     });
-    renderPage({ status: "evaluate" });
+    renderPage({ status: "inbox" });
     await screen.findAllByText("Backend Engineer");
     expect(
       screen.getByRole("button", { name: /evaluate selected|evaluate \(/i }),
     ).toBeTruthy();
   });
 
-  it("bulk To evaluate streams status moves for checked inbox jobs", async () => {
-    const user = userEvent.setup();
+  it("does not show an Evaluate pipeline tab", async () => {
     renderPage();
-    await user.click(
-      await screen.findByRole("checkbox", { name: "Select Designer" }),
+    await screen.findAllByText("Backend Engineer");
+    const tabs = document.querySelector('[data-tour="pipeline-tabs"]');
+    expect(tabs?.textContent).not.toContain("Evaluate");
+    expect(tabs?.textContent).toContain("Filtered");
+    expect(tabs?.textContent).toContain("Inbox");
+  });
+});
+
+describe("JobsPage Focused Apply", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    if (!("CSS" in globalThis)) {
+      Object.assign(globalThis, { CSS: { escape: (s: string) => s } });
+    } else if (!(globalThis.CSS as { escape?: unknown }).escape) {
+      (globalThis.CSS as unknown as { escape: (s: string) => string }).escape = (
+        s,
+      ) => s;
+    }
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it("keeps Focused Apply out of the Inbox header (FAB owns cross-tab entry)", async () => {
+    mocks.jobs.mockResolvedValue({
+      jobs: JOBS,
+      counts: { ...COUNTS, inbox: 2, ready: 2 },
+    });
+    renderPage({ status: "inbox", onFocusedApply: vi.fn() });
+    await screen.findAllByText("Backend Engineer");
+    expect(
+      screen.queryByRole("button", { name: /focused apply/i }),
+    ).toBeNull();
+  });
+
+  it("shows a primary Focused Apply button on Filtered and starts with ready ids", async () => {
+    const user = userEvent.setup();
+    const onFocusedApply = vi.fn();
+    const readyJobs = [
+      { ...job(10, "Acme", "SWE"), status: "ready" as const },
+      { ...job(11, "Beta", "PM"), status: "ready" as const },
+    ];
+    mocks.jobs.mockResolvedValue({
+      jobs: readyJobs,
+      counts: { ...COUNTS, ready: 2 },
+    });
+
+    renderPage({ status: "ready", onFocusedApply });
+
+    const button = await screen.findByRole("button", {
+      name: /focused apply \(2\)/i,
+    });
+    expect(button).toBeEnabled();
+    await user.click(button);
+
+    await waitFor(() =>
+      expect(onFocusedApply).toHaveBeenCalledWith([10, 11]),
     );
-    await user.click(
-      screen.getByRole("button", { name: /to evaluate \(1\)/i }),
+  });
+
+  it("from Inbox, F starts Focused Apply over ready jobs", async () => {
+    const user = userEvent.setup();
+    const onFocusedApply = vi.fn();
+    const readyJobs = [
+      { ...job(10, "Acme", "SWE"), status: "ready" as const },
+      { ...job(11, "Beta", "PM"), status: "ready" as const },
+    ];
+    mocks.jobs.mockImplementation(async (status?: string) => {
+      if (status === "ready") {
+        return {
+          jobs: readyJobs,
+          counts: { ...COUNTS, inbox: 2, ready: 2 },
+        };
+      }
+      return {
+        jobs: JOBS,
+        counts: { ...COUNTS, inbox: 2, ready: 2 },
+      };
+    });
+
+    renderPage({ status: "inbox", onFocusedApply });
+    await screen.findAllByText("Backend Engineer");
+    await user.keyboard("f");
+
+    await waitFor(() =>
+      expect(onFocusedApply).toHaveBeenCalledWith([10, 11]),
     );
-    expect(mocks.runBulkStatusStream).toHaveBeenCalledWith(
-      { ids: [JOBS[1].id], status: "evaluate" },
-      expect.any(Function),
-    );
+    expect(mocks.jobs).toHaveBeenCalledWith("ready");
   });
 });

@@ -88,10 +88,9 @@ function scoreJob(job, prefs) {
   score = Math.max(0, Math.min(5, Math.round(score * 10) / 10));
 
   const verdict = triageVerdict(score) || "MARGINAL";
-  let suggest = "evaluate";
+  // Evaluate lane folded into Inbox — PASS/MARGINAL stay for human review with a score.
+  let suggest = "leave";
   if (verdict === "FAIL") suggest = "skip";
-  else if (verdict === "PASS") suggest = "evaluate";
-  else suggest = "evaluate"; // MARGINAL still goes to evaluate for human call
 
   return {
     jobId: job.id,
@@ -111,7 +110,7 @@ function scoreJob(job, prefs) {
 
 /**
  * @param {{ urls?: string[], limit?: number, apply?: boolean, onLine?: Function }} input
- *   apply=true moves PASS→evaluate and FAIL→skip
+ *   apply=true moves FAIL→skip; PASS/MARGINAL stay in inbox
  */
 export async function triageInbox(input = {}) {
   const prefs = loadPrefs();
@@ -154,22 +153,12 @@ export async function triageInbox(input = {}) {
         input.onLine?.(
           "stdout",
           `${label}: ${r.verdict} ${r.score}/5 → ${
-            r.verdict === "PASS"
-              ? "evaluate"
-              : r.verdict === "FAIL"
-                ? "skip"
-                : "leave"
+            r.verdict === "FAIL" ? "skip" : "leave"
           }`,
         );
 
         if (r.jobId) {
-          if (r.suggest === "evaluate" && r.verdict === "PASS") {
-            await setJobStatus(r.jobId, "evaluate", {
-              note: `triage ${r.score}/5 ${r.verdict}`,
-              silent: true,
-            });
-            movedEvaluate += 1;
-          } else if (r.suggest === "skip" && r.verdict === "FAIL") {
+          if (r.suggest === "skip" && r.verdict === "FAIL") {
             await setJobStatus(r.jobId, "skip", {
               note: `triage ${r.score}/5 ${r.verdict}`,
               silent: true,
@@ -192,8 +181,7 @@ export async function triageInbox(input = {}) {
         const job = byId.get(r.jobId);
         const label = job ? jobLabel(job) : r.url || String(r.jobId);
         triageProgress.current = label;
-        if (r.verdict === "PASS") movedEvaluate += 1;
-        else if (r.verdict === "FAIL") movedSkip += 1;
+        if (r.verdict === "FAIL") movedSkip += 1;
         else left += 1;
         triageProgress.done += 1;
         triageProgress.movedEvaluate = movedEvaluate;
@@ -213,7 +201,7 @@ export async function triageInbox(input = {}) {
 
     const total = results.length;
     const message = total
-      ? `Triaged ${total}: ${movedEvaluate} → evaluate, ${movedSkip} → skip, ${left} left`
+      ? `Triaged ${total}: ${movedSkip} → skip, ${left} left in inbox`
       : "Triage ran with no inbox jobs";
     logActivity({
       kind: "triage_run",

@@ -129,23 +129,23 @@ describe("JobDetailPanel", () => {
     const { onClose, onSetStatus } = renderPanel();
     await user.click(screen.getByRole("button", { name: /close details/i }));
     expect(onClose).toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: /^ready to apply/i }));
+    await user.click(screen.getByRole("button", { name: /^filtered/i }));
     expect(onSetStatus).toHaveBeenCalledWith("ready");
   });
 
-  it("shows forward moves from inbox including Ready and Evaluate AI", () => {
+  it("shows forward moves from inbox including Filtered and Evaluate AI", () => {
     renderPanel({ onApply: vi.fn() });
-    expect(screen.getByRole("button", { name: /^to evaluate/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^ready to apply/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^to evaluate/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /^filtered/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^skip/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^evaluate/i })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^accept/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /^apply$/i })).toBeNull();
   });
 
-  it("shows Ready and Evaluate AI on evaluate stage, not Accept", () => {
+  it("shows Filtered and Evaluate AI on leftover evaluate status, not Accept", () => {
     renderPanel({ job: { ...job, status: "evaluate" } });
-    expect(screen.getByRole("button", { name: /^ready to apply/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^filtered/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^evaluate/i })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^accept/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /^to evaluate/i })).toBeNull();

@@ -63,10 +63,15 @@ export const JOB_STATUSES: JobStatus[] = [
   "skip",
 ];
 
+/** Visible pipeline tabs. Evaluate is folded into Inbox (score on the row). */
+export const PIPELINE_TAB_STATUSES: JobStatus[] = JOB_STATUSES.filter(
+  (s) => s !== "evaluate",
+);
+
 export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   inbox: "Inbox",
   evaluate: "Evaluate",
-  ready: "Ready",
+  ready: "Filtered",
   applied: "Applied",
   interview: "Interview",
   rejected: "Rejected",
@@ -109,6 +114,10 @@ export function parseHash(hash = window.location.hash): AppRoute {
       return { section: "home" };
     case "pipeline":
     case "jobs": {
+      // Legacy #/pipeline/evaluate bookmarks land on Inbox (Evaluate tab removed).
+      if ((second || "").toLowerCase() === "evaluate") {
+        return { section: "pipeline", status: "inbox" };
+      }
       const status = pick(JOB_STATUSES, second) ?? "inbox";
       return { section: "pipeline", status };
     }

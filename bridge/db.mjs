@@ -849,11 +849,20 @@ export function listInboxJobs({ includeDone = false, status } = {}) {
   const db = getDb();
   let rows;
   if (status) {
-    rows = db
-      .prepare(
-        `${JOB_SELECT_WITH_EVAL} WHERE j.status = ? ORDER BY j.sort_order ASC, j.id ASC`,
-      )
-      .all(status);
+    // Inbox tab folds leftover Evaluate-stage jobs (score shown on the row).
+    if (status === "inbox") {
+      rows = db
+        .prepare(
+          `${JOB_SELECT_WITH_EVAL} WHERE j.status IN ('inbox', 'evaluate') ORDER BY j.sort_order ASC, j.id ASC`,
+        )
+        .all();
+    } else {
+      rows = db
+        .prepare(
+          `${JOB_SELECT_WITH_EVAL} WHERE j.status = ? ORDER BY j.sort_order ASC, j.id ASC`,
+        )
+        .all(status);
+    }
   } else if (includeDone) {
     rows = db
       .prepare(
@@ -1467,7 +1476,7 @@ export function getScanRun(id) {
 }
 
 /**
- * Insert a Project X-owned scan history row (Reverse ATS and other scanners
+ * Insert a Herald-owned scan history row (Reverse ATS and other scanners
  * that do not write data/scan-runs.tsv).
  * @param {Record<string, unknown>} payload
  * @returns {{ id: number, timestamp: string, status: string }}

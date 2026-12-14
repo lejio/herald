@@ -35,7 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   JOB_STATUS_LABELS,
-  JOB_STATUSES,
+  PIPELINE_TAB_STATUSES,
   type JobStatus as RouteStatus,
 } from "@/lib/routing";
 import {
@@ -109,7 +109,7 @@ export function JobsPage({
   onGoSources?: () => void;
   /** Open the focused apply view for a job. */
   onApply?: (jobId: number) => void;
-  /** Start a Focused Apply run over Ready jobs (ordered ids). */
+  /** Start a Focused Apply run over Filtered (ready) jobs (ordered ids). */
   onFocusedApply?: (jobIds: number[]) => void;
 }) {
   const [jobs, setJobs] = useState<InboxJob[]>([]);
@@ -161,8 +161,11 @@ export function JobsPage({
       return next.size === prev.size ? prev : next;
     });
     setCounts(res.counts);
-    if (typeof res.counts?.inbox === "number") {
-      onInboxCountChange?.(res.counts.inbox);
+    if (res.counts) {
+      // Inbox tab includes leftover evaluate-stage jobs.
+      onInboxCountChange?.(
+        (res.counts.inbox ?? 0) + (res.counts.evaluate ?? 0),
+      );
     }
     if (typeof res.counts?.ready === "number") {
       onReadyCountChange?.(res.counts.ready);
@@ -463,18 +466,14 @@ export function JobsPage({
     }
   }
 
-  /** Run slim evaluate for one job. Throws on failure. */
+  /** Run slim evaluate for one job. Throws on failure. Score stays on the row. */
   async function runEvaluateJob(
     job: InboxJob,
-    { navigate = true }: { navigate?: boolean } = {},
+    { navigate: _navigate = true }: { navigate?: boolean } = {},
   ) {
     if (!job.id) throw new Error("Job id required");
     const jobId = job.id;
     startEvalSession(jobId);
-    if ((job.status ?? "inbox") === "inbox") {
-      await api.setJobStatus(jobId, { status: "evaluate" });
-      if (navigate) onStatusChange("evaluate");
-    }
     let streamError: string | null = null;
     await runEvaluateStream({ jobId }, (ev) => {
       if (ev.type === "status") {
@@ -778,7 +777,7 @@ export function JobsPage({
           });
           setEvalLog(
             (prev) =>
-              `${prev}\nMoved to evaluate: ${result.movedEvaluate ?? 0}, skipped: ${result.movedSkip ?? 0}, left: ${result.left ?? 0}\n`,
+              `${prev}\nSkipped: ${result.movedSkip ?? 0}, left in inbox: ${result.left ?? 0}\n`,
           );
         }
       });
@@ -800,20 +799,49 @@ export function JobsPage({
     onApply?.(job.id);
   }
 
-  function startFocusedApply(ids?: number[]) {
-    const checkedIds = filtered
-      .filter((j) => checked.has(j.url) && j.id != null)
-      .map((j) => j.id!);
-    const list =
-      ids ??
-      (checkedIds.length > 0
-        ? checkedIds
-        : filtered.filter((j) => j.id != null).map((j) => j.id!));
-    if (list.length === 0) {
-      setError("Select at least one Ready job to start Focused Apply.");
+  async function startFocusedApply(ids?: number[]) {
+    if (ids && ids.length > 0) {
+      onFocusedApply?.(ids);
       return;
     }
-    onFocusedApply?.(list);
+
+    // Filtered tab: honor checkbox selection, else all shown jobs.
+    if (status === "ready") {
+      const checkedIds = filtered
+        .filter((j) => checked.has(j.url) && j.id != null)
+        .map((j) => j.id!);
+      const list =
+        checkedIds.length > 0
+          ? checkedIds
+          : filtered.filter((j) => j.id != null).map((j) => j.id!);
+      if (list.length === 0) {
+        setError("Select at least one Filtered job to start Focused Apply.");
+        return;
+      }
+      onFocusedApply?.(list);
+      return;
+    }
+
+    // Other tabs: start over the full Filtered queue (same as Home).
+    try {
+      const res = await api.jobs("ready");
+      if (typeof res.counts?.ready === "number") {
+        onReadyCountChange?.(res.counts.ready);
+        setCounts((prev) =>
+          prev ? { ...prev, ready: res.counts!.ready } : res.counts,
+        );
+      }
+      const list = res.jobs
+        .filter((j) => (j.status ?? "inbox") === "ready" && j.id != null)
+        .map((j) => j.id!);
+      if (list.length === 0) {
+        setError("No Filtered jobs to start Focused Apply.");
+        return;
+      }
+      onFocusedApply?.(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   function moveSelection(delta: number) {
@@ -896,16 +924,6 @@ export function JobsPage({
         }),
       },
       {
-        id: "jobs-to-evaluate",
-        label: "Move to evaluate",
-        group: "Jobs",
-        keys: [{ key: "v" }],
-        when: () => statusMoveAllowed("evaluate"),
-        run: withSelected((job) => {
-          void setStatus(job, "evaluate");
-        }),
-      },
-      {
         id: "jobs-tailor-cv",
         label: "Generate tailored CV",
         group: "Jobs",
@@ -937,7 +955,7 @@ export function JobsPage({
       },
       {
         id: "jobs-ready",
-        label: "Move to Ready",
+        label: "Move to Filtered",
         group: "Jobs",
         keys: [{ key: "y" }],
         when: () => statusMoveAllowed("ready"),
@@ -958,8 +976,10 @@ export function JobsPage({
         label: "Focused Apply",
         group: "Jobs",
         keys: [{ key: "f" }],
-        when: () => status === "ready" && filtered.length > 0,
-        run: () => startFocusedApply(),
+        when: () => (counts?.ready ?? 0) > 0,
+        run: () => {
+          void startFocusedApply();
+        },
       },
       {
         id: "jobs-mark-applied",
@@ -1030,7 +1050,7 @@ export function JobsPage({
           if (job.company) onOpenCompany?.(job.company);
         }),
       },
-      ...JOB_STATUSES.map((s, i) => ({
+      ...PIPELINE_TAB_STATUSES.map((s, i) => ({
         id: `jobs-tab-${s}`,
         label: `Status: ${JOB_STATUS_LABELS[s]}`,
         group: "Jobs",
@@ -1038,15 +1058,26 @@ export function JobsPage({
         run: () => onStatusChange(s),
       })),
     ];
-  }, [filtered, selected, detailOpen, onStatusChange, onOpenCompany, status, checked, onFocusedApply]);
+  }, [
+    filtered,
+    selected,
+    detailOpen,
+    onStatusChange,
+    onOpenCompany,
+    status,
+    checked,
+    counts,
+    onFocusedApply,
+  ]);
 
   useShortcuts(jobShortcuts);
 
-  const inboxCount = counts?.inbox ?? 0;
+  const inboxCount =
+    (counts?.inbox ?? 0) + (counts?.evaluate ?? 0);
+  const readyCount = counts?.ready ?? 0;
 
   const isInbox = status === "inbox";
   const isReady = status === "ready";
-  const isEvaluate = status === "evaluate";
   const isApplied = status === "applied";
   const isInterview = status === "interview";
   const isTerminal =
@@ -1055,6 +1086,8 @@ export function JobsPage({
   const canBulkSkip = status !== "skip";
   const filteredUrls = filtered.map((j) => j.url);
   const checkedCount = filteredUrls.filter((u) => checked.has(u)).length;
+  const focusedApplyCount =
+    checkedCount > 0 ? checkedCount : filtered.length;
   const allChecked = filtered.length > 0 && checkedCount === filtered.length;
   const selectHint = (() => {
     if (checkedCount > 0) return `${checkedCount} selected`;
@@ -1062,7 +1095,6 @@ export function JobsPage({
       return "Select jobs for Focused Apply, or leave empty to apply to all";
     }
     if (isInbox) return "Select jobs for Triage / Verify, or leave empty for all";
-    if (isEvaluate) return "Select jobs to Evaluate or Skip";
     if (isApplied) return "Select jobs to move to Interview or Skip";
     if (isInterview) return "Select jobs to Accept, Reject, or Skip";
     if (isTerminal) return "Select jobs to move back to Inbox";
@@ -1152,7 +1184,7 @@ export function JobsPage({
                   variant="default"
                   disabled={busy || filtered.length === 0}
                   onClick={() => void triageSelected()}
-                  title="Cheap triage: move PASS jobs to Evaluate and FAIL jobs to Skip (T)"
+                  title="Cheap triage: FAIL jobs go to Skip; PASS stays in Inbox with a score (T)"
                 >
                   {checkedCount > 0 ? `Triage (${checkedCount})` : "Triage"}
                 </Button>
@@ -1161,12 +1193,12 @@ export function JobsPage({
                   size="sm"
                   variant="outline"
                   disabled={busy || checkedCount === 0}
-                  onClick={() => void bulkSetStatus("evaluate")}
-                  title="Move selected jobs to Evaluate without running AI (V on a single job)"
+                  onClick={() => void evaluateSelected()}
+                  title="Run slim fit Evaluate on selected jobs (E on a single job)"
                 >
                   {checkedCount > 0
-                    ? `To evaluate (${checkedCount})`
-                    : "To evaluate"}
+                    ? `Evaluate (${checkedCount})`
+                    : "Evaluate selected"}
                 </Button>
                 <Button
                   type="button"
@@ -1185,32 +1217,19 @@ export function JobsPage({
                 </Button>
               </>
             ) : null}
-            {isEvaluate ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                disabled={busy || checkedCount === 0}
-                onClick={() => void evaluateSelected()}
-                title="Run slim fit Evaluate on selected jobs (E on a single job still works)"
-              >
-                {checkedCount > 0
-                  ? `Evaluate (${checkedCount})`
-                  : "Evaluate selected"}
-              </Button>
-            ) : null}
             {isReady ? (
               <Button
                 type="button"
-                size="sm"
-                disabled={busy || filtered.length === 0 || !onFocusedApply}
-                onClick={() => startFocusedApply()}
-                title="Apply through Ready jobs in sequence (F). Uses the selection when checkboxes are checked."
+                size="default"
+                variant="default"
+                disabled={
+                  busy || focusedApplyCount === 0 || !onFocusedApply
+                }
+                onClick={() => void startFocusedApply()}
+                title="Apply through Filtered jobs in sequence (F). Uses the selection when checkboxes are checked."
               >
-                <Play />
-                {checkedCount > 0
-                  ? `Focused Apply (${checkedCount})`
-                  : `Focused Apply (${filtered.length})`}
+                <Play className="fill-current" />
+                Focused Apply ({focusedApplyCount})
               </Button>
             ) : null}
             {isApplied ? (
@@ -1330,10 +1349,13 @@ export function JobsPage({
           ariaLabel="Job status"
           value={status}
           onChange={(id) => onStatusChange(id as RouteStatus)}
-          items={JOB_STATUSES.map((s) => ({
+          items={PIPELINE_TAB_STATUSES.map((s) => ({
             id: s,
             label: JOB_STATUS_LABELS[s],
-            badge: counts?.[s],
+            badge:
+              s === "inbox"
+                ? (counts?.inbox ?? 0) + (counts?.evaluate ?? 0) || undefined
+                : counts?.[s],
           }))}
         />
       </div>

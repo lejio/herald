@@ -20,7 +20,7 @@ export const JOB_ACTION_META: Record<
   { label: string; kbd: string }
 > = {
   evaluate: { label: "To evaluate", kbd: "V" },
-  ready: { label: "Ready to apply", kbd: "Y" },
+  ready: { label: "Filtered", kbd: "Y" },
   applied: { label: "Mark applied", kbd: "⇧A" },
   interview: { label: "Interview", kbd: "I" },
   rejected: { label: "Reject", kbd: "R" },
@@ -38,9 +38,9 @@ export const JOB_ACTIONS: { status: JobStatus; label: string; kbd: string }[] =
     ][]
   ).map(([status, meta]) => ({ status, ...meta }));
 
-/** Forward-pipeline status moves (Evaluate optional from Inbox). Skip is separate. */
+/** Forward-pipeline status moves. Evaluate is folded into Inbox. Skip is separate. */
 const NEXT_STATUSES: Record<JobStatus, JobStatus[]> = {
-  inbox: ["evaluate", "ready"],
+  inbox: ["ready"],
   evaluate: ["ready"],
   ready: ["applied"],
   applied: ["interview", "rejected"],
@@ -51,7 +51,12 @@ const NEXT_STATUSES: Record<JobStatus, JobStatus[]> = {
 };
 
 const EVAL_AI_STATUSES: JobStatus[] = ["inbox", "evaluate", "ready"];
-const TAILOR_COVER_STATUSES: JobStatus[] = ["evaluate", "ready", "applied"];
+const TAILOR_COVER_STATUSES: JobStatus[] = [
+  "inbox",
+  "evaluate",
+  "ready",
+  "applied",
+];
 const APPLY_STATUSES: JobStatus[] = ["ready"];
 
 export function nextStatusesForJob(status?: JobStatus | null): JobStatus[] {
