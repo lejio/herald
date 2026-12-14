@@ -2,13 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   ArrowLeft,
-  Check,
   Loader2,
   Maximize2,
   Minimize2,
   PanelRightClose,
   PanelRightOpen,
-  SkipForward,
 } from "lucide-react";
 import { api, type InboxJob, type UserProfile } from "@/api";
 import { ApplyRail } from "@/components/apply/ApplyRail";
@@ -73,36 +71,6 @@ function readCollapsed(): boolean {
   } catch {
     return false;
   }
-}
-
-const STEPS = ["Open", "Fill", "Review", "Submit"] as const;
-
-function Stepper({ active }: { active: number }) {
-  return (
-    <ol className="hidden items-center gap-1 md:flex" aria-label="Progress">
-      {STEPS.map((label, i) => (
-        <li key={label} className="flex items-center gap-1">
-          <span
-            className={cn(
-              "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-              i === active && "bg-accent text-accent-foreground",
-              i < active && "text-foreground",
-              i > active && "text-muted-foreground",
-            )}
-            aria-current={i === active ? "step" : undefined}
-          >
-            {i < active ? (
-              <Check className="size-3 text-status-accepted" aria-hidden />
-            ) : (
-              <span className="tabular-nums opacity-70">{i + 1}</span>
-            )}
-            {label}
-          </span>
-          {i < STEPS.length - 1 ? <span className="h-px w-3 bg-border" aria-hidden /> : null}
-        </li>
-      ))}
-    </ol>
-  );
 }
 
 /**
@@ -512,23 +480,9 @@ function Workspace({
 
   const canForce = markError != null && /cap reached|blacklisted/i.test(markError);
   const statusBusy = markBusy || skipBusy;
-  const skipLabel = runProgress
-    ? runProgress.isLast
-      ? "Skip · finish run"
-      : `Skip · next (${runProgress.current}/${runProgress.total})`
-    : "Skip";
 
   const submitted = session?.status === "submitted" || session?.submitResult?.outcome === "submitted";
   const canSkip = !submitted && !marked && !statusBusy;
-  const activeStep = submitted
-    ? 3
-    : confirming
-      ? 3
-      : !hasForm
-        ? 0
-        : state.missingRequired.length > 0
-          ? 1
-          : 2;
 
   // The assistant sits over the rail, so keep the rail open while it's in use.
   const assistantOpen = assistant?.open ?? false;
@@ -576,21 +530,7 @@ function Workspace({
           </div>
         ) : null}
         <div className="flex-1" />
-        <Stepper active={activeStep} />
         <div className="flex items-center gap-1">
-          {canSkip || skipBusy ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!canSkip}
-              onClick={() => void skipJob()}
-              aria-label={skipLabel}
-              title="Pass on this job and move on"
-            >
-              {skipBusy ? <Loader2 className="animate-spin" /> : <SkipForward />}
-              <span className="hidden sm:inline">{skipLabel}</span>
-            </Button>
-          ) : null}
           {isTauriApp() ? (
             <Button
               variant="ghost"
@@ -685,6 +625,7 @@ function Workspace({
                 job={job}
                 state={state}
                 profile={profile}
+                onProfileChange={setProfile}
                 cvs={cvs}
                 cvId={cvId}
                 onCvChange={setCvId}

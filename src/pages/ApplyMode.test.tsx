@@ -26,6 +26,9 @@ const mocks = vi.hoisted(() => ({
   cvs: vi.fn(),
   setJobStatus: vi.fn(),
   planApplyAnswers: vi.fn(),
+  updateProfile: vi.fn(),
+  jobDetail: vi.fn(),
+  upsertCompany: vi.fn(),
 }));
 
 vi.mock("@/lib/apply-driver", () => ({ createApplyDriver: () => driver }));
@@ -41,6 +44,9 @@ vi.mock("@/api", async (orig) => {
       cvs: mocks.cvs,
       setJobStatus: mocks.setJobStatus,
       planApplyAnswers: mocks.planApplyAnswers,
+      updateProfile: mocks.updateProfile,
+      jobDetail: mocks.jobDetail,
+      upsertCompany: mocks.upsertCompany,
     },
   };
 });
@@ -136,22 +142,91 @@ beforeEach(() => {
   });
   mocks.cvs.mockResolvedValue({ cvs: [cv("a", "General", true), cv("b", "Backend")] });
   mocks.planApplyAnswers.mockResolvedValue({ answers: {}, skipped: [] });
+  mocks.updateProfile.mockImplementation(async (patch) => ({
+    profile: { ...emptyProfile(), ...patch },
+    onboardingCompleted: true,
+  }));
+  mocks.jobDetail.mockResolvedValue({
+    detail: {
+      jobId: 7,
+      state: "ok",
+      sections: [
+        {
+          id: "desc",
+          key: "description",
+          title: "Description",
+          collapsed: false,
+          blocks: [{ type: "p", text: "Build great products." }],
+        },
+      ],
+      facts: {},
+      source: null,
+      evidence: null,
+      fetchedAt: "2026-01-01T00:00:00.000Z",
+    },
+  });
+  mocks.upsertCompany.mockResolvedValue({
+    company: {
+      id: 1,
+      name: "Acme",
+      slug: "acme",
+      website: "",
+      careersUrl: "",
+      notes: "",
+      aliases: [],
+      tracked: true,
+      useDefaults: true,
+      lifetimeLimit: 3,
+      periodLimit: null,
+      periodDays: 30,
+      customLimits: { lifetimeLimit: 3, periodLimit: null, periodDays: 30 },
+      blacklisted: false,
+      counts: {
+        inbox: 1,
+        applied: 0,
+        interview: 0,
+        rejected: 0,
+        accepted: 0,
+        skip: 0,
+        lifetimeApplied: 0,
+        periodApplied: 0,
+      },
+      atLimit: false,
+      bestScore: null,
+      appliedAts: [],
+      undatedApplied: 0,
+      defaults: { lifetimeLimit: 3, periodLimit: null, periodDays: 30 },
+      jobs: [],
+      history: [],
+      activity: [],
+    },
+  });
 });
+
+async function waitForAssistReady() {
+  return screen.findByRole("button", { name: /^fill$/i });
+}
 
 describe("ApplyMode", () => {
   it("shows the page placeholder beside an assist rail and opens with its bounds", async () => {
     renderMode();
     expect(await screen.findByRole("complementary", { name: /application assistant/i })).toBeTruthy();
     expect(screen.getByTestId("apply-webview")).toBeTruthy();
-    expect(await screen.findByLabelText(/first name/i)).toBeTruthy();
+    await waitForAssistReady();
     expect(driver.start).toHaveBeenCalledWith(
       { id: 7, url: "https://jobs.example.com/7", role: "Backend Engineer" },
       expect.objectContaining({
         bounds: expect.objectContaining({ x: expect.any(Number), width: expect.any(Number) }),
       }),
     );
-    expect(screen.getByText("Backend Engineer")).toBeTruthy();
+    expect(screen.getAllByText("Backend Engineer").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("tab", { name: /^assist$/i })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^answers$/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^job$/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^company$/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^fill$/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^applied$/i })).toBeTruthy();
+    expect(screen.getByText(/^resume$/i)).toBeTruthy();
     const cvSelect = screen.getByLabelText(/choose cv/i);
     expect(cvSelect).toBeTruthy();
     expect(Array.from(cvSelect.querySelectorAll("option")).some((o) => /upload new/i.test(o.textContent || ""))).toBe(
@@ -168,8 +243,9 @@ describe("ApplyMode", () => {
     expect(driver.start).not.toHaveBeenCalled();
   });
 
-  it("attaches the CV chosen in the picker", async () => {
+  it("Fill attaches the CV chosen in the picker", async () => {
     const user = userEvent.setup();
+    driver.fillFromProfile.mockResolvedValue({ session: makeSession(), filled: 0 });
     driver.uploadResume.mockResolvedValue({
       session: makeSession({
         fields: [
@@ -179,59 +255,44 @@ describe("ApplyMode", () => {
       }),
     });
     renderMode();
-    await screen.findByLabelText(/first name/i);
+    await waitForAssistReady();
     await user.selectOptions(await screen.findByLabelText(/choose cv/i), "b");
-    await user.click(await screen.findByRole("button", { name: /^attach$/i }));
+    await user.click(screen.getByRole("button", { name: /^fill$/i }));
     await waitFor(() => expect(driver.uploadResume).toHaveBeenCalledWith("native-1", 1, "b"));
-    expect(await screen.findByText(/attached backend/i)).toBeTruthy();
   });
 
-  it("renders selects as one-click dropdowns, not text fields", async () => {
+  it("Answers and Job tabs show the answer bank and job description", async () => {
     const user = userEvent.setup();
-    driver.start.mockResolvedValue({
-      session: makeSession({
-        fields: [
-          {
-            index: 0,
-            kind: "select",
-            label: "Country",
-            name: "country",
-            required: true,
-            value: "",
-            options: [
-              { value: "us", label: "United States" },
-              { value: "ca", label: "Canada" },
-            ],
-          },
-        ],
-      }),
-    });
-    driver.setField.mockResolvedValue({
-      session: makeSession({
-        fields: [
-          {
-            index: 0,
-            kind: "select",
-            label: "Country",
-            name: "country",
-            required: true,
-            value: "ca",
-            options: [
-              { value: "us", label: "United States" },
-              { value: "ca", label: "Canada" },
-            ],
-          },
-        ],
-      }),
-    });
     renderMode();
-    const trigger = await screen.findByLabelText(/country/i);
-    expect(trigger.getAttribute("aria-haspopup")).toBe("listbox");
-    expect(screen.queryByPlaceholderText(/type to match/i)).toBeNull();
-    await user.click(trigger);
-    expect(await screen.findByRole("listbox", { name: /country/i })).toBeTruthy();
-    await user.click(screen.getByRole("option", { name: /^canada$/i }));
-    await waitFor(() => expect(driver.setField).toHaveBeenCalledWith("native-1", 0, "ca"));
+    await waitForAssistReady();
+
+    expect(await screen.findByTestId("apply-answer-bank")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /add answer/i })).toBeTruthy();
+
+    await user.click(screen.getByRole("tab", { name: /^job$/i }));
+    expect(await screen.findByTestId("apply-job-brief")).toBeTruthy();
+    expect(await screen.findByText(/build great products/i)).toBeTruthy();
+    expect(mocks.jobDetail).toHaveBeenCalledWith(7, false);
+  });
+
+  it("Applied marks the job without submitting", async () => {
+    const user = userEvent.setup();
+    const onApplyNext = vi.fn();
+    mocks.setJobStatus.mockResolvedValue({
+      job: job(7, "applied"),
+      counts: { ready: 1 },
+    });
+    renderMode({
+      onApplyNext,
+      applyRun: { jobIds: [7, 8], startedAt: "2026-01-01T00:00:00.000Z" },
+    });
+    await waitForAssistReady();
+    await user.click(screen.getByRole("button", { name: /applied · next/i }));
+    await waitFor(() =>
+      expect(mocks.setJobStatus).toHaveBeenCalledWith(7, { status: "applied", force: false }),
+    );
+    expect(onApplyNext).toHaveBeenCalledWith(8);
+    expect(driver.submit).not.toHaveBeenCalled();
   });
 
   it("fills from profile then drafts remaining answers", async () => {
@@ -239,7 +300,7 @@ describe("ApplyMode", () => {
     driver.fillFromProfile.mockResolvedValue({ session: makeSession(), filled: 1 });
     mocks.planApplyAnswers.mockResolvedValue({ answers: {}, skipped: [] });
     renderMode();
-    await screen.findByLabelText(/first name/i);
+    await waitForAssistReady();
     await user.click(screen.getByRole("button", { name: /^fill$/i }));
     await waitFor(() => expect(driver.fillFromProfile).toHaveBeenCalled());
     await waitFor(() => expect(mocks.planApplyAnswers).toHaveBeenCalled());
@@ -255,11 +316,13 @@ describe("ApplyMode", () => {
       }),
     });
     renderMode();
-    await screen.findByLabelText(/first name/i);
+    await waitForAssistReady();
     await user.click(screen.getByRole("button", { name: /submit application/i }));
     expect(driver.submit).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: /confirm submit/i }));
-    await waitFor(() => expect(driver.submit).toHaveBeenCalledWith("native-1", { confirm: true }));
+    await waitFor(() =>
+      expect(driver.submit).toHaveBeenCalledWith("native-1", { confirm: true, force: true }),
+    );
   });
 
   it("offers to mark applied and move to the next job after submitting", async () => {
@@ -274,7 +337,7 @@ describe("ApplyMode", () => {
       }),
     });
     renderMode({ onApplyNext, onInboxCountChange });
-    await screen.findByLabelText(/first name/i);
+    await waitForAssistReady();
     await user.click(screen.getByRole("button", { name: /submit application/i }));
     await user.click(screen.getByRole("button", { name: /confirm submit/i }));
 
@@ -308,7 +371,7 @@ describe("ApplyMode", () => {
       onExit,
       applyRun: { jobIds: [7, 8, 9], startedAt: "2026-01-01T00:00:00.000Z" },
     });
-    await screen.findByLabelText(/first name/i);
+    await waitForAssistReady();
     expect(screen.getByLabelText(/focused apply 1 of 3/i)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /submit application/i }));
     await user.click(screen.getByRole("button", { name: /confirm submit/i }));
@@ -323,7 +386,7 @@ describe("ApplyMode", () => {
   it("collapses the assist rail", async () => {
     const user = userEvent.setup();
     renderMode();
-    await screen.findByLabelText(/first name/i);
+    await waitForAssistReady();
     await user.click(screen.getByRole("button", { name: /hide assist panel/i }));
     expect(screen.queryByRole("complementary", { name: /application assistant/i })).toBeNull();
     expect(screen.getByTestId("apply-webview")).toBeTruthy();
@@ -335,7 +398,7 @@ describe("ApplyMode", () => {
     const user = userEvent.setup();
     const onExit = vi.fn();
     renderMode({ onExit });
-    await screen.findByLabelText(/first name/i);
+    await waitForAssistReady();
     await user.click(screen.getByRole("button", { name: /back to pipeline/i }));
     expect(onExit).toHaveBeenCalledTimes(1);
     await user.keyboard("{Escape}");
@@ -345,7 +408,7 @@ describe("ApplyMode", () => {
 
   it("closes the session on unmount", async () => {
     const { unmount } = renderMode();
-    await screen.findByLabelText(/first name/i);
+    await waitForAssistReady();
     unmount();
     expect(driver.close).toHaveBeenCalledWith("native-1");
   });
