@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import http from "node:http";
-import { ensureDataLayout, codeRoot, dataRoot, portalsPath, pipelinePath } from "./paths.mjs";
+import { ensureDataLayout, codeRoot, dataRoot, portalsPath, pipelinePath, bridgePort } from "./paths.mjs";
+import { probeEnvironment } from "./deps.mjs";
 import {
   listPortals,
   upsertPortal,
@@ -136,7 +137,7 @@ import {
   waitForCommandResult,
 } from "./ui-context.mjs";
 
-const PORT = Number(process.env.PROJECT_X_BRIDGE_PORT || 1470);
+const PORT = bridgePort();
 const HOST = "127.0.0.1";
 
 function send(res, status, body, headers = {}) {
@@ -200,8 +201,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && path === "/api/health") {
       const layout = await ensureDataLayout();
+      const environment = await probeEnvironment();
       send(res, 200, {
         ok: true,
+        product: "Herald",
+        version: "0.1.0",
         ...layout,
         codeRoot: codeRoot(),
         dataRoot: dataRoot(),
@@ -210,7 +214,13 @@ const server = http.createServer(async (req, res) => {
         database: dbInfo(),
         scanTypes: SCAN_TYPES,
         activeScan: getActiveScan(),
+        environment,
       });
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/environment") {
+      send(res, 200, await probeEnvironment());
       return;
     }
 
@@ -963,6 +973,8 @@ const server = http.createServer(async (req, res) => {
       const s = getEvaluateSettings();
       send(res, 200, {
         ...s,
+        // UI is ChatGPT-only; hide legacy codex until that path returns.
+        provider: "chatgpt",
         apiKey: s.apiKey ? "••••••••" : "",
         hasKey: Boolean(s.apiKey),
       });
@@ -1400,7 +1412,7 @@ server.on("error", async (err) => {
     const res = await fetch(`http://${HOST}:${PORT}/api/health`);
     if (!res.ok) throw new Error(`health ${res.status}`);
     const body = await res.json();
-    console.log(`Project X bridge already running on http://${HOST}:${PORT}`);
+    console.log(`Herald bridge already running on http://${HOST}:${PORT}`);
     console.log(`  code: ${body.codeRoot || codeRoot()}`);
     console.log(`  data: ${body.dataRoot || dataRoot()}`);
     console.log("  (reusing it; this process stays idle until you stop npm)");
@@ -1419,7 +1431,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`Project X bridge on http://${HOST}:${PORT}`);
+  console.log(`Herald bridge on http://${HOST}:${PORT}`);
   console.log(`  code: ${codeRoot()}`);
   console.log(`  data: ${dataRoot()}`);
 

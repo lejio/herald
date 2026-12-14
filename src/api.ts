@@ -1,3 +1,21 @@
+export type EnvCheck = {
+  id: string;
+  label: string;
+  severity: "required" | "recommended" | "optional" | string;
+  ok: boolean;
+  detail: string;
+  path?: string | null;
+  version?: string;
+  installUrl?: string;
+};
+
+export type EnvironmentReport = {
+  ok: boolean;
+  product?: string;
+  appRoot?: string;
+  checks: EnvCheck[];
+};
+
 export type PortalEntry = {
   name: string;
   careers_url?: string;
@@ -543,6 +561,8 @@ export const api = {
   health: () =>
     json<{
       ok: boolean;
+      product?: string;
+      version?: string;
       codeRoot: string;
       dataRoot: string;
       portals: string;
@@ -554,7 +574,9 @@ export const api = {
         migrated: boolean;
         inboxClearedAt?: string | null;
       };
+      environment?: EnvironmentReport;
     }>("/api/health"),
+  environment: () => json<EnvironmentReport>("/api/environment"),
   portals: () => json<PortalsResponse>("/api/portals"),
   importPortals: (body: Record<string, unknown> = {}) =>
     json<PortalsResponse>("/api/portals/import", {

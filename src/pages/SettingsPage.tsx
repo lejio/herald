@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "@/api";
+import { Check, X } from "lucide-react";
+import { api, type EnvCheck } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { AiSettings } from "@/components/settings/AiSettings";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
@@ -13,10 +14,10 @@ import { Button } from "@/components/ui/button";
 import type { SettingsSection } from "@/lib/routing";
 
 const SECTIONS: { id: SettingsSection; label: string; title: string; description: string }[] = [
-  { id: "general", label: "General", title: "General", description: "Where Project X keeps your data." },
+  { id: "general", label: "General", title: "General", description: "Where Herald keeps your data." },
   { id: "appearance", label: "Appearance", title: "Appearance", description: "Make it look and feel the way you like." },
   { id: "storage", label: "Storage", title: "Storage", description: "See what's using space and clean it up." },
-  { id: "ai", label: "AI", title: "AI evaluation", description: "Optional. Scores jobs against your profile." },
+  { id: "ai", label: "AI", title: "AI", description: "ChatGPT API for evaluation, Apply answers, and the assistant." },
   { id: "tracking", label: "Tracking limits", title: "Application limits", description: "How many times you'll apply to a single company." },
   { id: "help", label: "Help & tours", title: "Help and tours", description: "Replay the guided tours." },
   { id: "data", label: "Data & reset", title: "Data and reset", description: "Export, redo setup, or start over." },
@@ -29,35 +30,88 @@ type Props = {
   onReset: () => void;
 };
 
+function EnvironmentList({ checks }: { checks: EnvCheck[] }) {
+  return (
+    <ul className="space-y-2">
+      {checks.map((c) => (
+        <li
+          key={c.id}
+          className="flex items-start gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm"
+        >
+          {c.ok ? (
+            <Check className="mt-0.5 size-4 shrink-0 text-status-accepted" />
+          ) : (
+            <X className="mt-0.5 size-4 shrink-0 text-destructive" />
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">{c.label}</span>
+            <span className="mt-0.5 block text-muted-foreground">{c.detail}</span>
+            {!c.ok && c.installUrl ? (
+              <a
+                className="mt-1 inline-block text-primary underline-offset-2 hover:underline"
+                href={c.installUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Install
+              </a>
+            ) : null}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function General() {
-  const [info, setInfo] = useState<{ dataRoot: string; db?: string; codeRoot?: string } | null>(null);
+  const [info, setInfo] = useState<{
+    dataRoot: string;
+    db?: string;
+    codeRoot?: string;
+    product?: string;
+    version?: string;
+  } | null>(null);
+  const [checks, setChecks] = useState<EnvCheck[]>([]);
   const [yieldInfo, setYieldInfo] = useState("");
   useEffect(() => {
-    Promise.all([api.health().catch(() => null), api.scanYield().catch(() => null)]).then(
-      ([h, y]) => {
-        if (h) setInfo({ dataRoot: h.dataRoot, db: h.db || h.database?.path, codeRoot: h.codeRoot });
-        if (y) {
-          setYieldInfo(`${y.inboxCount} in inbox · ${y.historyCount} jobs seen · ${y.runs.length} recent scans`);
-        }
-      },
-    );
+    Promise.all([
+      api.health().catch(() => null),
+      api.environment().catch(() => null),
+      api.scanYield().catch(() => null),
+    ]).then(([h, env, y]) => {
+      if (h) {
+        setInfo({
+          dataRoot: h.dataRoot,
+          db: h.db || h.database?.path,
+          codeRoot: h.codeRoot,
+          product: h.product || "Herald",
+          version: h.version || "0.1.0",
+        });
+        if (h.environment?.checks) setChecks(h.environment.checks);
+      }
+      if (env?.checks) setChecks(env.checks);
+      if (y) {
+        setYieldInfo(`${y.inboxCount} in inbox · ${y.historyCount} jobs seen · ${y.runs.length} recent scans`);
+      }
+    });
   }, []);
   const rows: [string, string | undefined][] = [
-    ["Data folder", info?.dataRoot],
+    ["About", info ? `${info.product || "Herald"} ${info.version || "0.1.0"}` : undefined],
+    ["Herald data", info?.dataRoot],
     ["Database", info?.db],
     ["Scanner code", info?.codeRoot],
   ];
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        Project X runs entirely on this computer. There is no cloud account and nothing is uploaded.
+        Herald runs entirely on this computer. There is no cloud account and nothing is uploaded.
       </p>
       <dl className="divide-y divide-border rounded-2xl border border-border bg-card">
         {rows.map(([label, value]) => (
           <div key={label} className="flex flex-wrap items-center gap-3 px-4 py-3">
             <dt className="w-32 shrink-0 text-sm text-muted-foreground">{label}</dt>
             <dd className="min-w-0 flex-1 break-all font-mono text-xs">{value || "…"}</dd>
-            {label === "Data folder" && value ? (
+            {label === "Herald data" && value ? (
               <Button size="sm" variant="ghost" onClick={() => void revealPath(value)}>
                 Show in Finder
               </Button>
@@ -66,6 +120,14 @@ function General() {
         ))}
       </dl>
       {yieldInfo ? <p className="text-sm text-muted-foreground">{yieldInfo}</p> : null}
+      <div>
+        <h3 className="mb-3 text-sm font-semibold tracking-tight">Environment</h3>
+        {checks.length ? (
+          <EnvironmentList checks={checks} />
+        ) : (
+          <p className="text-sm text-muted-foreground">Checking…</p>
+        )}
+      </div>
     </div>
   );
 }

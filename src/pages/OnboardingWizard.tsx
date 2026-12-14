@@ -9,33 +9,49 @@ import {
   FileText,
   Loader2,
   Map as MapIcon,
+  MonitorCheck,
   Palette,
   PartyPopper,
   ShieldCheck,
   Sparkles,
   User,
+  X,
 } from "lucide-react";
-import { api, emptyProfile, type UserProfile } from "@/api";
+import { api, emptyProfile, type EnvCheck, type UserProfile } from "@/api";
+import { BrandMark } from "@/components/BrandMark";
 import { CvDropzone, useCvs } from "@/components/profile/CvLibrary";
 import { ChoiceField, Field, FormGrid, SelectField, TextField } from "@/components/form-kit";
 import { TagInput } from "@/components/TagInput";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { useAppearance } from "@/lib/appearance";
 import { YES_NO, WORK_STATUS } from "@/lib/profile-options";
 import { type Theme } from "@/lib/theme";
 
-type StepId = "welcome" | "cv" | "about" | "authorization" | "wants" | "sources" | "theme" | "done";
+type StepId =
+  | "welcome"
+  | "system"
+  | "cv"
+  | "about"
+  | "authorization"
+  | "wants"
+  | "sources"
+  | "theme"
+  | "ai"
+  | "done";
 
 const STEPS: { id: StepId; label: string }[] = [
   { id: "welcome", label: "Welcome" },
+  { id: "system", label: "System check" },
   { id: "cv", label: "Your CV" },
   { id: "about", label: "About you" },
   { id: "authorization", label: "Work authorization" },
   { id: "wants", label: "What you want" },
   { id: "sources", label: "Sources" },
   { id: "theme", label: "Make it yours" },
+  { id: "ai", label: "AI" },
   { id: "done", label: "Ready" },
 ];
 
@@ -81,6 +97,12 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
   const [importSummary, setImportSummary] = useState<string | null>(null);
   const [startTour, setStartTour] = useState(true);
   const [startScan, setStartScan] = useState(true);
+  const [envChecks, setEnvChecks] = useState<EnvCheck[] | null>(null);
+  const [aiModel, setAiModel] = useState("gpt-4.1-mini");
+  const [aiKey, setAiKey] = useState("");
+  const [aiBaseUrl, setAiBaseUrl] = useState("https://api.openai.com/v1");
+  const [aiAdvanced, setAiAdvanced] = useState(false);
+  const [aiHasKey, setAiHasKey] = useState(false);
   const { cvs, setCvs } = useCvs();
   const appearance = useAppearance();
   const restored = useRef(false);
@@ -90,7 +112,12 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
     let cancelled = false;
     void (async () => {
       try {
-        const [state, portals] = await Promise.all([api.profile(), api.portals().catch(() => null)]);
+        const [state, portals, env, ai] = await Promise.all([
+          api.profile(),
+          api.portals().catch(() => null),
+          api.environment().catch(() => null),
+          api.aiSettings().catch(() => null),
+        ]);
         if (cancelled) return;
         setProfile(state.profile);
         if (portals) {
@@ -99,6 +126,12 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
             allow: [...(portals.location_filter?.allow || [])],
             salaryMin: portals.salary_filter?.min ? String(portals.salary_filter.min) : "",
           });
+        }
+        if (env?.checks) setEnvChecks(env.checks);
+        if (ai) {
+          setAiModel(ai.model || "gpt-4.1-mini");
+          setAiBaseUrl(ai.baseUrl || "https://api.openai.com/v1");
+          setAiHasKey(Boolean(ai.hasKey));
         }
         const saved = state.onboardingStep ?? 0;
         if (!restored.current && saved > 0) {
@@ -141,6 +174,21 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
             min: wants.salaryMin ? Number(wants.salaryMin) : 0,
             currency: "USD",
           },
+        });
+      } else if (step.id === "ai" && aiKey.trim()) {
+        await api.updateAiSettings({
+          provider: "chatgpt",
+          model: aiModel,
+          baseUrl: aiBaseUrl,
+          apiKey: aiKey.trim(),
+        });
+        setAiHasKey(true);
+        setAiKey("");
+      } else if (step.id === "ai" && (aiModel || aiBaseUrl)) {
+        await api.updateAiSettings({
+          provider: "chatgpt",
+          model: aiModel,
+          baseUrl: aiBaseUrl,
         });
       }
       return true;
@@ -186,15 +234,21 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
   }
 
   const displayName = profile.preferredName || profile.firstName;
-  const canSkip = step.id === "cv" || step.id === "wants" || step.id === "sources" || step.id === "theme";
+  const canSkip =
+    step.id === "cv" ||
+    step.id === "wants" ||
+    step.id === "sources" ||
+    step.id === "theme" ||
+    step.id === "system" ||
+    step.id === "ai";
 
   const body = useMemo(() => {
     switch (step.id) {
       case "welcome":
         return (
           <div>
-            <span className="mb-5 inline-flex items-center gap-2 rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground">
-              <Sparkles className="size-3.5" /> Project X
+            <span className="mb-5 inline-flex overflow-hidden rounded-xl border border-border shadow-sm">
+              <BrandMark size={36} className="rounded-none" />
             </span>
             <h1 className="text-balance text-4xl font-semibold tracking-tight sm:text-5xl">
               Apply to the right jobs, <span className="text-primary">faster</span>.
@@ -217,6 +271,46 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
               ))}
             </ul>
           </div>
+        );
+      case "system":
+        return (
+          <StepShell
+            icon={<MonitorCheck className="size-6" />}
+            title="System check"
+            description="Herald checks what's already on this Mac. Soft fails are fine to continue; install what you need for Apply and scans."
+          >
+            <ul className="space-y-2">
+              {(envChecks || []).map((c) => (
+                <li
+                  key={c.id}
+                  className="flex items-start gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm"
+                >
+                  {c.ok ? (
+                    <Check className="mt-0.5 size-4 shrink-0 text-status-accepted" />
+                  ) : (
+                    <X className="mt-0.5 size-4 shrink-0 text-destructive" />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium">{c.label}</span>
+                    <span className="mt-0.5 block text-muted-foreground">{c.detail}</span>
+                    {!c.ok && c.installUrl ? (
+                      <a
+                        className="mt-1 inline-block text-primary underline-offset-2 hover:underline"
+                        href={c.installUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Install
+                      </a>
+                    ) : null}
+                  </span>
+                </li>
+              ))}
+              {!envChecks ? (
+                <li className="text-sm text-muted-foreground">Checking environment…</li>
+              ) : null}
+            </ul>
+          </StepShell>
         );
       case "cv":
         return (
@@ -364,6 +458,46 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
             />
           </StepShell>
         );
+      case "ai":
+        return (
+          <StepShell
+            icon={<Sparkles className="size-6" />}
+            title="Connect ChatGPT"
+            description="Optional. Powers job evaluation, Apply answers, and the assistant. Your key stays on this Mac."
+          >
+            <div className="space-y-4">
+              <Field label="Model" htmlFor="ob-ai-model">
+                <Input id="ob-ai-model" value={aiModel} onChange={(e) => setAiModel(e.target.value)} />
+              </Field>
+              <Field label={`API key${aiHasKey ? " (saved)" : ""}`} htmlFor="ob-ai-key">
+                <Input
+                  id="ob-ai-key"
+                  type="password"
+                  value={aiKey}
+                  onChange={(e) => setAiKey(e.target.value)}
+                  placeholder={aiHasKey ? "••••••••" : "sk-…"}
+                  autoComplete="off"
+                />
+              </Field>
+              <button
+                type="button"
+                className="text-sm text-muted-foreground underline-offset-2 hover:underline"
+                onClick={() => setAiAdvanced((v) => !v)}
+              >
+                {aiAdvanced ? "Hide advanced" : "Advanced (base URL)"}
+              </button>
+              {aiAdvanced ? (
+                <Field label="Base URL" htmlFor="ob-ai-url">
+                  <Input
+                    id="ob-ai-url"
+                    value={aiBaseUrl}
+                    onChange={(e) => setAiBaseUrl(e.target.value)}
+                  />
+                </Field>
+              ) : null}
+            </div>
+          </StepShell>
+        );
       case "done":
         return (
           <StepShell
@@ -399,7 +533,24 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
         );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step.id, profile, wants, cvs, importSummary, busy, appearance, resolved, startScan, startTour, displayName]);
+  }, [
+    step.id,
+    profile,
+    wants,
+    cvs,
+    importSummary,
+    busy,
+    appearance,
+    startScan,
+    startTour,
+    displayName,
+    envChecks,
+    aiModel,
+    aiKey,
+    aiBaseUrl,
+    aiAdvanced,
+    aiHasKey,
+  ]);
 
   const last = stepIndex === STEPS.length - 1;
 
@@ -466,7 +617,7 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
           {last ? (
             <Button size="lg" onClick={() => void finish()} disabled={busy}>
               {busy ? <Loader2 className="animate-spin" /> : null}
-              Enter Project X
+              Enter Herald
               <ArrowRight />
             </Button>
           ) : (
