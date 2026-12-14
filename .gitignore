@@ -34,6 +34,12 @@ dist-ssr
 *.tsbuildinfo
 vite.config.js
 vite.config.d.ts
+# Bundle runtime (populated by prepare-bundle.mjs; keep folder for Tauri)
+src-tauri/resources/runtime/**
+!src-tauri/resources/runtime/.gitkeep
+
+# Tauri
+src-tauri/target
 
 # career-ops overlay sync stamp (local)
 vendor/career-ops-overlay/.last-sync.json
