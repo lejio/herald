@@ -13,7 +13,7 @@ import {
   portalHealthPath,
 } from "./paths.mjs";
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 export const JOB_STATUSES = [
   "inbox",
@@ -185,6 +185,7 @@ function migrateSchema(db) {
   migrateToV2(db);
   migrateToV3(db);
   migrateToV4(db);
+  migrateToV5(db);
 
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get("schema_version");
   if (!row) {
@@ -554,6 +555,47 @@ function migrateToV4(db) {
   }
 }
 
+function migrateToV5(db) {
+  if (!tableHasColumn(db, "inbox_jobs", "external_ids_json")) {
+    db.exec(`ALTER TABLE inbox_jobs ADD COLUMN external_ids_json TEXT`);
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sync_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      local_id TEXT NOT NULL,
+      remote_id TEXT NOT NULL,
+      last_local_hash TEXT,
+      last_remote_hash TEXT,
+      last_synced_at TEXT,
+      UNIQUE(provider, entity_type, local_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_sync_links_remote
+      ON sync_links(provider, entity_type, remote_id);
+
+    CREATE TABLE IF NOT EXISTS sync_conflicts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      local_id TEXT,
+      remote_id TEXT,
+      field TEXT NOT NULL DEFAULT '',
+      local_value_json TEXT,
+      remote_value_json TEXT,
+      local_updated_at TEXT,
+      remote_updated_at TEXT,
+      status TEXT NOT NULL DEFAULT 'open',
+      resolution TEXT,
+      created_at TEXT NOT NULL,
+      resolved_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_sync_conflicts_open
+      ON sync_conflicts(provider, status, created_at);
+  `);
+}
+
 function metaGet(db, key) {
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
   return row?.value ?? null;
@@ -803,6 +845,10 @@ function mapJobRow(row, index = 0) {
         ? row.score
         : undefined;
   const verdict = row.eval_verdict || row.verdict || undefined;
+  const labels = row.labels_json ? safeJson(row.labels_json) : undefined;
+  const externalIds = row.external_ids_json
+    ? safeJson(row.external_ids_json)
+    : undefined;
   return {
     id: row.id,
     line: index + 1,
@@ -817,7 +863,9 @@ function mapJobRow(row, index = 0) {
     note: row.note || undefined,
     appliedAt: row.applied_at || undefined,
     statusChangedAt: row.status_changed_at || undefined,
-    labels: row.labels_json ? safeJson(row.labels_json) : undefined,
+    labels,
+    externalIds:
+      externalIds && typeof externalIds === "object" ? externalIds : undefined,
     evaluationId: row.evaluation_id || undefined,
     tailoredCvId: row.tailored_cv_id || undefined,
     hasCover: Boolean(row.cover_md),
@@ -1164,15 +1212,22 @@ export function upsertInboxJobs(jobs = []) {
  *   postedAt?: string,
  *   note?: string,
  *   labels?: Record<string, string>,
+ *   externalIds?: Record<string, string>,
  * }} job
  */
 export function ingestOfferToInbox(job) {
   if (!job?.url) return null;
   const db = getDb();
   const existing = db
-    .prepare(`SELECT id, done, status FROM inbox_jobs WHERE url = ?`)
+    .prepare(`SELECT id, done, status, labels_json, external_ids_json FROM inbox_jobs WHERE url = ?`)
     .get(job.url);
-  const labels = job.labels ? JSON.stringify(job.labels) : null;
+  const labels = mergeJsonObjects(existing?.labels_json, job.labels);
+  const externalIds = mergeJsonObjects(
+    existing?.external_ids_json,
+    job.externalIds,
+  );
+  const labelsJson = labels ? JSON.stringify(labels) : null;
+  const externalIdsJson = externalIds ? JSON.stringify(externalIds) : null;
   const ts = nowIso();
 
   if (existing) {
@@ -1185,6 +1240,7 @@ export function ingestOfferToInbox(job) {
         posted_at = COALESCE(?, posted_at),
         note = COALESCE(?, note),
         labels_json = COALESCE(?, labels_json),
+        external_ids_json = COALESCE(?, external_ids_json),
         updated_at = ?
        WHERE id = ?`,
     ).run(
@@ -1194,7 +1250,8 @@ export function ingestOfferToInbox(job) {
       job.compensation || null,
       job.postedAt || null,
       job.note || null,
-      labels,
+      labelsJson,
+      externalIdsJson,
       ts,
       existing.id,
     );
@@ -1212,8 +1269,8 @@ export function ingestOfferToInbox(job) {
   const info = db
     .prepare(
       `INSERT INTO inbox_jobs
-        (url, done, status, status_changed_at, company, role, location, compensation, posted_at, note, labels_json, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (url, done, status, status_changed_at, company, role, location, compensation, posted_at, note, labels_json, external_ids_json, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       job.url,
@@ -1226,7 +1283,8 @@ export function ingestOfferToInbox(job) {
       job.compensation || null,
       job.postedAt || null,
       resolved.note,
-      labels,
+      labelsJson,
+      externalIdsJson,
       maxOrder + 1,
       ts,
       ts,
@@ -1235,6 +1293,262 @@ export function ingestOfferToInbox(job) {
     created: true,
     job: mapJobRow(getJobRowWithEval(db, info.lastInsertRowid)),
     counts: jobStatusCounts(),
+  };
+}
+
+function mergeJsonObjects(existingJson, incoming) {
+  if (!incoming || typeof incoming !== "object") {
+    return existingJson ? safeJson(existingJson) : null;
+  }
+  const base =
+    existingJson && typeof existingJson === "string"
+      ? safeJson(existingJson) || {}
+      : {};
+  return { ...base, ...incoming };
+}
+
+/**
+ * @param {number} jobId
+ */
+export function getInboxJobById(jobId) {
+  const db = getDb();
+  const row = getJobRowWithEval(db, jobId);
+  return row ? mapJobRow(row) : null;
+}
+
+/**
+ * @param {string} url
+ */
+export function findInboxJobByUrl(url) {
+  if (!url) return null;
+  const db = getDb();
+  const row = db
+    .prepare(`${JOB_SELECT_WITH_EVAL} WHERE j.url = ? LIMIT 1`)
+    .get(url);
+  return row ? mapJobRow(row) : null;
+}
+
+/**
+ * Find a job by freehire public slug (external_ids or labels).
+ * @param {string} slug
+ */
+export function findInboxJobByFreehireSlug(slug) {
+  if (!slug) return null;
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `${JOB_SELECT_WITH_EVAL}
+       WHERE j.external_ids_json LIKE ?
+          OR j.labels_json LIKE ?
+       ORDER BY j.id ASC`,
+    )
+    .all(`%"freehireSlug":"${slug}"%`, `%"freehireSlug":"${slug}"%`);
+  for (const row of rows) {
+    const mapped = mapJobRow(row);
+    const fromExt = mapped.externalIds?.freehireSlug;
+    const fromLabel = mapped.labels?.freehireSlug;
+    if (fromExt === slug || fromLabel === slug) return mapped;
+  }
+  return null;
+}
+
+/**
+ * @param {number} jobId
+ * @param {Record<string, string>} ids
+ */
+export function mergeJobExternalIds(jobId, ids) {
+  const db = getDb();
+  const row = db
+    .prepare(`SELECT external_ids_json, labels_json FROM inbox_jobs WHERE id = ?`)
+    .get(jobId);
+  if (!row) throw new Error("Job not found");
+  const externalIds = mergeJsonObjects(row.external_ids_json, ids) || {};
+  const labels = mergeJsonObjects(row.labels_json, {
+    source: ids.source || "freehire",
+    freehireSlug: ids.freehireSlug,
+  });
+  db.prepare(
+    `UPDATE inbox_jobs SET external_ids_json = ?, labels_json = ?, updated_at = ? WHERE id = ?`,
+  ).run(JSON.stringify(externalIds), JSON.stringify(labels), nowIso(), jobId);
+  return getInboxJobById(jobId);
+}
+
+/**
+ * @param {number} jobId
+ * @param {string | null | undefined} note
+ */
+export async function setJobNote(jobId, note) {
+  const db = getDb();
+  const row = db.prepare(`SELECT id FROM inbox_jobs WHERE id = ?`).get(jobId);
+  if (!row) throw new Error("Job not found");
+  db.prepare(`UPDATE inbox_jobs SET note = ?, updated_at = ? WHERE id = ?`).run(
+    note == null ? null : String(note),
+    nowIso(),
+    jobId,
+  );
+  await exportPipelineMarkdown(db);
+  return getInboxJobById(jobId);
+}
+
+/**
+ * @param {{
+ *   provider: string,
+ *   entityType: string,
+ *   localId: string,
+ *   remoteId: string,
+ *   localHash?: string | null,
+ *   remoteHash?: string | null,
+ * }} link
+ */
+export function upsertSyncLink(link) {
+  const db = getDb();
+  const ts = nowIso();
+  db.prepare(
+    `INSERT INTO sync_links
+      (provider, entity_type, local_id, remote_id, last_local_hash, last_remote_hash, last_synced_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider, entity_type, local_id) DO UPDATE SET
+       remote_id = excluded.remote_id,
+       last_local_hash = excluded.last_local_hash,
+       last_remote_hash = excluded.last_remote_hash,
+       last_synced_at = excluded.last_synced_at`,
+  ).run(
+    link.provider,
+    link.entityType,
+    String(link.localId),
+    String(link.remoteId),
+    link.localHash ?? null,
+    link.remoteHash ?? null,
+    ts,
+  );
+  return db
+    .prepare(
+      `SELECT * FROM sync_links WHERE provider = ? AND entity_type = ? AND local_id = ?`,
+    )
+    .get(link.provider, link.entityType, String(link.localId));
+}
+
+/**
+ * @param {string} provider
+ * @param {string} entityType
+ * @param {string} localId
+ */
+export function getSyncLink(provider, entityType, localId) {
+  return (
+    getDb()
+      .prepare(
+        `SELECT * FROM sync_links WHERE provider = ? AND entity_type = ? AND local_id = ?`,
+      )
+      .get(provider, entityType, String(localId)) || null
+  );
+}
+
+/**
+ * @param {string} provider
+ * @param {string} entityType
+ * @param {string} remoteId
+ */
+export function getSyncLinkByRemote(provider, entityType, remoteId) {
+  return (
+    getDb()
+      .prepare(
+        `SELECT * FROM sync_links WHERE provider = ? AND entity_type = ? AND remote_id = ? LIMIT 1`,
+      )
+      .get(provider, entityType, String(remoteId)) || null
+  );
+}
+
+/**
+ * @param {{
+ *   provider: string,
+ *   entityType: string,
+ *   localId?: string | null,
+ *   remoteId?: string | null,
+ *   field?: string,
+ *   localValue?: unknown,
+ *   remoteValue?: unknown,
+ *   localUpdatedAt?: string | null,
+ *   remoteUpdatedAt?: string | null,
+ * }} conflict
+ */
+export function insertSyncConflict(conflict) {
+  const db = getDb();
+  const info = db
+    .prepare(
+      `INSERT INTO sync_conflicts
+        (provider, entity_type, local_id, remote_id, field, local_value_json, remote_value_json,
+         local_updated_at, remote_updated_at, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+    )
+    .run(
+      conflict.provider,
+      conflict.entityType,
+      conflict.localId != null ? String(conflict.localId) : null,
+      conflict.remoteId != null ? String(conflict.remoteId) : null,
+      conflict.field || "",
+      JSON.stringify(conflict.localValue ?? null),
+      JSON.stringify(conflict.remoteValue ?? null),
+      conflict.localUpdatedAt || null,
+      conflict.remoteUpdatedAt || null,
+      nowIso(),
+    );
+  return getSyncConflict(info.lastInsertRowid);
+}
+
+/**
+ * @param {number|string} id
+ */
+export function getSyncConflict(id) {
+  const row = getDb()
+    .prepare(`SELECT * FROM sync_conflicts WHERE id = ?`)
+    .get(id);
+  return row ? mapConflictRow(row) : null;
+}
+
+/**
+ * @param {{ provider?: string, status?: string }} [opts]
+ */
+export function listSyncConflicts(opts = {}) {
+  const provider = opts.provider || "freehire";
+  const status = opts.status || "open";
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM sync_conflicts
+       WHERE provider = ? AND status = ?
+       ORDER BY created_at DESC, id DESC`,
+    )
+    .all(provider, status);
+  return rows.map(mapConflictRow);
+}
+
+/**
+ * @param {number|string} id
+ * @param {string} resolution
+ */
+export function resolveSyncConflictRow(id, resolution) {
+  const db = getDb();
+  db.prepare(
+    `UPDATE sync_conflicts SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?`,
+  ).run(resolution, nowIso(), id);
+  return getSyncConflict(id);
+}
+
+function mapConflictRow(row) {
+  return {
+    id: row.id,
+    provider: row.provider,
+    entityType: row.entity_type,
+    localId: row.local_id,
+    remoteId: row.remote_id,
+    field: row.field || "",
+    localValue: safeJson(row.local_value_json),
+    remoteValue: safeJson(row.remote_value_json),
+    localUpdatedAt: row.local_updated_at || null,
+    remoteUpdatedAt: row.remote_updated_at || null,
+    status: row.status,
+    resolution: row.resolution || null,
+    createdAt: row.created_at,
+    resolvedAt: row.resolved_at || null,
   };
 }
 

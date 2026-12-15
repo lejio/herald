@@ -1,4 +1,10 @@
-export type ScanKind = "ats-full" | "portals" | "hn" | "dayforce" | "unknown";
+export type ScanKind =
+  | "ats-full"
+  | "portals"
+  | "hn"
+  | "dayforce"
+  | "freehire"
+  | "unknown";
 
 export type AtsSourceStatus =
   | "queued"
@@ -1089,10 +1095,12 @@ export function parseScanProgress(
     scanType === "ats-full" ||
     scanType === "portals" ||
     scanType === "hn" ||
-    scanType === "dayforce"
+    scanType === "dayforce" ||
+    scanType === "freehire"
       ? scanType
       : detectKind(logs);
 
+  if (preferred === "freehire") return parseFreehireProgress(logs);
   if (preferred === "portals") return parsePortalsProgress(logs);
   if (preferred === "hn") return parseHnProgress(logs);
   if (preferred === "dayforce") return parseDayforceProgress(logs);
@@ -1107,6 +1115,8 @@ export function parseScanProgress(
   if (hn.detected) return hn;
   const dayforce = parseDayforceProgress(logs);
   if (dayforce.detected) return dayforce;
+  const freehire = parseFreehireProgress(logs);
+  if (freehire.detected) return freehire;
   return emptyProgress("unknown");
 }
 
@@ -1119,6 +1129,76 @@ export function isStructuredScanType(scanType?: string | null): boolean {
     scanType === "ats-full" ||
     scanType === "portals" ||
     scanType === "hn" ||
-    scanType === "dayforce"
+    scanType === "dayforce" ||
+    scanType === "freehire"
   );
+}
+
+function parseFreehireProgress(logs: LogLine[]): ScanProgress {
+  const lines = logs.map((l) => String(l.line ?? ""));
+  let matches = 0;
+  let detected = false;
+  let complete = false;
+  let limit: number | null = null;
+  const events: ScanProgressEvent[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.includes("[freehire] Searching")) {
+      detected = true;
+      events.push({
+        kind: "run_start",
+        label: "freehire search started",
+        detail: trimmed,
+      });
+      const lim = trimmed.match(/"limit":\s*(\d+)/);
+      if (lim) limit = Number(lim[1]);
+    }
+    if (trimmed.includes("[freehire]") && trimmed.includes("hit(s)")) {
+      detected = true;
+      complete = true;
+      events.push({ kind: "complete", label: "freehire search finished", detail: trimmed });
+    }
+    try {
+      const start = trimmed.indexOf("{");
+      if (start < 0) continue;
+      const ev = JSON.parse(trimmed.slice(start));
+      if (ev?.kind === "offer") {
+        detected = true;
+        matches += 1;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return {
+    ...emptyProgress("freehire", {
+      scannedLabel: "Jobs fetched",
+      matchesLabel: "Offers",
+      activeLabel: "Source",
+    }),
+    detected,
+    complete,
+    matches,
+    companiesScanned: matches,
+    limit,
+    events,
+    activeAts: detected && !complete ? "freehire" : null,
+    sources: detected
+      ? [
+          {
+            ats: "freehire",
+            status: complete ? "done" : "active",
+            companies: limit,
+            scanned: matches,
+            matches,
+            unreachable: null,
+            retired: null,
+            warnings: [],
+          },
+        ]
+      : [],
+  };
 }

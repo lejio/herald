@@ -1,4 +1,5 @@
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -73,6 +74,7 @@ export function ScanParamsFields({
 }) {
   const isAtsFull = value.scanType === "ats-full";
   const isPortals = value.scanType === "portals";
+  const isFreehire = value.scanType === "freehire";
 
   function patch(partial: Partial<ScanParamsState>) {
     onChange({ ...value, ...partial });
@@ -85,7 +87,15 @@ export function ScanParamsFields({
         <select
           id={`${idPrefix}-type`}
           value={value.scanType}
-          onChange={(e) => patch({ scanType: e.target.value })}
+          onChange={(e) => {
+            const scanType = e.target.value;
+            patch({
+              scanType,
+              ...(scanType === "freehire" && value.scanDepth > 100
+                ? { scanDepth: 50 }
+                : {}),
+            });
+          }}
           className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm dark:bg-input/30"
         >
           {SCAN_TYPE_OPTIONS.map((opt) => (
@@ -98,7 +108,7 @@ export function ScanParamsFields({
 
       <SliderField
         id={`${idPrefix}-since`}
-        label="Days since"
+        label={isFreehire ? "Posted within" : "Days since"}
         value={value.sinceDays}
         min={1}
         max={SINCE_MAX_DAYS}
@@ -108,14 +118,64 @@ export function ScanParamsFields({
 
       <SliderField
         id={`${idPrefix}-depth`}
-        label="Scan depth"
-        value={value.scanDepth}
-        min={DEPTH_MIN}
-        max={DEPTH_MAX}
-        step={10}
-        suffix="companies"
-        onChange={(scanDepth) => patch({ scanDepth, shuffle: true })}
+        label={isFreehire ? "Result limit" : "Scan depth"}
+        value={isFreehire ? Math.min(100, value.scanDepth) : value.scanDepth}
+        min={isFreehire ? 10 : DEPTH_MIN}
+        max={isFreehire ? 100 : DEPTH_MAX}
+        step={isFreehire ? 5 : 10}
+        suffix={isFreehire ? "jobs" : "companies"}
+        onChange={(scanDepth) =>
+          patch({ scanDepth, shuffle: isAtsFull ? true : value.shuffle })
+        }
       />
+
+      {isFreehire ? (
+        <div className="space-y-3 rounded-lg border border-border px-3 py-3">
+          <p className="text-sm font-medium">freehire filters</p>
+          <p className="text-[11px] text-muted-foreground">
+            Uses the freehire deduped catalogue. Defaults also live in Settings
+            under freehire.
+          </p>
+          <div className="space-y-1.5">
+            <Label htmlFor={`${idPrefix}-fh-q`}>Query</Label>
+            <Input
+              id={`${idPrefix}-fh-q`}
+              value={value.freehireQ}
+              onChange={(e) => patch({ freehireQ: e.target.value })}
+              placeholder="e.g. golang"
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-countries`}>Countries</Label>
+              <Input
+                id={`${idPrefix}-fh-countries`}
+                value={value.freehireCountries}
+                onChange={(e) => patch({ freehireCountries: e.target.value })}
+                placeholder="US,DE"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-mode`}>Work mode</Label>
+              <Input
+                id={`${idPrefix}-fh-mode`}
+                value={value.freehireWorkMode}
+                onChange={(e) => patch({ freehireWorkMode: e.target.value })}
+                placeholder="remote"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-seniority`}>Seniority</Label>
+              <Input
+                id={`${idPrefix}-fh-seniority`}
+                value={value.freehireSeniority}
+                onChange={(e) => patch({ freehireSeniority: e.target.value })}
+                placeholder="senior"
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
         <div>

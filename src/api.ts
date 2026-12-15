@@ -100,12 +100,68 @@ export type InboxJob = {
   appliedAt?: string;
   statusChangedAt?: string;
   labels?: Record<string, string>;
+  externalIds?: Record<string, string>;
   evaluationId?: number;
   tailoredCvId?: string;
   hasCover?: boolean;
   /** Fit score (0–5) from the linked evaluation, when one exists. */
   score?: number;
   verdict?: string;
+};
+
+export type FreehireCapabilities = {
+  jobSource: boolean;
+  pullPipeline: boolean;
+  pushPipeline: boolean;
+  pullProfile: boolean;
+  pushProfile: boolean;
+  pullCv: boolean;
+  pushCv: boolean;
+};
+
+export type FreehireSettings = {
+  enabled: boolean;
+  hasKey: boolean;
+  apiKey: string;
+  capabilities: FreehireCapabilities;
+  searchDefaults: {
+    q: string;
+    countries: string;
+    work_mode: string;
+    seniority: string;
+    posted_within_days: number;
+    limit: number;
+  };
+  lastSyncAt: string | null;
+  lastSyncSummary: Record<string, unknown> | null;
+};
+
+export type FreehireSyncSummary = {
+  pulled: number;
+  pushed: number;
+  skipped: number;
+  created: number;
+  conflicts: number;
+  errors: string[];
+  profile?: string | null;
+  cv?: string | null;
+};
+
+export type FreehireConflict = {
+  id: number;
+  provider: string;
+  entityType: string;
+  localId: string | null;
+  remoteId: string | null;
+  field: string;
+  localValue: unknown;
+  remoteValue: unknown;
+  localUpdatedAt?: string | null;
+  remoteUpdatedAt?: string | null;
+  status: string;
+  resolution?: string | null;
+  createdAt: string;
+  resolvedAt?: string | null;
 };
 
 export type JobEvaluation = {
@@ -916,6 +972,39 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  freehireSettings: () => json<FreehireSettings>("/api/freehire/settings"),
+  updateFreehireSettings: (body: Record<string, unknown>) =>
+    json<FreehireSettings>("/api/freehire/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  testFreehire: (body: Record<string, unknown> = {}) =>
+    json<{ ok: boolean; me?: unknown }>("/api/freehire/test", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  syncFreehire: () =>
+    json<{
+      summary: FreehireSyncSummary;
+      conflictCount: number;
+      conflicts: FreehireConflict[];
+    }>("/api/freehire/sync", {
+      method: "POST",
+      body: "{}",
+    }),
+  freehireConflicts: () =>
+    json<{ conflicts: FreehireConflict[] }>("/api/freehire/conflicts"),
+  resolveFreehireConflict: (
+    id: number | string,
+    choice: "local" | "remote" | "skip",
+  ) =>
+    json<{ conflict: FreehireConflict; applied: boolean }>(
+      `/api/freehire/conflicts/${id}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify({ choice }),
+      },
+    ),
   getEvaluation: (id: number) =>
     json<{ evaluation: JobEvaluation }>(`/api/evaluations/${id}`),
   getJobEvaluation: (jobId: number) =>
@@ -1511,6 +1600,11 @@ export type ScanRequest = {
   includeBlacklisted?: boolean;
   rediscover404?: boolean;
   quiet?: boolean;
+  q?: string;
+  countries?: string;
+  work_mode?: string;
+  seniority?: string;
+  posted_within_days?: number;
 };
 
 async function runSsePost(

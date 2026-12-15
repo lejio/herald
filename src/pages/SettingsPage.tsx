@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { AiSettings } from "@/components/settings/AiSettings";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
 import { DataSettings } from "@/components/settings/DataSettings";
+import { FreehireSettings } from "@/components/settings/FreehireSettings";
 import { HelpSettings } from "@/components/settings/HelpSettings";
 import { StorageSettings } from "@/components/settings/StorageSettings";
 import { TrackingDefaultsForm } from "@/components/company/TrackingDefaultsForm";
@@ -18,6 +19,7 @@ const SECTIONS: { id: SettingsSection; label: string; title: string; description
   { id: "appearance", label: "Appearance", title: "Appearance", description: "Make it look and feel the way you like." },
   { id: "storage", label: "Storage", title: "Storage", description: "See what's using space and clean it up." },
   { id: "ai", label: "AI", title: "AI", description: "ChatGPT API for evaluation, Apply answers, and the assistant." },
+  { id: "freehire", label: "freehire", title: "freehire.me", description: "Job source and sync for pipeline, profile, and CV." },
   { id: "tracking", label: "Tracking limits", title: "Application limits", description: "How many times you'll apply to a single company." },
   { id: "help", label: "Help & tours", title: "Help and tours", description: "Replay the guided tours." },
   { id: "data", label: "Data & reset", title: "Data and reset", description: "Export, redo setup, or start over." },
@@ -152,6 +154,7 @@ export function SettingsPage({ part, onPartChange, onRedoSetup, onReset }: Props
         {active.id === "appearance" && <AppearanceSettings />}
         {active.id === "storage" && <StorageSettings />}
         {active.id === "ai" && <AiSettings />}
+        {active.id === "freehire" && <FreehireSettings />}
         {active.id === "tracking" && <TrackingDefaultsForm />}
         {active.id === "help" && <HelpSettings />}
         {active.id === "data" && <DataSettings onRedoSetup={onRedoSetup} onReset={onReset} />}

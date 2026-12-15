@@ -37,6 +37,8 @@ export function parseLiveOfferLine(line) {
     location: ev.location || null,
     postedAt: ev.postedAt || null,
     source: typeof ev.source === "string" ? ev.source : "",
+    freehireSlug:
+      typeof ev.freehireSlug === "string" ? ev.freehireSlug.trim() : "",
   };
 }
 
@@ -49,13 +51,24 @@ export function parseLiveOfferLine(line) {
  *   location?: string | null,
  *   postedAt?: string | null,
  *   source?: string,
+ *   freehireSlug?: string,
  * }} offer
  */
 export function offerToInboxJob(offer) {
-  const labels =
-    offer.source && String(offer.source).trim()
-      ? { source: String(offer.source).trim() }
-      : undefined;
+  /** @type {Record<string, string> | undefined} */
+  let labels;
+  const source = offer.source && String(offer.source).trim();
+  const slug = offer.freehireSlug && String(offer.freehireSlug).trim();
+  if (source || slug) {
+    labels = {};
+    if (source) labels.source = source;
+    if (slug) labels.freehireSlug = slug;
+  }
+  /** @type {Record<string, string> | undefined} */
+  let externalIds;
+  if (slug) {
+    externalIds = { freehireSlug: slug };
+  }
   return {
     url: String(offer.url || "").trim(),
     company: String(offer.company || "").trim() || "Unknown",
@@ -65,5 +78,6 @@ export function offerToInboxJob(offer) {
     status: "inbox",
     done: false,
     labels,
+    externalIds,
   };
 }

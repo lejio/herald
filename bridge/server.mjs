@@ -102,6 +102,19 @@ import {
   getEvaluateSettings,
   setEvaluateSettings,
 } from "./evaluate.mjs";
+import {
+  getFreehireSettingsPublic,
+  setFreehireSettings,
+} from "./freehire-settings.mjs";
+import {
+  FreehireApiError,
+} from "./freehire-client.mjs";
+import {
+  testFreehireConnection,
+  runFreehireSync,
+  listFreehireConflicts,
+  resolveFreehireConflict,
+} from "./freehire-sync.mjs";
 import { runWorkerStream, listWorkers, getWorker, cancelWorker } from "./workers.mjs";
 import { generateTailoredCv, getJobTailoredCvId } from "./tailored-cv.mjs";
 import { draftCoverLetter, getJobCover } from "./cover.mjs";
@@ -986,6 +999,86 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       send(res, 200, setEvaluateSettings(body));
       return;
+    }
+
+    // --- freehire.me integration ---
+    if (req.method === "GET" && path === "/api/freehire/settings") {
+      await ensureDataLayout();
+      send(res, 200, getFreehireSettingsPublic());
+      return;
+    }
+
+    if (req.method === "PUT" && path === "/api/freehire/settings") {
+      await ensureDataLayout();
+      const body = await readJson(req);
+      send(res, 200, setFreehireSettings(body || {}));
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/freehire/test") {
+      await ensureDataLayout();
+      try {
+        const body = await readJson(req).catch(() => ({}));
+        const result = await testFreehireConnection({
+          apiKey: body?.apiKey || undefined,
+        });
+        send(res, 200, result);
+      } catch (err) {
+        const status = err instanceof FreehireApiError ? err.status || 400 : 400;
+        send(res, status >= 400 && status < 600 ? status : 400, {
+          error: err?.message || String(err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/freehire/sync") {
+      await ensureDataLayout();
+      try {
+        const result = await runFreehireSync();
+        send(res, 200, result);
+      } catch (err) {
+        const status = err instanceof FreehireApiError ? err.status || 400 : 400;
+        send(res, status >= 400 && status < 600 ? status : 400, {
+          error: err?.message || String(err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/freehire/conflicts") {
+      await ensureDataLayout();
+      send(res, 200, { conflicts: listFreehireConflicts() });
+      return;
+    }
+
+    {
+      const resolveMatch = path.match(
+        /^\/api\/freehire\/conflicts\/([^/]+)\/resolve$/,
+      );
+      if (req.method === "POST" && resolveMatch) {
+        await ensureDataLayout();
+        try {
+          const body = await readJson(req);
+          const choice = body?.choice;
+          if (choice !== "local" && choice !== "remote" && choice !== "skip") {
+            send(res, 400, { error: "choice must be local, remote, or skip" });
+            return;
+          }
+          const result = await resolveFreehireConflict(
+            resolveMatch[1],
+            choice,
+          );
+          send(res, 200, result);
+        } catch (err) {
+          const status =
+            err instanceof FreehireApiError ? err.status || 400 : 400;
+          send(res, status >= 400 && status < 600 ? status : 400, {
+            error: err?.message || String(err),
+          });
+        }
+        return;
+      }
     }
 
     // --- UI context + MCP command bus ---

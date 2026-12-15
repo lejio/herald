@@ -32,6 +32,7 @@ export const SETTINGS_SECTIONS = [
   "appearance",
   "storage",
   "ai",
+  "freehire",
   "tracking",
   "help",
   "data",

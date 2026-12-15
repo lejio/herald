@@ -26,7 +26,7 @@ import { filterLiveOffers } from "./obscura-liveness.mjs";
 import { stopSession as stopObscuraSession } from "./obscura-browser.mjs";
 import { offerToInboxJob, parseLiveOfferLine } from "./scan-offers.mjs";
 
-/** @type {{ child: import('node:child_process').ChildProcess, startedAt: string, scanType: string } | null} */
+/** @type {{ child?: import('node:child_process').ChildProcess, abort?: AbortController, startedAt: string, scanType: string } | null} */
 let activeScan = null;
 
 const MAX_SESSION_LOGS = 2000;
@@ -62,6 +62,7 @@ export const SCAN_TYPES = {
   "ats-full": { script: "scan-ats-full.mjs", label: "Reverse ATS" },
   hn: { script: "scan-hn.mjs", label: "Hacker News" },
   dayforce: { script: "scan-dayforce.mjs", label: "Dayforce" },
+  freehire: { script: null, label: "freehire.me", inBridge: true },
 };
 
 const ATS_FULL_SEEDS = new Set(["yc", "a16z"]);
@@ -298,7 +299,7 @@ export function getActiveScan() {
   if (!activeScan) return null;
   return {
     running: true,
-    pid: activeScan.child.pid,
+    pid: activeScan.child?.pid ?? null,
     startedAt: activeScan.startedAt,
     scanType: activeScan.scanType,
   };
@@ -330,6 +331,13 @@ export function getScanSession() {
 export function cancelActiveScan() {
   // Also tear down Obscura if a liveness pass is in flight after the scanner exits.
   stopObscuraSession().catch(() => {});
+  if (activeScan?.abort) {
+    try {
+      activeScan.abort.abort();
+    } catch {
+      /* ignore */
+    }
+  }
   if (!activeScan?.child) {
     return { ok: true, message: "No scanner process; Obscura stop requested" };
   }
@@ -337,7 +345,7 @@ export function cancelActiveScan() {
     activeScan.child.kill("SIGTERM");
     setTimeout(() => {
       try {
-        activeScan?.child.kill("SIGKILL");
+        activeScan?.child?.kill("SIGKILL");
       } catch {
         /* ignore */
       }
@@ -395,6 +403,104 @@ function normalizeSeeds(seeds) {
  *   signal?: AbortSignal,
  * }} opts
  */
+async function runFreehireScanInBridge(opts = {}) {
+  const scanType = "freehire";
+  const session = beginScanSession(scanType);
+  const abort = new AbortController();
+  const onOuterAbort = () => {
+    try {
+      abort.abort();
+    } catch {
+      /* ignore */
+    }
+  };
+  opts.signal?.addEventListener("abort", onOuterAbort);
+  activeScan = {
+    startedAt: session.startedAt,
+    scanType,
+    abort,
+  };
+
+  const emitLine = (stream, line) => {
+    appendSessionLog(stream, line);
+    opts.onLine?.(stream, line);
+  };
+
+  try {
+    const { runFreehireSource } = await import("./freehire-source.mjs");
+    const result = await runFreehireSource({
+      ...opts,
+      signal: abort.signal,
+      onLine: emitLine,
+      onOffer: (payload) => {
+        if (payload?.offer?.url) {
+          rememberOffer(
+            {
+              kind: "offer",
+              company: payload.offer.company,
+              title: payload.offer.title,
+              url: payload.offer.url,
+              location: payload.offer.location,
+              postedAt: payload.offer.postedAt,
+              source: "freehire",
+            },
+            { commitToInbox: false },
+          );
+          markOffersInInbox([payload.offer.url]);
+        }
+        opts.onOffer?.(payload);
+      },
+    });
+
+    await flushPipelineExport().catch(() => {});
+
+    finishScanSession({
+      receipt: result.receipt || null,
+      exitCode: result.exitCode,
+      error: null,
+    });
+
+    try {
+      const runId = persistFinishedScan(session, {
+        receipt: result.receipt || null,
+        exitCode: result.exitCode,
+      });
+      emitLine("stderr", `[herald] Recorded scan run #${runId} in history`);
+      const offers = scanSession?.offers || [];
+      logActivity({
+        kind: "scan_completed",
+        message: `freehire scan finished: ${offers.length} found, ${offers.filter((o) => o.inInbox).length} new in inbox`,
+        details: {
+          runId,
+          scanType,
+          found: offers.length,
+          added: offers.filter((o) => o.inInbox).length,
+          exitCode: result.exitCode,
+        },
+      });
+    } catch (err) {
+      emitLine(
+        "stderr",
+        `[herald] failed to record scan history: ${err?.message || err}`,
+      );
+    }
+
+    return result;
+  } catch (err) {
+    const message = err?.message || String(err);
+    finishScanSession({ error: message, exitCode: 1 });
+    try {
+      persistFinishedScan(session, { exitCode: 1 });
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  } finally {
+    opts.signal?.removeEventListener("abort", onOuterAbort);
+    activeScan = null;
+  }
+}
+
 export async function runScan(opts = {}) {
   if (activeScan) {
     throw new Error("A scan is already running");
@@ -408,6 +514,10 @@ export async function runScan(opts = {}) {
   const typeInfo = SCAN_TYPES[scanType];
   if (!typeInfo) {
     throw new Error(`Unknown scan type: ${scanType}`);
+  }
+
+  if (typeInfo.inBridge && scanType === "freehire") {
+    return runFreehireScanInBridge(opts);
   }
 
   const code = codeRoot();
