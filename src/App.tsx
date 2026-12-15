@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { api, emptyProfile, profileDisplayName, type UserProfile } from "./api";
+import { BrandMark } from "@/components/BrandMark";
 import { Dock } from "@/components/Dock";
 import { Toaster } from "@/components/ui/sonner";
 import { SourcesPage } from "./pages/SourcesPage";
@@ -33,7 +34,7 @@ import {
   type PaletteCommand,
 } from "@/components/CommandPalette";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
-import { TourProvider, tourForSection, useTours } from "@/lib/tours";
+import { TourProvider, tourForSection, useTourNavigation, useTours } from "@/lib/tours";
 import { AssistantProvider } from "@/components/assistant/AssistantProvider";
 import { AssistantMount } from "@/components/assistant/AssistantMount";
 import { FocusedApplyFab } from "@/components/FocusedApplyFab";
@@ -98,22 +99,37 @@ function AppInner() {
     async function boot() {
       setBooting(true);
       setBootError(null);
-      try {
-        const [state, jobs] = await Promise.all([
-          api.profile(),
-          api.jobs().catch(() => null),
-        ]);
-        if (cancelled) return;
-        setProfile(state.profile);
-        setOnboardingCompleted(state.onboardingCompleted);
-        setJobBadge(jobs?.counts?.inbox ?? 0);
-        setReadyCount(jobs?.counts?.ready ?? 0);
-      } catch (err) {
-        if (cancelled) return;
-        setBootError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (!cancelled) setBooting(false);
+      // Packaged apps spawn the bridge on launch — retry briefly so the first
+      // paint does not flash the "bridge isn't running" screen.
+      const attempts = 8;
+      let lastErr: unknown = null;
+      for (let i = 0; i < attempts; i++) {
+        try {
+          const [state, jobs] = await Promise.all([
+            api.profile(),
+            api.jobs().catch(() => null),
+          ]);
+          if (cancelled) return;
+          setProfile(state.profile);
+          setOnboardingCompleted(Boolean(state.onboardingCompleted));
+          setJobBadge(jobs?.counts?.inbox ?? 0);
+          setReadyCount(jobs?.counts?.ready ?? 0);
+          setBootError(null);
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (cancelled) return;
+          if (i < attempts - 1) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        }
       }
+      if (cancelled) return;
+      if (lastErr) {
+        setBootError(lastErr instanceof Error ? lastErr.message : String(lastErr));
+      }
+      setBooting(false);
     }
     boot();
     return () => {
@@ -140,6 +156,7 @@ function AppInner() {
     },
     [dismissIdle],
   );
+  useTourNavigation(go);
 
   // Sync live page + apply context to the bridge for the MCP server, and run
   // navigate/apply commands enqueued from Cursor chat.
@@ -321,7 +338,7 @@ function AppInner() {
   if (booting) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground">
-        <img src="/herald-mark.svg" alt="" width={48} height={48} className="rounded-xl bg-white" />
+        <BrandMark size={48} className="rounded-xl" alt="" />
         <motion.div
           animate={{ opacity: [0.4, 1, 0.4] }}
           transition={{ duration: 1.6, repeat: Infinity }}
@@ -338,9 +355,11 @@ function AppInner() {
         <div className="max-w-md space-y-3 text-center">
           <h1 className="text-lg font-semibold">The local bridge isn't running</h1>
           <p className="text-sm text-muted-foreground">
-            Herald keeps your profile on this machine. Start the bridge with{" "}
-            <code className="font-mono text-xs">npm run bridge</code> or{" "}
-            <code className="font-mono text-xs">npm start</code>, then reload.
+            Herald keeps your profile on this machine and starts its local service
+            when the app opens. Quit Herald and open it again. If this keeps
+            happening, reinstall from the DMG or set{" "}
+            <code className="text-xs">HERALD_NODE_BIN</code> to a working Node
+            22.13+ binary.
           </p>
           <p className="text-xs text-destructive">{bootError}</p>
         </div>
