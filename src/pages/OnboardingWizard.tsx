@@ -27,8 +27,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { useAppearance } from "@/lib/appearance";
+import { ONBOARDING_BRAND_SIZE } from "@/lib/brand";
 import { YES_NO, WORK_STATUS } from "@/lib/profile-options";
 import { type Theme } from "@/lib/theme";
+
+/** Shared type scale for onboarding step titles / body copy. */
+const ONBOARDING_TITLE = "text-3xl font-semibold tracking-tight sm:text-4xl";
+const ONBOARDING_DESCRIPTION = "mt-2 max-w-lg text-base text-muted-foreground sm:text-lg";
+
 
 type StepId =
   | "welcome"
@@ -80,8 +86,8 @@ function StepShell({
       <span className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
         {icon}
       </span>
-      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
-      <p className="mt-2 max-w-lg text-muted-foreground">{description}</p>
+      <h1 className={ONBOARDING_TITLE}>{title}</h1>
+      <p className={ONBOARDING_DESCRIPTION}>{description}</p>
       {children ? <div className="mt-7">{children}</div> : null}
     </div>
   );
@@ -126,6 +132,11 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
             allow: [...(portals.location_filter?.allow || [])],
             salaryMin: portals.salary_filter?.min ? String(portals.salary_filter.min) : "",
           });
+          const companies = portals.tracked_companies?.length ?? 0;
+          const boards = portals.job_boards?.length ?? 0;
+          if (companies + boards > 0) {
+            setImportSummary(`Added ${companies} career pages and ${boards} job boards.`);
+          }
         }
         if (env?.checks) setEnvChecks(env.checks);
         if (ai) {
@@ -200,7 +211,58 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
     }
   }
 
+  function validateStep(): string | null {
+    switch (step.id) {
+      case "system":
+        if (!envChecks) return "Still checking your system…";
+        if (envChecks.some((c) => !c.ok)) {
+          return "Install the missing tools above, then continue.";
+        }
+        return null;
+      case "cv":
+        if (!cvs || cvs.length === 0) return "Upload at least one CV to continue.";
+        return null;
+      case "about": {
+        if (!profile.firstName.trim()) return "First name is required.";
+        if (!profile.lastName.trim()) return "Last name is required.";
+        if (!profile.email.trim()) return "Email is required.";
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email.trim())) {
+          return "Enter a valid email address.";
+        }
+        if (!profile.phone.trim()) return "Phone is required.";
+        if (!profile.location.trim()) return "Location is required.";
+        return null;
+      }
+      case "authorization": {
+        const a = profile.authorization;
+        if (!a.status.trim()) return "Choose your current work status.";
+        if (!a.workCountry.trim()) return "Enter the country you work in.";
+        if (!a.authorizedToWork) return "Say whether you are authorized to work there.";
+        if (!a.requiresSponsorship) return "Say whether you need sponsorship now.";
+        if (!a.futureSponsorship) return "Say whether you will need sponsorship later.";
+        return null;
+      }
+      case "wants":
+        if (!wants.positive.length) return "Add at least one job title.";
+        if (!wants.allow.length) return "Add at least one location.";
+        return null;
+      case "sources":
+        if (!importSummary) return "Import the starter list to continue.";
+        return null;
+      case "ai":
+        if (!aiHasKey && !aiKey.trim()) return "Add your ChatGPT API key to continue.";
+        return null;
+      default:
+        return null;
+    }
+  }
+
   async function next() {
+    const invalid = validateStep();
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
     if (!(await persist())) return;
     go(Math.min(STEPS.length - 1, stepIndex + 1));
   }
@@ -234,26 +296,19 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
   }
 
   const displayName = profile.preferredName || profile.firstName;
-  const canSkip =
-    step.id === "cv" ||
-    step.id === "wants" ||
-    step.id === "sources" ||
-    step.id === "theme" ||
-    step.id === "system" ||
-    step.id === "ai";
 
   const body = useMemo(() => {
     switch (step.id) {
       case "welcome":
         return (
           <div>
-            <span className="mb-5 inline-flex overflow-hidden rounded-xl border border-border shadow-sm">
-              <BrandMark size={36} className="rounded-none" />
+            <span className="mb-5 inline-flex overflow-hidden rounded-2xl border border-border shadow-sm">
+              <BrandMark size={ONBOARDING_BRAND_SIZE} className="rounded-none" />
             </span>
-            <h1 className="text-balance text-4xl font-semibold tracking-tight sm:text-5xl">
+            <h1 className="text-balance text-5xl font-semibold tracking-tight sm:text-6xl">
               Apply to the right jobs, <span className="text-primary">faster</span>.
             </h1>
-            <p className="mt-4 max-w-xl text-lg text-muted-foreground">
+            <p className="mt-4 max-w-xl text-xl text-muted-foreground">
               Find jobs, keep them organized, and fill applications from one profile. It takes about
               two minutes to set up, and everything stays on this Mac.
             </p>
@@ -277,7 +332,7 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
           <StepShell
             icon={<MonitorCheck className="size-6" />}
             title="System check"
-            description="Herald checks what's already on this Mac. Soft fails are fine to continue; install what you need for Apply and scans."
+            description="Herald checks what's already on this Mac. Everything below needs to be ready before you continue."
           >
             <ul className="space-y-2">
               {(envChecks || []).map((c) => (
@@ -444,7 +499,7 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
           <StepShell
             icon={<Palette className="size-6" />}
             title="Make it yours"
-            description="Choose light or dark. You can fine-tune density and fonts later in Settings."
+            description="Defaults to your system setting. You can fine-tune density and fonts later in Settings."
           >
             <Segmented<Theme>
               ariaLabel="Mode"
@@ -463,7 +518,7 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
           <StepShell
             icon={<Sparkles className="size-6" />}
             title="Connect ChatGPT"
-            description="Optional. Powers job evaluation, Apply answers, and the assistant. Your key stays on this Mac."
+            description="Powers job evaluation, Apply answers, and the assistant. Your key stays on this Mac."
           >
             <div className="space-y-4">
               <Field label="Model" htmlFor="ob-ai-model">
@@ -609,11 +664,6 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
           <ArrowLeft /> Back
         </Button>
         <div className="flex items-center gap-2">
-          {canSkip ? (
-            <Button variant="ghost" disabled={busy} onClick={() => go(stepIndex + 1)}>
-              Skip
-            </Button>
-          ) : null}
           {last ? (
             <Button size="lg" onClick={() => void finish()} disabled={busy}>
               {busy ? <Loader2 className="animate-spin" /> : null}

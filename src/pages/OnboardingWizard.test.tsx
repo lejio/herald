@@ -6,7 +6,12 @@ import { emptyProfile } from "../api";
 const mocks = vi.hoisted(() => ({
   profile: vi.fn(),
   portals: vi.fn(),
+  environment: vi.fn(),
+  aiSettings: vi.fn(),
   updateProfile: vi.fn(),
+  updateFilters: vi.fn(),
+  updateAiSettings: vi.fn(),
+  importPortals: vi.fn(),
   setOnboardingStep: vi.fn(),
   completeOnboarding: vi.fn(),
   cvs: vi.fn(),
@@ -23,37 +28,78 @@ beforeEach(() => {
   Object.values(mocks).forEach((m) => m.mockReset());
   mocks.profile.mockResolvedValue({ profile: emptyProfile(), onboardingCompleted: false, onboardingStep: 0 });
   mocks.portals.mockResolvedValue({ tracked_companies: [], job_boards: [] });
+  mocks.environment.mockResolvedValue({
+    ok: true,
+    checks: [{ id: "node", label: "Node", ok: true, detail: "ok" }],
+  });
+  mocks.aiSettings.mockResolvedValue({
+    model: "gpt-4.1-mini",
+    baseUrl: "https://api.openai.com/v1",
+    hasKey: false,
+  });
   mocks.setOnboardingStep.mockResolvedValue({});
   mocks.cvs.mockResolvedValue({ cvs: [] });
   mocks.updateProfile.mockImplementation(async (p) => ({
     profile: p,
     onboardingCompleted: false,
   }));
+  mocks.updateFilters.mockResolvedValue({});
+  mocks.updateAiSettings.mockResolvedValue({
+    model: "gpt-4.1-mini",
+    baseUrl: "https://api.openai.com/v1",
+    hasKey: true,
+  });
+  mocks.importPortals.mockResolvedValue({
+    counts: { tracked_companies: { total: 2 }, job_boards: { total: 1 } },
+  });
 });
 
 describe("OnboardingWizard", () => {
-  it("walks forward, saves the profile and remembers progress", async () => {
+  it("blocks continue until system checks pass", async () => {
     const user = userEvent.setup();
+    mocks.environment.mockResolvedValue({
+      ok: false,
+      checks: [{ id: "node", label: "Node", ok: false, detail: "missing" }],
+    });
     render(<OnboardingWizard onComplete={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: /get started/i }));
-    expect(await screen.findByText(/add your cv/i)).toBeTruthy();
-    expect(mocks.setOnboardingStep).toHaveBeenLastCalledWith(1);
+    expect(await screen.findByText(/system check/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/install the missing tools/i);
+    expect(screen.queryByText(/add your cv/i)).toBeNull();
+  });
 
-    await user.click(screen.getByRole("button", { name: /skip/i }));
-    const first = await screen.findByLabelText(/first name/i);
-    await user.type(first, "Ada");
+  it("blocks empty about-you and saves when filled", async () => {
+    const user = userEvent.setup();
+    mocks.profile.mockResolvedValue({
+      profile: emptyProfile(),
+      onboardingCompleted: false,
+      onboardingStep: 3,
+    });
+    mocks.cvs.mockResolvedValue({
+      cvs: [{ id: "1", label: "Resume.pdf", isDefault: true }],
+    });
+    render(<OnboardingWizard onComplete={vi.fn()} />);
+    expect(await screen.findByLabelText(/first name/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/first name is required/i);
+
+    await user.type(screen.getByLabelText(/first name/i), "Ada");
+    await user.type(screen.getByLabelText(/last name/i), "Lovelace");
+    await user.type(screen.getByLabelText(/^email$/i), "ada@example.com");
+    await user.type(screen.getByLabelText(/phone/i), "555-0100");
+    await user.type(screen.getByLabelText(/where are you based/i), "London");
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalled());
     expect(mocks.updateProfile.mock.calls[0][0].firstName).toBe("Ada");
     expect(await screen.findByText(/work authorization/i)).toBeTruthy();
-    expect(mocks.setOnboardingStep).toHaveBeenLastCalledWith(3);
   });
 
   it("resumes at the saved step", async () => {
     mocks.profile.mockResolvedValue({
       profile: emptyProfile(),
       onboardingCompleted: false,
-      onboardingStep: 2,
+      onboardingStep: 3,
     });
     render(<OnboardingWizard onComplete={vi.fn()} />);
     expect(await screen.findByLabelText(/first name/i)).toBeTruthy();
@@ -65,14 +111,21 @@ describe("OnboardingWizard", () => {
     mocks.profile.mockResolvedValue({
       profile: emptyProfile(),
       onboardingCompleted: false,
-      onboardingStep: 7,
+      onboardingStep: 9,
     });
     mocks.completeOnboarding.mockResolvedValue({ profile: emptyProfile(), onboardingCompleted: true });
     render(<OnboardingWizard onComplete={onComplete} />);
     await user.click(await screen.findByRole("checkbox", { name: /show me around/i }));
-    await user.click(screen.getByRole("button", { name: /enter project x/i }));
+    await user.click(screen.getByRole("button", { name: /enter herald/i }));
     await waitFor(() =>
       expect(onComplete).toHaveBeenCalledWith(expect.anything(), { startTour: false, startScan: true }),
     );
+  });
+
+  it("does not offer skip on gated steps", async () => {
+    render(<OnboardingWizard onComplete={vi.fn()} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: /get started/i }));
+    expect(await screen.findByText(/system check/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^skip$/i })).toBeNull();
   });
 });
