@@ -194,6 +194,11 @@ html[data-density="comfortable"] { font-size: 16px; }
   }
 }
 
+/* Keep the dock readable above the tour overlay (overlay sits at z-index 10000). */
+body.driver-active [data-tour="dock"] {
+  z-index: 10001;
+}
+
 /* driver.js tour popovers follow the active palette. */
 .driver-popover.px-tour {
   background: var(--popover);

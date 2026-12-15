@@ -10,6 +10,7 @@ import {
 } from "react";
 import { driver, type DriveStep, type Driver } from "driver.js";
 import "driver.js/dist/driver.css";
+import type { AppRoute } from "@/lib/routing";
 
 export type TourId = "welcome" | "pipeline" | "discover" | "cvs" | "profile" | "apply";
 
@@ -21,6 +22,17 @@ type TourDef = {
 };
 
 const SEEN_KEY = "px.tours";
+
+/** Welcome-tour steps that should open a section before highlighting the dock. */
+const WELCOME_ROUTES: Record<string, AppRoute> = {
+  'dock-pipeline': { section: "pipeline", status: "inbox" },
+  'dock-discover': { section: "discover", sub: "scans" },
+  'dock-sources': { section: "sources", kind: "companies" },
+  'dock-preferences': { section: "preferences" },
+  'dock-cvs': { section: "cvs" },
+  'dock-profile': { section: "profile" },
+  'dock-settings': { section: "settings", part: "general" },
+};
 
 export const TOURS: TourDef[] = [
   {
@@ -37,6 +49,7 @@ export const TOURS: TourDef[] = [
       },
       {
         element: '[data-tour="dock-pipeline"]',
+        data: { route: WELCOME_ROUTES["dock-pipeline"] },
         popover: {
           title: "Pipeline",
           description:
@@ -46,6 +59,7 @@ export const TOURS: TourDef[] = [
       },
       {
         element: '[data-tour="dock-discover"]',
+        data: { route: WELCOME_ROUTES["dock-discover"] },
         popover: {
           title: "Discover",
           description: "Run scans, schedule them, and see what happened.",
@@ -54,6 +68,7 @@ export const TOURS: TourDef[] = [
       },
       {
         element: '[data-tour="dock-sources"]',
+        data: { route: WELCOME_ROUTES["dock-sources"] },
         popover: {
           title: "Sources",
           description: "The companies, career pages and job boards that get scanned.",
@@ -62,6 +77,7 @@ export const TOURS: TourDef[] = [
       },
       {
         element: '[data-tour="dock-preferences"]',
+        data: { route: WELCOME_ROUTES["dock-preferences"] },
         popover: {
           title: "Preferences",
           description: "Titles, locations, salary and freshness: what a good job looks like to you.",
@@ -70,6 +86,7 @@ export const TOURS: TourDef[] = [
       },
       {
         element: '[data-tour="dock-cvs"]',
+        data: { route: WELCOME_ROUTES["dock-cvs"] },
         popover: {
           title: "CVs",
           description:
@@ -87,6 +104,7 @@ export const TOURS: TourDef[] = [
       },
       {
         element: '[data-tour="dock-profile"]',
+        data: { route: WELCOME_ROUTES["dock-profile"] },
         popover: {
           title: "Your profile",
           description: "Everything an application asks for. It powers autofill in Apply mode.",
@@ -95,6 +113,7 @@ export const TOURS: TourDef[] = [
       },
       {
         element: '[data-tour="dock-settings"]',
+        data: { route: WELCOME_ROUTES["dock-settings"] },
         popover: {
           title: "Settings",
           description: "Themes, storage, AI, and reset options.",
@@ -282,6 +301,20 @@ function writeSeen(seen: Record<string, boolean>) {
   }
 }
 
+type TourNavigate = (route: AppRoute) => void;
+
+/** App registers `go` here so welcome-tour steps can switch sections. */
+const tourNavigateRef: { current?: TourNavigate } = {};
+
+export function useTourNavigation(navigate: TourNavigate) {
+  useEffect(() => {
+    tourNavigateRef.current = navigate;
+    return () => {
+      if (tourNavigateRef.current === navigate) tourNavigateRef.current = undefined;
+    };
+  }, [navigate]);
+}
+
 type TourApi = {
   start: (id: TourId) => void;
   /** Start once per install, e.g. the first time Apply mode opens. */
@@ -292,6 +325,11 @@ type TourApi = {
 };
 
 const TourContext = createContext<TourApi | null>(null);
+
+function stepRoute(step: DriveStep): AppRoute | undefined {
+  const route = step.data?.route;
+  return route as AppRoute | undefined;
+}
 
 export function TourProvider({ children }: { children: ReactNode }) {
   const [seen, setSeen] = useState<Record<string, boolean>>(readSeen);
@@ -328,7 +366,13 @@ export function TourProvider({ children }: { children: ReactNode }) {
         nextBtnText: "Next",
         prevBtnText: "Back",
         doneBtnText: "Done",
+        // Keep the whole dock clear of the haze while individual buttons are spotlighted.
+        allowedElements: '[data-tour="dock"]',
         steps,
+        onHighlightStarted: (_el, step) => {
+          const route = stepRoute(step);
+          if (route) tourNavigateRef.current?.(route);
+        },
         onDestroyed: () => {
           markSeen(id);
           active.current = null;
