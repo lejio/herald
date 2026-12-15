@@ -1,11 +1,10 @@
 # Herald — personal macOS install
 
-Herald ships as a local `.app` / DMG. The desktop shell is Tauri; the job bridge still runs on **Node.js** on your Mac.
+Herald ships as a local `.app` / DMG. The desktop shell is Tauri; the job bridge runs on a **bundled Node.js** inside the app (no system Node install required).
 
 ## Requirements
 
 - **macOS 12+**
-- **Node.js 22.13+** (or 23.4+) on your PATH — [nodejs.org](https://nodejs.org/)
 - A Chromium browser (**Chrome**, Brave, Edge, or Arc) for Apply and CV PDFs
 - Optional: Obscura binary for Reverse ATS liveness (`HERALD_OBSCURA_BIN`)
 
@@ -22,12 +21,19 @@ npm run dist
 
 Artifacts land under `src-tauri/target/release/bundle/` (`dmg` + `macos`).
 
-The build copies `bridge/`, `vendor/career-ops`, and production `node_modules` into the app resources via `scripts/prepare-bundle.mjs`.
+The build copies `bridge/`, `vendor/career-ops`, production `node_modules`, and an official Node.js binary into the app resources via `scripts/prepare-bundle.mjs`.
 
 ## First launch
 
 1. Drag **Herald** to Applications.
-2. Open it (unsigned builds: right-click → Open the first time).
+2. Open it. Unsigned builds are blocked by Gatekeeper until you create an exception:
+   1. Attempt to open the application.
+   2. Open **System Settings**.
+   3. Go to **Privacy & Security**.
+   4. Click **Open Anyway**.
+   5. Confirm your decision.
+
+   This creates an exception for Herald without disabling system-wide security. (You can also right-click → **Open** the first time.)
 3. Herald starts the Node bridge automatically and creates data at:
 
    `~/Library/Application Support/Herald`
@@ -46,6 +52,7 @@ The build copies `bridge/`, `vendor/career-ops`, and production `node_modules` i
 | `HERALD_BROWSER_BIN` / `PROJECT_X_BROWSER_BIN` | Chromium binary |
 | `HERALD_OBSCURA_BIN` / `PROJECT_X_OBSCURA_BIN` | Obscura binary |
 | `HERALD_SPAWN_BRIDGE` / `PROJECT_X_SPAWN_BRIDGE` | Force bridge spawn (`1`) in Tauri |
+| `HERALD_NODE_BIN` / `PROJECT_X_NODE_BIN` | Override Node binary (default: bundled, then system) |
 
 ## Logo
 
@@ -66,4 +73,4 @@ npm run tauri -- icon public/herald-mark.png
 
 - Apple notarization / Gatekeeper stapling
 - Auto-updater channel
-- Bundled Node runtime (system Node is required)
+- Bundled Chromium (system Chrome/Brave/Edge/Arc is still required for Apply and CV PDFs)
