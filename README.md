@@ -1,32 +1,46 @@
-# Herald
+<p align="center">
+  <img src="public/herald-mark.png" alt="Herald" width="240" />
+</p>
 
-Local desktop/web UI for job scanning, fit evaluation, inbox triage, and apply — built on [Career Ops](https://github.com/career-ops-hq/career-ops).
+<p align="center">
+  <strong>A focused job applying tool for Mac</strong><br />
+  Find roles, track applications, and apply without the noise.
+</p>
 
-Career Ops (by [@santifer](https://github.com/santifer) and a big community) does the heavy lifting: portal/ATS scans, eval tooling, the pipeline. Herald sits on top of a pinned checkout with its own UI and a slim fit path (`px-fit`). Your existing Career Ops / Compass installs are left alone; Herald-specific patches live in [`vendor/career-ops-overlay`](vendor/career-ops-overlay). See [docs/CAREER_OPS.md](docs/CAREER_OPS.md).
+<p align="center">
+  <a href="https://pranavsenthil5.vercel.app/herald">Website</a> ·
+  <a href="docs/INSTALL.md">Install</a> ·
+  <a href="docs/HOW_IT_WORKS.md">How it works</a> ·
+  <a href="docs/CAREER_OPS.md">Career Ops</a>
+</p>
 
-I built this to make customizations easier for myself (and hopefully other developers), and because I wanted a cleaner UI with simpler evaluations.
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS-111111?logo=apple&logoColor=white" alt="macOS" />
+  <img src="https://img.shields.io/badge/status-work%20in%20progress-f59e0b" alt="Work in progress" />
+  <img src="https://img.shields.io/badge/built%20on-Career%20Ops-2563eb" alt="Career Ops" />
+  <img src="https://img.shields.io/badge/UI-Tauri%20%2B%20React-24C8DB?logo=tauri&logoColor=white" alt="Tauri + React" />
+</p>
 
-How it works: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md). macOS DMG: [docs/INSTALL.md](docs/INSTALL.md).
+Built on [Career Ops](https://github.com/career-ops-hq/career-ops). [freehire.me](https://freehire.me) integration planned. Mac-only for now — still a work in progress.
 
 ## Features
 
-| Area | What |
-|------|------|
-| **Pipeline** | Jobs by stage + Apply |
-| **Discover** | Scans, schedules, activity log |
-| **Sources** | Companies, career pages, boards |
+| | |
+|---|---|
+| **Discover** | Scan career pages and boards for matching roles |
+| **Pipeline** | Triage inbox jobs and move them through stages |
+| **Apply** | Guided apply with an embedded browser on desktop |
+| **CVs** | Master CV, studio, favourites, and form answers |
 | **Preferences** | Titles, locations, salary, posting age |
-| **Profile & CVs** | Answers, master CV, studio, favourites |
-| **Evaluate** | Slim `px-fit` scoring |
-| **Apply** | Guided fill (embedded browser on desktop) |
-| **Assistant / MCP** | In-app chat + Cursor MCP against the bridge |
+| **Assistant** | In-app chat + Cursor MCP against the local bridge |
+
 ## Requirements
 
 - Node.js 22.13+ (or 23.4+)
 - For the native shell: Rust (rustup) + Xcode CLT on macOS
 - Career Ops submodule (initialized below)
 
-## Quick start (browser — hot reload)
+## Quick start
 
 ```bash
 cd project-x   # checkout folder name; parent Workspace/Project X left as-is
@@ -38,7 +52,7 @@ npm start                  # bridge on :1470 + Vite on :1420
 
 Open http://localhost:1420. React/CSS edits hot-reload. Bridge/API edits need a bridge restart (`npm run bridge`).
 
-### Import portals (stock seed + your filters)
+### Import portals
 
 ```bash
 npm run import:portals
@@ -46,7 +60,7 @@ npm run import:portals
 
 Loads `vendor/career-ops/templates/portals.example.yml` (~205 companies + 32 boards), overlays title/location/salary/`max_posting_age_days` from your Career Ops data when present, and writes `herald-data/portals.yml`. You can also use **Sources → Career pages → Import seed** (or the onboarding starter-list step).
 
-## Tauri desktop
+## Desktop (Tauri)
 
 ```bash
 npm run tauri:dev  # bridge + native window (starts Vite if needed)
