@@ -109,7 +109,8 @@ export function ApplyMode({
       try {
         const res = await api.jobs();
         if (cancelled) return;
-        const found = res.jobs.find((j) => String(j.id) === jobId);
+        const jobs = res.jobs ?? [];
+        const found = jobs.find((j) => String(j.id) === jobId);
         if (!found) {
           setJob(null);
           setLoadError("That job no longer exists.");
@@ -122,7 +123,7 @@ export function ApplyMode({
         } else if (progress && progress.isLast) {
           setNextId(null);
         } else {
-          const ready = res.jobs.filter(
+          const ready = jobs.filter(
             (j) =>
               (j.status ?? "inbox") === "ready" &&
               j.id != null &&
@@ -131,7 +132,7 @@ export function ApplyMode({
           if (ready.length > 0) {
             setNextId(ready[0]?.id ?? null);
           } else {
-            const inbox = res.jobs.filter(
+            const inbox = jobs.filter(
               (j) =>
                 (j.status ?? "inbox") === "inbox" &&
                 j.id != null &&

@@ -93,6 +93,12 @@ export function ApplyJobBrief({ job }: { job: InboxJob }) {
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
 
   async function load(refresh = false) {
+    if (job.id == null) {
+      setDetail(null);
+      setError("Job has no id");
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {

@@ -24,8 +24,7 @@ vi.mock("../api", () => ({
   runTailoredCvStream: vi.fn(),
   runCoverStream: vi.fn(),
   runTriageStream: vi.fn(),
-  runBulkStatusStream: (...args: unknown[]) =>
-    mocks.runBulkStatusStream(...args),
+  runBulkStatusStream: mocks.runBulkStatusStream,
 }));
 
 import { JobsPage } from "./JobsPage";

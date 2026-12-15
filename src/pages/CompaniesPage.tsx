@@ -70,7 +70,7 @@ export function CompanyListView({
       api.companies(),
       api.trackingDefaults(),
     ]);
-    setCompanies(list.companies);
+    setCompanies(list.companies ?? []);
     setDefaults(tracking.tracking);
   }, []);
 

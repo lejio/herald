@@ -151,16 +151,18 @@ export function JobsPage({
       api.jobs(status),
       api.companies(),
     ]);
-    setJobs(res.jobs);
-    setCompanies(companiesRes.companies);
+    const nextJobs = res.jobs ?? [];
+    const nextCompanies = companiesRes.companies ?? [];
+    setJobs(nextJobs);
+    setCompanies(nextCompanies);
     // Drop selections for jobs that left this list.
     setChecked((prev) => {
       if (!prev.size) return prev;
-      const urls = new Set(res.jobs.map((j) => j.url));
+      const urls = new Set(nextJobs.map((j) => j.url));
       const next = new Set([...prev].filter((u) => urls.has(u)));
       return next.size === prev.size ? prev : next;
     });
-    setCounts(res.counts);
+    setCounts(res.counts ?? null);
     if (res.counts) {
       // Inbox tab includes leftover evaluate-stage jobs.
       onInboxCountChange?.(
@@ -831,7 +833,7 @@ export function JobsPage({
           prev ? { ...prev, ready: res.counts!.ready } : res.counts,
         );
       }
-      const list = res.jobs
+      const list = (res.jobs ?? [])
         .filter((j) => (j.status ?? "inbox") === "ready" && j.id != null)
         .map((j) => j.id!);
       if (list.length === 0) {
@@ -1074,7 +1076,6 @@ export function JobsPage({
 
   const inboxCount =
     (counts?.inbox ?? 0) + (counts?.evaluate ?? 0);
-  const readyCount = counts?.ready ?? 0;
 
   const isInbox = status === "inbox";
   const isReady = status === "ready";
