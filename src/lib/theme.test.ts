@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_THEME,
   THEME_STORAGE_KEY,
   applyTheme,
   isTheme,
@@ -26,8 +27,9 @@ describe("theme", () => {
     expect(isTheme("sepia")).toBe(false);
   });
 
-  it("defaults to dark when nothing is stored", () => {
-    expect(readStoredTheme()).toBe("dark");
+  it("defaults to system when nothing is stored", () => {
+    expect(DEFAULT_THEME).toBe("system");
+    expect(readStoredTheme()).toBe("system");
   });
 
   it("reads and writes the stored preference", () => {
