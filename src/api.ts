@@ -544,16 +544,71 @@ export function profileDisplayName(profile: UserProfile): string {
   return safe.email || "Account";
 }
 
+const DEFAULT_BRIDGE_PORT = 1470;
+
+/** True inside the Tauri webview (packaged app / `tauri dev`). */
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/**
+ * Origin for the local Node bridge. Empty in browser/Vite dev (proxy handles
+ * `/api`). Absolute `http://127.0.0.1:1470` inside Tauri — there is no proxy.
+ */
+export function bridgeBaseUrl(): string {
+  if (!isTauriRuntime()) return "";
+  return `http://127.0.0.1:${DEFAULT_BRIDGE_PORT}`;
+}
+
+/** Resolve a bridge path for fetch. Absolute http(s) URLs pass through. */
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = bridgeBaseUrl();
+  if (!base) return path.startsWith("/") ? path : `/${path}`;
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${base}${normalized}`;
+}
+
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers || {}),
-    },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText || "Request failed");
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(path), {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers || {}),
+      },
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Can't reach the local bridge (${detail}). Is Herald's bridge running?`,
+    );
+  }
+  const text = await res.text();
+  let data: unknown = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(
+        res.ok
+          ? "The local bridge returned a non-JSON response. Is Herald's bridge running?"
+          : `Request failed (${res.status} ${res.statusText || "error"})`,
+      );
+    }
+  }
+  if (!res.ok) {
+    const msg =
+      data &&
+      typeof data === "object" &&
+      data !== null &&
+      "error" in data &&
+      (data as { error: unknown }).error
+        ? String((data as { error: unknown }).error)
+        : res.statusText || "Request failed";
+    throw new Error(msg);
+  }
   return data as T;
 }
 
@@ -991,9 +1046,11 @@ export const api = {
   /** CV bytes (base64); the default CV when no id is given. */
   cvFile: async (id?: string): Promise<ResumeFile | null> => {
     const res = await fetch(
-      id
-        ? `/api/profile/cvs/${encodeURIComponent(id)}?content=1`
-        : "/api/profile/resume?content=1",
+      apiUrl(
+        id
+          ? `/api/profile/cvs/${encodeURIComponent(id)}?content=1`
+          : "/api/profile/resume?content=1",
+      ),
     );
     if (res.status === 404) return null;
     if (!res.ok) {
@@ -1005,7 +1062,7 @@ export const api = {
   resumeInfo: () => json<{ resume: CvInfo | null }>("/api/profile/resume"),
   /** Resume bytes (base64) for attaching to application forms. */
   resumeFile: async (): Promise<ResumeFile | null> => {
-    const res = await fetch("/api/profile/resume?content=1");
+    const res = await fetch(apiUrl("/api/profile/resume?content=1"));
     if (res.status === 404) return null;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -1347,7 +1404,7 @@ export async function streamApply(
   onEvent: (ev: ApplyStreamEvent) => void,
   signal?: AbortSignal,
 ) {
-  const res = await fetch(`/api/apply/${sid}/stream`, { signal });
+  const res = await fetch(apiUrl(`/api/apply/${sid}/stream`), { signal });
   if (!res.ok || !res.body) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || "Apply stream failed to start");
@@ -1463,7 +1520,7 @@ async function runSsePost(
   signal?: AbortSignal,
   failMessage = "Request failed to start",
 ) {
-  const res = await fetch(url, {
+  const res = await fetch(apiUrl(url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -1528,7 +1585,7 @@ export async function runEvaluateStream(
     "/api/evaluate",
     body,
     (ev) => {
-      if (ev.type === "done") {
+      if (ev.type === "done" && "payload" in ev) {
         const payload = ev.payload as {
           evaluation?: unknown;
           workerId?: string;
@@ -1541,7 +1598,7 @@ export async function runEvaluateStream(
       } else if (ev.type === "status") {
         // Workers include id on status; keep phase for ScanLogEvent consumers.
         onEvent(ev);
-      } else {
+      } else if (ev.type !== "done") {
         onEvent(ev);
       }
     },
@@ -1577,7 +1634,7 @@ export async function runWorkerStream(
     "/api/workers",
     body,
     (ev) => {
-      if (ev.type === "done") {
+      if (ev.type === "done" && "payload" in ev) {
         const payload = ev.payload as {
           id?: string;
           status?: string;
@@ -1591,7 +1648,7 @@ export async function runWorkerStream(
           error: payload?.error ?? null,
           workerId: payload?.id,
         });
-      } else {
+      } else if (ev.type !== "done") {
         onEvent(ev);
       }
     },
@@ -1609,12 +1666,12 @@ export async function runTailoredCvStream(
     "/api/jobs/tailored-cv",
     body,
     (ev) => {
-      if (ev.type === "done") {
+      if (ev.type === "done" && "payload" in ev) {
         onEvent({
           type: "done",
           result: (ev.payload as { result?: unknown })?.result,
         });
-      } else {
+      } else if (ev.type !== "done") {
         onEvent(ev);
       }
     },
@@ -1632,12 +1689,12 @@ export async function runCoverStream(
     "/api/jobs/cover",
     body,
     (ev) => {
-      if (ev.type === "done") {
+      if (ev.type === "done" && "payload" in ev) {
         onEvent({
           type: "done",
           result: (ev.payload as { result?: unknown })?.result,
         });
-      } else {
+      } else if (ev.type !== "done") {
         onEvent(ev);
       }
     },
@@ -1655,12 +1712,12 @@ export async function runTriageStream(
     "/api/jobs/triage",
     body,
     (ev) => {
-      if (ev.type === "done") {
+      if (ev.type === "done" && "payload" in ev) {
         onEvent({
           type: "done",
           result: (ev.payload as { result?: unknown })?.result,
         });
-      } else {
+      } else if (ev.type !== "done") {
         onEvent(ev);
       }
     },
@@ -1683,12 +1740,12 @@ export async function runBulkStatusStream(
     "/api/jobs/bulk-status",
     body,
     (ev) => {
-      if (ev.type === "done") {
+      if (ev.type === "done" && "payload" in ev) {
         onEvent({
           type: "done",
           result: (ev.payload as { result?: unknown })?.result,
         });
-      } else {
+      } else if (ev.type !== "done") {
         onEvent(ev);
       }
     },
@@ -1746,7 +1803,7 @@ export async function runScanStream(
   onEvent: (ev: ScanLogEvent) => void,
   signal?: AbortSignal,
 ) {
-  const res = await fetch("/api/scan", {
+  const res = await fetch(apiUrl("/api/scan"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -1861,7 +1918,7 @@ export async function streamAssistantChat(
   onEvent: (ev: AssistantStreamEvent) => void,
   signal?: AbortSignal,
 ) {
-  const res = await fetch("/api/assistant/chat", {
+  const res = await fetch(apiUrl("/api/assistant/chat"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

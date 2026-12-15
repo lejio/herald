@@ -3,6 +3,7 @@
  * MCP-enqueued commands through the same client-tool path as the assistant.
  */
 
+import { apiUrl } from "@/api";
 import { routeToHash, type AppRoute } from "@/lib/routing";
 import {
   runClientTool,
@@ -68,7 +69,7 @@ async function putContext(route: AppRoute) {
     apply: buildApplyPayload(),
   };
   try {
-    await fetch("/api/ui/context", {
+    await fetch(apiUrl("/api/ui/context"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -83,7 +84,7 @@ async function reportCommandResult(
   payload: { ok?: boolean; result?: unknown; error?: string },
 ) {
   try {
-    await fetch(`/api/ui/command/${id}/result`, {
+    await fetch(apiUrl(`/api/ui/command/${id}/result`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -153,7 +154,9 @@ export function startUiMcpBridge(opts: {
   const listen = async () => {
     while (!stopped) {
       try {
-        const res = await fetch("/api/ui/commands/stream", { signal: abort.signal });
+        const res = await fetch(apiUrl("/api/ui/commands/stream"), {
+          signal: abort.signal,
+        });
         if (!res.ok || !res.body) {
           await new Promise((r) => setTimeout(r, 2_000));
           continue;
