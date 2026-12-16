@@ -36,6 +36,7 @@ import { normalizePlacement } from "./visible-browser.mjs";
 import {
   dbInfo,
   listInboxJobs,
+  openDatabase,
   setJobStatus,
   jobStatusCounts,
   listActivity,
@@ -56,8 +57,8 @@ import {
   clearStorage,
   getStorageUsage,
   resetData,
-  writeExportFile,
 } from "./storage.mjs";
+import { BackupError, createBackup, receiveBackup, recoverInterruptedRestore, restoreBackup } from "./backup.mjs";
 import {
   ensureCvDiskNames,
   getDefaultCv,
@@ -84,6 +85,7 @@ import {
   deleteSchedule,
   runDueSchedules,
   runSchedule,
+  isSchedulePassRunning,
   startSchedulePoller,
 } from "./schedules.mjs";
 import {
@@ -152,6 +154,8 @@ import {
 
 const PORT = bridgePort();
 const HOST = "127.0.0.1";
+let dataRequests = 0;
+let transferringBackup = false;
 
 function send(res, status, body, headers = {}) {
   const payload = typeof body === "string" ? body : JSON.stringify(body);
@@ -160,7 +164,7 @@ function send(res, status, body, headers = {}) {
       typeof body === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, X-Herald-Backup, X-Herald-Backup-Preferences",
     ...headers,
   });
   res.end(payload);
@@ -202,7 +206,39 @@ function sendApplyError(res, err) {
   return true;
 }
 
+async function handleBackup(req, res, path) {
+  const origin = req.headers.origin;
+  const localOrigin = !origin || /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin) ||
+    ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"].includes(origin);
+  if (!localOrigin || req.headers["x-herald-backup"] !== "1") {
+    send(res, 403, { error: "Open Herald to back up or restore your data." });
+    return;
+  }
+  if (transferringBackup || dataRequests || isSchedulePassRunning() || getActiveScan() ||
+      applyManager.hasActive() || listRunningActivities().length) {
+    send(res, 409, { error: "Herald is busy. Close Apply and wait for active work to finish before trying again." });
+    return;
+  }
+  transferringBackup = true;
+  try {
+    await waitForCvEdits();
+    const rawPreferences = req.headers["x-herald-backup-preferences"];
+    let ui = {};
+    if (typeof rawPreferences === "string") {
+      try { ui = JSON.parse(decodeURIComponent(rawPreferences)); } catch { /* optional preferences */ }
+    }
+    const result = path === "/api/export"
+      ? createBackup(ui)
+      : await receiveBackup(req, (file) => restoreBackup(file, ui));
+    if (path === "/api/export") req.resume();
+    send(res, 200, result, { "Cache-Control": "no-store" });
+  } finally {
+    transferringBackup = false;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
+  let tracksDataRequest = false;
   try {
     if (req.method === "OPTIONS") {
       send(res, 204, "");
@@ -211,6 +247,17 @@ const server = http.createServer(async (req, res) => {
 
     const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
     const path = url.pathname;
+
+    if (req.method === "POST" && (path === "/api/export" || path === "/api/import")) {
+      await handleBackup(req, res, path);
+      return;
+    }
+    if (transferringBackup) {
+      send(res, 409, { error: "A backup or restore is in progress." });
+      return;
+    }
+    dataRequests++;
+    tracksDataRequest = true;
 
     if (req.method === "GET" && path === "/api/health") {
       const layout = await ensureDataLayout();
@@ -286,22 +333,6 @@ const server = http.createServer(async (req, res) => {
       }
       return;
     }
-    if (req.method === "POST" && path === "/api/export") {
-      await ensureDataLayout();
-      send(
-        res,
-        200,
-        await writeExportFile({
-          exportedAt: new Date().toISOString(),
-          profile: getProfileState().profile,
-          portals: await listPortals(),
-          jobs: listInboxJobs({ includeDone: true }),
-          cvs: await listCvs(),
-        }),
-      );
-      return;
-    }
-
     if (req.method === "GET" && path === "/api/portals") {
       send(res, 200, await listPortals());
       return;
@@ -1502,12 +1533,16 @@ const server = http.createServer(async (req, res) => {
 
     notFound(res);
   } catch (err) {
-    send(res, err?.status === 400 ? 400 : 500, {
+    send(res, err instanceof BackupError ? err.status : err?.status === 400 ? 400 : 500, {
       error: err?.message || String(err),
     });
+  } finally {
+    if (tracksDataRequest) dataRequests--;
   }
 });
 
+await openDatabase();
+recoverInterruptedRestore();
 await ensureDataLayout();
 await ensureCvDiskNames().catch((err) => {
   console.warn("[bridge] CV disk rename skipped:", err?.message || err);
@@ -1556,6 +1591,7 @@ server.listen(PORT, HOST, () => {
   // Started only after a successful listen so a duplicate bridge process
   // (EADDRINUSE) never double-runs schedules.
   startSchedulePoller({
+    shouldRun: () => !transferringBackup,
     onResult: (r) =>
       console.log(
         `[schedules] ran ${r.ran}, skipped ${r.results.filter((x) => x.missed).length} missed`,

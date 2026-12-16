@@ -4,7 +4,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { dataRoot, dbPath, ensureDataLayout, portalsPath } from "./paths.mjs";
 import { getDb, resetDatabaseForTests } from "./db.mjs";
@@ -205,15 +205,4 @@ export async function resetData(scope) {
   if (existsSync(dataDir())) throw new StorageError("Couldn't remove all data.", 500);
   await ensureDataLayout();
   return { scope };
-}
-
-/** Write a JSON export under `<data>/exports/` and return where it went. */
-export async function writeExportFile(payload) {
-  const dir = join(dataRoot(), "exports");
-  await mkdir(dir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const path = join(dir, `herald-export-${stamp}.json`);
-  const text = JSON.stringify(payload, null, 2);
-  await writeFile(path, text);
-  return { path, bytes: Buffer.byteLength(text) };
 }

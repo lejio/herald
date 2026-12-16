@@ -17,8 +17,9 @@ import {
   User,
   X,
 } from "lucide-react";
-import { api, emptyProfile, type EnvCheck, type UserProfile } from "@/api";
+import { api, emptyProfile, type BackupRestore, type EnvCheck, type UserProfile } from "@/api";
 import { BrandMark } from "@/components/BrandMark";
+import { RestoreBackupButton } from "@/components/RestoreBackupButton";
 import { CvDropzone, useCvs } from "@/components/profile/CvLibrary";
 import { ChoiceField, Field, FormGrid, SelectField, TextField } from "@/components/form-kit";
 import { TagInput } from "@/components/TagInput";
@@ -66,6 +67,7 @@ export type OnboardingResult = { startTour?: boolean; startScan?: boolean };
 type Props = {
   initialProfile?: UserProfile;
   onComplete: (profile: UserProfile, opts?: OnboardingResult) => void;
+  onRestored: (result: BackupRestore) => void;
 };
 
 type Wants = { positive: string[]; allow: string[]; salaryMin: string };
@@ -93,7 +95,7 @@ function StepShell({
   );
 }
 
-export function OnboardingWizard({ initialProfile, onComplete }: Props) {
+export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Props) {
   const [stepIndex, setStepIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [profile, setProfile] = useState<UserProfile>(initialProfile || emptyProfile());
@@ -655,14 +657,13 @@ export function OnboardingWizard({ initialProfile, onComplete }: Props) {
       </main>
 
       <footer className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-6 pb-10">
-        <Button
-          variant="ghost"
-          onClick={() => go(stepIndex - 1)}
-          disabled={busy || stepIndex === 0}
-          className={stepIndex === 0 ? "invisible" : undefined}
-        >
-          <ArrowLeft /> Back
-        </Button>
+        {step.id === "welcome" ? (
+          <RestoreBackupButton disabled={busy} onBusyChange={setBusy} onRestored={onRestored} />
+        ) : (
+          <Button variant="ghost" onClick={() => go(stepIndex - 1)} disabled={busy}>
+            <ArrowLeft /> Back
+          </Button>
+        )}
         <div className="flex items-center gap-2">
           {last ? (
             <Button size="lg" onClick={() => void finish()} disabled={busy}>

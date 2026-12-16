@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
-import { api, type EnvCheck } from "@/api";
+import { api, type BackupRestore, type EnvCheck } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { AiSettings } from "@/components/settings/AiSettings";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
@@ -22,7 +22,7 @@ const SECTIONS: { id: SettingsSection; label: string; title: string; description
   { id: "freehire", label: "freehire", title: "freehire.me", description: "Job source and sync for pipeline, profile, and CV." },
   { id: "tracking", label: "Tracking limits", title: "Application limits", description: "How many times you'll apply to a single company." },
   { id: "help", label: "Help & tours", title: "Help and tours", description: "Replay the guided tours." },
-  { id: "data", label: "Data & reset", title: "Data and reset", description: "Export, redo setup, or start over." },
+  { id: "data", label: "Data & reset", title: "Data and reset", description: "Back up or restore your data, redo setup, or start over." },
 ];
 
 type Props = {
@@ -30,6 +30,7 @@ type Props = {
   onPartChange: (part: SettingsSection) => void;
   onRedoSetup: () => void;
   onReset: () => void;
+  onRestored: (result: BackupRestore) => void;
 };
 
 function EnvironmentList({ checks }: { checks: EnvCheck[] }) {
@@ -134,7 +135,7 @@ function General() {
   );
 }
 
-export function SettingsPage({ part, onPartChange, onRedoSetup, onReset }: Props) {
+export function SettingsPage({ part, onPartChange, onRedoSetup, onReset, onRestored }: Props) {
   const active = SECTIONS.find((s) => s.id === part) ?? SECTIONS[0];
   return (
     <>
@@ -157,7 +158,7 @@ export function SettingsPage({ part, onPartChange, onRedoSetup, onReset }: Props
         {active.id === "freehire" && <FreehireSettings />}
         {active.id === "tracking" && <TrackingDefaultsForm />}
         {active.id === "help" && <HelpSettings />}
-        {active.id === "data" && <DataSettings onRedoSetup={onRedoSetup} onReset={onReset} />}
+        {active.id === "data" && <DataSettings onRedoSetup={onRedoSetup} onReset={onReset} onRestored={onRestored} />}
       </div>
     </>
   );

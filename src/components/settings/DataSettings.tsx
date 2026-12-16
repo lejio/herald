@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Download, FolderOpen, RotateCcw, Trash2 } from "lucide-react";
-import { api, type ResetScope } from "@/api";
+import { api, type BackupRestore, type ResetScope } from "@/api";
+import { RestoreBackupButton } from "@/components/RestoreBackupButton";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,6 +13,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { revealPath } from "@/lib/native";
+import { readBackupPreferences } from "@/lib/backup-preferences";
+import { isTauriApp } from "@/lib/native-apply";
 import { toast } from "sonner";
 
 type Action = {
@@ -49,9 +52,11 @@ const ACTIONS: Action[] = [
 export function DataSettings({
   onRedoSetup,
   onReset,
+  onRestored,
 }: {
   onRedoSetup: () => void;
   onReset: () => void;
+  onRestored: (result: BackupRestore) => void;
 }) {
   const [pending, setPending] = useState<Action | null>(null);
   const [typed, setTyped] = useState("");
@@ -63,9 +68,9 @@ export function DataSettings({
     setBusy(true);
     setError(null);
     try {
-      const res = await api.exportData();
+      const res = await api.exportData(readBackupPreferences());
       setExported(res.path);
-      toast.success("Export saved", { description: res.path });
+      toast.success("Backup saved");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -107,24 +112,26 @@ export function DataSettings({
   return (
     <div className="space-y-8">
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold">Back up</h3>
+        <h3 className="text-sm font-semibold">Backup and restore</h3>
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-4">
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium">Export your data</p>
+            <p className="text-sm font-medium">Create a portable backup</p>
             <p className="text-sm text-muted-foreground">
-              Profile, sources, jobs and CV list as one JSON file.
+              Save your profile, jobs, statuses, blacklist, CVs, preferences and history in one file.
+              Keep it private. API keys and browser sign-ins stay on this computer.
             </p>
             {exported ? <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{exported}</p> : null}
           </div>
           <Button variant="outline" onClick={() => void exportAll()} disabled={busy}>
-            <Download /> Export
+            <Download /> Export backup
           </Button>
-          {exported ? (
+          {exported && isTauriApp() ? (
             <Button variant="ghost" onClick={() => void revealPath(exported)}>
-              <FolderOpen /> Show
+              <FolderOpen /> Show in Finder
             </Button>
           ) : null}
         </div>
+        <RestoreBackupButton disabled={busy} onBusyChange={setBusy} onRestored={onRestored} />
       </section>
 
       <section className="space-y-3">
@@ -151,7 +158,7 @@ export function DataSettings({
                 <p className="text-sm font-medium">{a.title}</p>
                 <p className="text-sm text-muted-foreground">{a.description}</p>
               </div>
-              <Button variant="destructive" size="sm" onClick={() => setPending(a)}>
+              <Button variant="destructive" size="sm" disabled={busy} onClick={() => setPending(a)}>
                 <Trash2 /> {a.scope === "everything" ? "Reset…" : "Clear…"}
               </Button>
             </li>

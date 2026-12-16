@@ -42,6 +42,14 @@ The build copies `bridge/`, `vendor/career-ops`, production `node_modules`, and 
 
 4. Onboarding runs a **system check**, then profile setup, then an optional **ChatGPT API** step.
 
+## Move to another computer
+
+1. On the old computer, open **Settings → Data & reset**, choose **Export backup**, and use **Show in Finder** to locate the `.heraldbackup` file.
+2. Copy the file to the new computer. It contains personal data, so keep it somewhere private.
+3. Open Herald on the new computer and choose **Restore from backup** on the welcome screen. You can also restore from **Settings → Data & reset** after setup.
+
+The backup carries your profile, job pipeline and status history, company blacklist, sources, preferences, schedules, assistant history, and CV files, including the master CV. Restoring replaces the current job-search data and saves a recovery backup in Herald's `exports` folder. Sign in to job sites and reconnect AI and Freehire on the new computer.
+
 ## Environment overrides
 
 | Variable | Purpose |

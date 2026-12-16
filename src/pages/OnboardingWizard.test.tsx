@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   importPortals: vi.fn(),
   setOnboardingStep: vi.fn(),
   completeOnboarding: vi.fn(),
+  importData: vi.fn(),
   cvs: vi.fn(),
 }));
 
@@ -55,13 +56,33 @@ beforeEach(() => {
 });
 
 describe("OnboardingWizard", () => {
+  it("restores a backup from Welcome before the system check", async () => {
+    const user = userEvent.setup();
+    const onRestored = vi.fn();
+    const result = { ui: { "px.theme": "dark" }, recoveryPath: "/backup.heraldbackup" };
+    mocks.importData.mockResolvedValue(result);
+    render(<OnboardingWizard onComplete={vi.fn()} onRestored={onRestored} />);
+    const file = new File(["backup"], "transfer.heraldbackup");
+
+    expect(screen.getByRole("button", { name: /restore from backup/i })).toBeEnabled();
+    await user.upload(screen.getByLabelText("Herald backup file"), file);
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/replaces the job-search data/i);
+    expect(mocks.importData).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /^restore backup$/i }));
+
+    await waitFor(() => expect(onRestored).toHaveBeenCalledWith(result));
+    expect(mocks.importData).toHaveBeenCalledWith(file, expect.any(Object));
+    expect(mocks.setOnboardingStep).not.toHaveBeenCalled();
+    expect(mocks.completeOnboarding).not.toHaveBeenCalled();
+  });
+
   it("blocks continue until system checks pass", async () => {
     const user = userEvent.setup();
     mocks.environment.mockResolvedValue({
       ok: false,
       checks: [{ id: "node", label: "Node", ok: false, detail: "missing" }],
     });
-    render(<OnboardingWizard onComplete={vi.fn()} />);
+    render(<OnboardingWizard onComplete={vi.fn()} onRestored={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: /get started/i }));
     expect(await screen.findByText(/system check/i)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /continue/i }));
@@ -79,7 +100,7 @@ describe("OnboardingWizard", () => {
     mocks.cvs.mockResolvedValue({
       cvs: [{ id: "1", label: "Resume.pdf", isDefault: true }],
     });
-    render(<OnboardingWizard onComplete={vi.fn()} />);
+    render(<OnboardingWizard onComplete={vi.fn()} onRestored={vi.fn()} />);
     expect(await screen.findByLabelText(/first name/i)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /continue/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/first name is required/i);
@@ -101,7 +122,7 @@ describe("OnboardingWizard", () => {
       onboardingCompleted: false,
       onboardingStep: 3,
     });
-    render(<OnboardingWizard onComplete={vi.fn()} />);
+    render(<OnboardingWizard onComplete={vi.fn()} onRestored={vi.fn()} />);
     expect(await screen.findByLabelText(/first name/i)).toBeTruthy();
   });
 
@@ -114,7 +135,7 @@ describe("OnboardingWizard", () => {
       onboardingStep: 9,
     });
     mocks.completeOnboarding.mockResolvedValue({ profile: emptyProfile(), onboardingCompleted: true });
-    render(<OnboardingWizard onComplete={onComplete} />);
+    render(<OnboardingWizard onComplete={onComplete} onRestored={vi.fn()} />);
     await user.click(await screen.findByRole("checkbox", { name: /show me around/i }));
     await user.click(screen.getByRole("button", { name: /enter herald/i }));
     await waitFor(() =>
@@ -123,7 +144,7 @@ describe("OnboardingWizard", () => {
   });
 
   it("does not offer skip on gated steps", async () => {
-    render(<OnboardingWizard onComplete={vi.fn()} />);
+    render(<OnboardingWizard onComplete={vi.fn()} onRestored={vi.fn()} />);
     await userEvent.setup().click(await screen.findByRole("button", { name: /get started/i }));
     expect(await screen.findByText(/system check/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^skip$/i })).toBeNull();

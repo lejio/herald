@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { api, emptyProfile, profileDisplayName, type UserProfile } from "./api";
+import { api, emptyProfile, profileDisplayName, type BackupRestore, type UserProfile } from "./api";
 import { BrandMark } from "@/components/BrandMark";
 import { Dock } from "@/components/Dock";
 import { Toaster } from "@/components/ui/sonner";
@@ -25,6 +25,7 @@ import {
 } from "@/lib/routing";
 import { slugifyHint } from "@/lib/slug";
 import { useAppearance } from "@/lib/appearance";
+import { restoreBackupPreferences } from "@/lib/backup-preferences";
 import { NAV_TARGETS, useAppShortcuts } from "@/hooks/useAppShortcuts";
 import { useIdleCover } from "@/hooks/useIdleCover";
 import {
@@ -49,6 +50,12 @@ import {
 function initialContentRoute(): AppRoute {
   const initial = parseHash();
   return initial.section === "home" ? DEFAULT_CONTENT_ROUTE : initial;
+}
+
+function reopenAfterRestore(result: BackupRestore) {
+  restoreBackupPreferences(result.ui);
+  clearApplyRun();
+  window.location.reload();
 }
 
 export default function App() {
@@ -371,6 +378,7 @@ function AppInner() {
       <>
         <OnboardingWizard
           initialProfile={profile}
+          onRestored={reopenAfterRestore}
           onComplete={(next, opts) => {
             setProfile(next);
             setOnboardingCompleted(true);
@@ -490,6 +498,7 @@ function AppInner() {
             {page.section === "settings" && (
               <SettingsPage
                 part={page.part}
+                onRestored={reopenAfterRestore}
                 onPartChange={(part) => go({ section: "settings", part })}
                 onRedoSetup={() => setOnboardingCompleted(false)}
                 onReset={() => {

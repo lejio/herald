@@ -64,10 +64,4 @@ describe("storage usage and reset", () => {
     assert.ok(db.getDb());
     await assert.rejects(storage.resetData("nope"), /Unknown reset scope/);
   });
-
-  it("writes an export file", async () => {
-    const out = await storage.writeExportFile({ a: 1 });
-    assert.ok(existsSync(out.path));
-    assert.ok(out.bytes > 0);
-  });
 });

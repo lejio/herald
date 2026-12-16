@@ -668,6 +668,15 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+function backupHeaders(preferences: Record<string, string>) {
+  return {
+    "X-Herald-Backup": "1",
+    "X-Herald-Backup-Preferences": encodeURIComponent(JSON.stringify(preferences)),
+  };
+}
+
+export type BackupRestore = { ui: Record<string, string>; recoveryPath: string };
+
 export const api = {
   health: () =>
     json<{
@@ -1085,8 +1094,17 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ scope }),
     }),
-  exportData: () =>
-    json<{ path: string; bytes: number }>("/api/export", { method: "POST", body: "{}" }),
+  exportData: (preferences: Record<string, string>) =>
+    json<{ path: string; bytes: number }>("/api/export", {
+      method: "POST",
+      headers: backupHeaders(preferences),
+    }),
+  importData: (file: File, preferences: Record<string, string>) =>
+    json<BackupRestore>("/api/import", {
+      method: "POST",
+      headers: { ...backupHeaders(preferences), "Content-Type": "application/octet-stream" },
+      body: file,
+    }),
   setOnboardingStep: (step: number) =>
     json<ProfileState>("/api/onboarding/step", {
       method: "PUT",
