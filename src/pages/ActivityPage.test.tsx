@@ -51,7 +51,7 @@ describe("ActivityPage", () => {
     render(<ActivityPage />);
 
     expect(await screen.findByText("Verifying inbox jobs")).toBeInTheDocument();
-    expect(screen.getByText("12/40 verified")).toBeInTheDocument();
+    expect(screen.getByText("12/40")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "12",

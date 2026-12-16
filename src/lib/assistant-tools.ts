@@ -8,7 +8,7 @@
  *  - there is no way to submit an application from here.
  */
 
-import type { ApplyField } from "@/api";
+import { api, type ApplyField } from "@/api";
 import { parseHash, routeToHash, type AppRoute } from "@/lib/routing";
 
 export type ToolResult = Record<string, unknown>;
@@ -232,7 +232,6 @@ export async function runClientTool(
         if (!env.apply) return NOT_IN_APPLY;
         const jobId = env.apply.jobId;
         if (!jobId) return { error: "No job is open in Apply mode." };
-        const { api } = await import("@/api");
         const planned = await api.planApplyAnswers({
           jobId,
           cvId: args.cvId ? String(args.cvId) : undefined,
