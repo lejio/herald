@@ -321,7 +321,7 @@ export function getScanSession() {
     logs: scanSession.logs,
     offers,
     found: offers.length,
-    added: offers.filter((o) => o.inInbox).length,
+    added: scanSession.receipt?.added ?? offers.filter((o) => o.inInbox).length,
     receipt: scanSession.receipt,
     error: scanSession.error,
     exitCode: scanSession.exitCode,
@@ -342,10 +342,11 @@ export function cancelActiveScan() {
     return { ok: true, message: "No scanner process; Obscura stop requested" };
   }
   try {
-    activeScan.child.kill("SIGTERM");
+    const child = activeScan.child;
+    child.kill("SIGTERM");
     setTimeout(() => {
       try {
-        activeScan?.child?.kill("SIGKILL");
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       } catch {
         /* ignore */
       }
@@ -365,6 +366,73 @@ function normalizeSeeds(seeds) {
         .filter((s) => ATS_FULL_SEEDS.has(s)),
     ),
   ];
+}
+
+async function runFreehireScanInBridge(opts, session) {
+  const { scanType } = session;
+  const emitLine = (stream, line) => {
+    appendSessionLog(stream, line);
+    opts.onLine?.(stream, line);
+  };
+
+  const { runFreehireSource } = await import("./freehire-source.mjs");
+  const result = await runFreehireSource({
+    ...opts,
+    onLine: emitLine,
+    onOffer: (payload) => {
+      if (payload?.offer?.url) {
+        rememberOffer(
+          {
+            kind: "offer",
+            company: payload.offer.company,
+            title: payload.offer.title,
+            url: payload.offer.url,
+            location: payload.offer.location,
+            postedAt: payload.offer.postedAt,
+            source: "freehire",
+          },
+          { commitToInbox: false },
+        );
+        if (payload.offer.inInbox) markOffersInInbox([payload.offer.url]);
+      }
+      opts.onOffer?.(payload);
+    },
+  });
+
+  await flushPipelineExport().catch(() => {});
+
+  finishScanSession({
+    receipt: result.receipt || null,
+    exitCode: result.exitCode,
+    error: null,
+  });
+
+  try {
+    const runId = persistFinishedScan(session, {
+      receipt: result.receipt || null,
+      exitCode: result.exitCode,
+    });
+    emitLine("stderr", `[herald] Recorded scan run #${runId} in history`);
+    const { postingsKept, added } = result.receipt;
+    logActivity({
+      kind: "scan_completed",
+      message: `freehire scan finished: ${postingsKept} found, ${added} new in inbox`,
+      details: {
+        runId,
+        scanType,
+        found: postingsKept,
+        added,
+        exitCode: result.exitCode,
+      },
+    });
+  } catch (err) {
+    emitLine(
+      "stderr",
+      `[herald] failed to record scan history: ${err?.message || err}`,
+    );
+  }
+
+  return result;
 }
 
 /**
@@ -403,126 +471,42 @@ function normalizeSeeds(seeds) {
  *   signal?: AbortSignal,
  * }} opts
  */
-async function runFreehireScanInBridge(opts = {}) {
-  const scanType = "freehire";
+export async function runScan(opts = {}) {
+  if (activeScan) throw new Error("A scan is already running");
+  const scanType = opts.scanType || "portals";
+  if (!Object.hasOwn(SCAN_TYPES, scanType)) throw new Error(`Unknown scan type: ${scanType}`);
+
   const session = beginScanSession(scanType);
   const abort = new AbortController();
-  const onOuterAbort = () => {
-    try {
-      abort.abort();
-    } catch {
-      /* ignore */
-    }
-  };
-  opts.signal?.addEventListener("abort", onOuterAbort);
-  activeScan = {
-    startedAt: session.startedAt,
-    scanType,
-    abort,
-  };
-
-  const emitLine = (stream, line) => {
-    appendSessionLog(stream, line);
-    opts.onLine?.(stream, line);
-  };
-
+  const signal = opts.signal ? AbortSignal.any([opts.signal, abort.signal]) : abort.signal;
+  // Hold the slot through setup, scanning, and history writes, including the liveness pass.
+  activeScan = { startedAt: session.startedAt, scanType, abort };
   try {
-    const { runFreehireSource } = await import("./freehire-source.mjs");
-    const result = await runFreehireSource({
-      ...opts,
-      signal: abort.signal,
-      onLine: emitLine,
-      onOffer: (payload) => {
-        if (payload?.offer?.url) {
-          rememberOffer(
-            {
-              kind: "offer",
-              company: payload.offer.company,
-              title: payload.offer.title,
-              url: payload.offer.url,
-              location: payload.offer.location,
-              postedAt: payload.offer.postedAt,
-              source: "freehire",
-            },
-            { commitToInbox: false },
-          );
-          markOffersInInbox([payload.offer.url]);
-        }
-        opts.onOffer?.(payload);
-      },
-    });
-
-    await flushPipelineExport().catch(() => {});
-
-    finishScanSession({
-      receipt: result.receipt || null,
-      exitCode: result.exitCode,
-      error: null,
-    });
-
-    try {
-      const runId = persistFinishedScan(session, {
-        receipt: result.receipt || null,
-        exitCode: result.exitCode,
-      });
-      emitLine("stderr", `[herald] Recorded scan run #${runId} in history`);
-      const offers = scanSession?.offers || [];
-      logActivity({
-        kind: "scan_completed",
-        message: `freehire scan finished: ${offers.length} found, ${offers.filter((o) => o.inInbox).length} new in inbox`,
-        details: {
-          runId,
-          scanType,
-          found: offers.length,
-          added: offers.filter((o) => o.inInbox).length,
-          exitCode: result.exitCode,
-        },
-      });
-    } catch (err) {
-      emitLine(
-        "stderr",
-        `[herald] failed to record scan history: ${err?.message || err}`,
-      );
-    }
-
-    return result;
+    await ensureDataLayout();
+    await exportPortalsYaml();
+    await exportPipelineMarkdown();
+    signal.throwIfAborted();
+    const options = { ...opts, signal };
+    if (scanType === "freehire") return await runFreehireScanInBridge(options, session);
+    return await runScannerProcess(options, session);
   } catch (err) {
-    const message = err?.message || String(err);
-    finishScanSession({ error: message, exitCode: 1 });
+    finishScanSession({ error: err?.message || String(err), exitCode: 1 });
     try {
       persistFinishedScan(session, { exitCode: 1 });
     } catch {
-      /* ignore */
+      /* Preserve the scan error if storage is unavailable. */
     }
     throw err;
   } finally {
-    opts.signal?.removeEventListener("abort", onOuterAbort);
     activeScan = null;
   }
 }
 
-export async function runScan(opts = {}) {
-  if (activeScan) {
-    throw new Error("A scan is already running");
-  }
-
-  await ensureDataLayout();
-  await exportPortalsYaml();
-  await exportPipelineMarkdown();
-
-  const scanType = opts.scanType || "portals";
-  const typeInfo = SCAN_TYPES[scanType];
-  if (!typeInfo) {
-    throw new Error(`Unknown scan type: ${scanType}`);
-  }
-
-  if (typeInfo.inBridge && scanType === "freehire") {
-    return runFreehireScanInBridge(opts);
-  }
-
+async function runScannerProcess(opts, session) {
+  const { scanType } = session;
   const code = codeRoot();
   const data = dataRoot();
-  const script = join(code, typeInfo.script);
+  const script = join(code, SCAN_TYPES[scanType].script);
   const args = [script];
 
   const wantWrite = !opts.dryRun;
@@ -577,7 +561,6 @@ export async function runScan(opts = {}) {
     // Never pass career-ops --liveness (Playwright); Herald owns Obscura.
   }
 
-  const session = beginScanSession(scanType);
   const inboxUrlsBefore = new Set(
     listInboxJobs({ status: "inbox" }).map((j) => j.url),
   );
@@ -597,108 +580,87 @@ export async function runScan(opts = {}) {
     }
   };
 
-  let result;
-  try {
-    result = await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, args, {
-        cwd: code,
-        env: {
-          ...process.env,
-          CAREER_OPS_ROOT: data,
-          CAREER_OPS_CODE_ROOT: code,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-
-      activeScan = {
-        child,
-        startedAt: session.startedAt,
-        scanType,
-      };
-
-      const onAbort = () => {
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          /* ignore */
-        }
-      };
-      opts.signal?.addEventListener("abort", onAbort);
-
-      let stdout = "";
-      let stderr = "";
-      let receipt = null;
-      let stdoutBuf = "";
-      let stderrBuf = "";
-
-      const handle = (stream, chunk) => {
-        const text = chunk.toString("utf8");
-        if (stream === "stdout") {
-          stdout += text;
-          stdoutBuf += text;
-        } else {
-          stderr += text;
-          stderrBuf += text;
-        }
-        let buf = stream === "stdout" ? stdoutBuf : stderrBuf;
-        const lines = buf.split(/\r?\n/);
-        const incomplete = lines.pop() ?? "";
-        if (stream === "stdout") stdoutBuf = incomplete;
-        else stderrBuf = incomplete;
-        for (const line of lines) {
-          if (!line) continue;
-          emitLine(stream, line);
-        }
-      };
-
-      child.stdout.on("data", (c) => handle("stdout", c));
-      child.stderr.on("data", (c) => handle("stderr", c));
-      child.on("error", (err) => {
-        activeScan = null;
-        opts.signal?.removeEventListener("abort", onAbort);
-        reject(err);
-      });
-      child.on("close", (codeExit) => {
-        activeScan = null;
-        opts.signal?.removeEventListener("abort", onAbort);
-        if (stdoutBuf) emitLine("stdout", stdoutBuf);
-        if (stderrBuf) emitLine("stderr", stderrBuf);
-
-        const trimmed = stdout.trim();
-        if (trimmed) {
-          try {
-            const start = trimmed.indexOf("{");
-            const end = trimmed.lastIndexOf("}");
-            if (start >= 0 && end > start) {
-              receipt = JSON.parse(trimmed.slice(start, end + 1));
-            }
-          } catch {
-            /* keep raw */
-          }
-        }
-        resolve({
-          exitCode: codeExit ?? 1,
-          stdout,
-          stderr,
-          receipt,
-          scanType,
-        });
-      });
+  const result = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, {
+      cwd: code,
+      env: {
+        ...process.env,
+        CAREER_OPS_ROOT: data,
+        CAREER_OPS_CODE_ROOT: code,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
     });
-  } catch (err) {
-    finishScanSession({
-      error: err?.message || String(err),
-      exitCode: 1,
-    });
-    try {
-      if (session) {
-        persistFinishedScan(session, { exitCode: 1 });
+
+    activeScan.child = child;
+
+    const onAbort = () => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* ignore */
       }
-    } catch {
-      /* ignore persist failure on the error path */
-    }
-    throw err;
-  }
+    };
+    opts.signal?.addEventListener("abort", onAbort);
+
+    let stdout = "";
+    let stderr = "";
+    let receipt = null;
+    let stdoutBuf = "";
+    let stderrBuf = "";
+
+    const handle = (stream, chunk) => {
+      const text = chunk.toString("utf8");
+      if (stream === "stdout") {
+        stdout += text;
+        stdoutBuf += text;
+      } else {
+        stderr += text;
+        stderrBuf += text;
+      }
+      let buf = stream === "stdout" ? stdoutBuf : stderrBuf;
+      const lines = buf.split(/\r?\n/);
+      const incomplete = lines.pop() ?? "";
+      if (stream === "stdout") stdoutBuf = incomplete;
+      else stderrBuf = incomplete;
+      for (const line of lines) {
+        if (!line) continue;
+        emitLine(stream, line);
+      }
+    };
+
+    child.stdout.on("data", (c) => handle("stdout", c));
+    child.stderr.on("data", (c) => handle("stderr", c));
+    child.on("error", (err) => {
+      opts.signal?.removeEventListener("abort", onAbort);
+      reject(err);
+    });
+    child.on("close", (codeExit) => {
+      if (activeScan?.child === child) delete activeScan.child;
+      opts.signal?.removeEventListener("abort", onAbort);
+      if (stdoutBuf) emitLine("stdout", stdoutBuf);
+      if (stderrBuf) emitLine("stderr", stderrBuf);
+
+      const trimmed = stdout.trim();
+      if (trimmed) {
+        try {
+          const start = trimmed.indexOf("{");
+          const end = trimmed.lastIndexOf("}");
+          if (start >= 0 && end > start) {
+            receipt = JSON.parse(trimmed.slice(start, end + 1));
+          }
+        } catch {
+          /* keep raw */
+        }
+      }
+      resolve({
+        exitCode: codeExit ?? 1,
+        stdout,
+        stderr,
+        receipt,
+        scanType,
+      });
+    });
+  });
 
   if (useObscuraLiveness && result.receipt) {
     const offers = Array.isArray(result.receipt.offers)

@@ -91,7 +91,7 @@ export function scanParamsFromOptions(
   options: Record<string, unknown> | null | undefined,
 ): ScanParamsState {
   const opts = options && typeof options === "object" ? options : {};
-  const sinceRaw = opts.since;
+  const sinceRaw = scanType === "freehire" ? opts.posted_within_days ?? opts.since : opts.since;
   const sinceDays =
     typeof sinceRaw === "number"
       ? sinceRaw

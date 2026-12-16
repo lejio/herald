@@ -719,7 +719,7 @@ const server = http.createServer(async (req, res) => {
       // Keep the scan alive if the SSE client drops (HMR/remount/navigation).
       // Explicit cancel is the only way to stop it.
       let clientGone = false;
-      req.on("close", () => {
+      res.on("close", () => {
         clientGone = true;
       });
       const rawWrite = sse(res);
@@ -742,6 +742,11 @@ const server = http.createServer(async (req, res) => {
           company: body.company || undefined,
           since: body.since,
           limit: body.limit,
+          q: body.q,
+          countries: body.countries,
+          work_mode: body.work_mode,
+          seniority: body.seniority,
+          posted_within_days: body.posted_within_days,
           shuffle: body.shuffle,
           seeds,
           liveness: Boolean(body.liveness),

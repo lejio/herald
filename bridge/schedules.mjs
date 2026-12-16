@@ -269,6 +269,11 @@ function normalizeOptions(input = {}, scanType = "portals") {
     input.options && typeof input.options === "object" ? input.options : input;
   const options = {};
   if (src.since != null && src.since !== "") options.since = src.since;
+  if (scanType === "freehire") {
+    for (const key of ["q", "countries", "work_mode", "seniority", "limit", "posted_within_days"]) {
+      if (src[key] != null && src[key] !== "") options[key] = src[key];
+    }
+  }
   if (scanType === "ats-full") {
     if (src.limit != null && src.limit !== "") options.limit = Number(src.limit);
     if (src.shuffle != null) options.shuffle = Boolean(src.shuffle);

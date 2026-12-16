@@ -136,14 +136,12 @@ export async function runFreehireSource(opts = {}) {
     emit("stderr", JSON.stringify(offer));
     offers.push(offer);
 
-    if (opts.dryRun) continue;
-
     try {
-      const ingested = ingestOfferToInbox(offerToInboxJob(offer));
+      const ingested = opts.dryRun ? null : ingestOfferToInbox(offerToInboxJob(offer));
       if (ingested?.created) added += 1;
       else if (ingested) refreshed += 1;
       if (ingested?.counts) counts = ingested.counts;
-      ensureCompanyForName(offer.company);
+      if (ingested) ensureCompanyForName(offer.company);
       opts.onOffer?.({
         offer: {
           company: offer.company,
@@ -152,7 +150,7 @@ export async function runFreehireSource(opts = {}) {
           location: offer.location,
           postedAt: offer.postedAt,
           source: "freehire",
-          inInbox: true,
+          inInbox: Boolean(ingested),
         },
         counts,
       });
