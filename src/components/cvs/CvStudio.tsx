@@ -68,6 +68,7 @@ export function CvStudio({
   onSaved,
   onGoMaster,
   onClearSeed,
+  onRefreshSource,
 }: {
   master: MasterCv;
   baseRecipe: CvRecipe;
@@ -76,18 +77,20 @@ export function CvStudio({
   onSaved: (cvs: CvInfo[]) => void;
   onGoMaster: () => void;
   onClearSeed: () => void;
+  onRefreshSource: () => Promise<unknown>;
 }) {
   const [recipe, setRecipe] = useState<CvRecipe>(() => withInkAccent(seed?.recipe ?? baseRecipe));
   const [label, setLabel] = useState(seed?.label ?? "");
   const [favourite, setFavourite] = useState(true);
   const [makeDefault, setMakeDefault] = useState(false);
   const [replaceId, setReplaceId] = useState<string | null>(seed?.cvId ?? null);
-  const [preview, setPreview] = useState<{ url: string; blob: Blob; report: FitReport } | null>(null);
+  const [preview, setPreview] = useState<{ url: string; blob: Blob; report: FitReport; sourceRev: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileNote, setProfileNote] = useState<string | null>(null);
+  const [previewSerial, setPreviewSerial] = useState(0);
   const urlRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -127,14 +130,19 @@ export function CvStudio({
     if (empty) return;
     const ctl = new AbortController();
     setLoading(true);
+    setPreview(null);
     const t = window.setTimeout(async () => {
       try {
-        const res = await api.previewCv(recipe, master, ctl.signal);
+        // The saved CV is built from the stored master. Preview that same
+        // source so a draft or stale client copy cannot show a different PDF.
+        const res = await api.previewCv(recipe, undefined, ctl.signal);
+        if (ctl.signal.aborted) return;
+        if (!res.sourceRev) throw new Error("Herald's bridge is out of date. Restart Herald before editing CVs.");
         const blob = base64ToBlob(res.pdfBase64, "application/pdf");
         const url = URL.createObjectURL(blob);
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         urlRef.current = url;
-        setPreview({ url, blob, report: res.report });
+        setPreview({ url, blob, report: res.report, sourceRev: res.sourceRev });
         setError(null);
         setLoading(false);
       } catch (e) {
@@ -147,7 +155,7 @@ export function CvStudio({
       window.clearTimeout(t);
       ctl.abort();
     };
-  }, [recipe, master, empty]);
+  }, [recipe, master, empty, previewSerial]);
 
   useEffect(
     () => () => {
@@ -174,12 +182,28 @@ export function CvStudio({
         favourite,
         makeDefault,
         replaceId: asNew ? undefined : (replaceId ?? undefined),
+        expectedSourceRev: preview?.sourceRev,
       });
       onSaved(res.cvs);
       setReplaceId(res.cv.id);
+      // After saving, show the exact file now used by Favourites and Apply.
+      const saved = await api.cvFile(res.cv.id).catch(() => null);
+      if (saved?.mime === "application/pdf") {
+        const blob = base64ToBlob(saved.base64, saved.mime);
+        const url = URL.createObjectURL(blob);
+        if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+        urlRef.current = url;
+        setPreview({ url, blob, report: res.report, sourceRev: preview?.sourceRev ?? "" });
+      }
       toast.success(asNew || !replaceId ? "Saved to your CVs" : "CV updated", { description: describeFit(res.report) });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      toast.error(message);
+      if (message.startsWith("The master CV or profile changed since this preview")) {
+        await onRefreshSource().catch(() => {});
+        api.profile().then((state) => setProfile(state.profile)).catch(() => {});
+        setPreviewSerial((n) => n + 1);
+      }
     } finally {
       setSaving(false);
     }
@@ -402,19 +426,19 @@ export function CvStudio({
           <div className="flex flex-wrap items-center gap-2">
             {replaceId ? (
               <>
-                <Button onClick={() => void save(false)} disabled={saving || !label.trim() || !preview}>
+                <Button onClick={() => void save(false)} disabled={saving || loading || !label.trim() || !preview}>
                   {saving ? <Loader2 className="animate-spin" /> : <Save />} Update this CV
                 </Button>
-                <Button variant="outline" onClick={() => void save(true)} disabled={saving || !label.trim() || !preview}>
+                <Button variant="outline" onClick={() => void save(true)} disabled={saving || loading || !label.trim() || !preview}>
                   Save as new
                 </Button>
               </>
             ) : (
-              <Button onClick={() => void save(true)} disabled={saving || !label.trim() || !preview}>
+              <Button onClick={() => void save(true)} disabled={saving || loading || !label.trim() || !preview}>
                 {saving ? <Loader2 className="animate-spin" /> : <Save />} Save to my CVs
               </Button>
             )}
-            <Button variant="ghost" onClick={download} disabled={!preview}>
+            <Button variant="ghost" onClick={download} disabled={loading || !preview}>
               <Download /> Download PDF
             </Button>
           </div>

@@ -57,6 +57,24 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
   });
   const { schedule, flush } = autosave;
 
+  const refreshSource = useCallback(async () => {
+    const [state, library] = await Promise.all([api.cvMaster(), api.cvs()]);
+    setLoaded({ master: state.master, rev: state.rev, recipe: state.recipe });
+    setMaster(state.master);
+    setRev(state.rev);
+    setCvs(library.cvs);
+    return library.cvs;
+  }, [setCvs]);
+
+  // External edits can happen while this page stays mounted. Refresh the
+  // library and master when the user returns, without replacing an open draft.
+  useEffect(() => {
+    if (editingMaster || autosave.status === "dirty" || autosave.status === "saving" || autosave.status === "error") return;
+    const onFocus = () => void refreshSource().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [editingMaster, autosave.status, refreshSource, setError]);
+
   const edit = useCallback(
     (next: MasterCv) => {
       setMaster(next);
@@ -71,12 +89,31 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
 
   const go = (p: CvPart) => navigate({ section: "cvs", part: p });
 
+  async function openStudio() {
+    try {
+      await flush();
+      await refreshSource();
+      setLoadError(null);
+      go("studio");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   const favouriteCount = cvs?.filter((c) => c.favourite).length ?? 0;
 
-  function editInStudio(cv: CvInfo) {
-    const recipe = cv.origin?.recipe as CvRecipe | undefined;
-    if (recipe) setSeed({ cvId: cv.id, label: cv.label, recipe });
-    go("studio");
+  async function editInStudio(cv: CvInfo) {
+    try {
+      await flush();
+      const latest = (await refreshSource()).find((item) => item.id === cv.id);
+      const recipe = latest?.origin?.recipe as CvRecipe | undefined;
+      if (!latest || !recipe) throw new Error("This CV changed or is no longer available. Reopen it from favourites.");
+      setSeed({ cvId: latest.id, label: latest.label, recipe });
+      setLoadError(null);
+      go("studio");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   }
 
   const masterToolbar = master ? (
@@ -119,7 +156,7 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
         <Segmented<CvPart>
           ariaLabel="CV sections"
           value={part}
-          onChange={go}
+          onChange={(p) => p === "studio" ? void openStudio() : go(p)}
           items={[
             { id: "favourites", label: TAB_LABEL.favourites, icon: <FileText className="size-3.5" />, badge: favouriteCount },
             { id: "master", label: TAB_LABEL.master, icon: <Layers className="size-3.5" /> },
@@ -136,8 +173,8 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
             error={error}
             setError={setError}
             masterRev={currentRev}
-            onEditInStudio={editInStudio}
-            onOpenStudio={() => go("studio")}
+            onEditInStudio={(cv) => void editInStudio(cv)}
+            onOpenStudio={() => void openStudio()}
           />
         ) : loadError ? (
           <p className="text-sm text-destructive" role="alert">
@@ -153,6 +190,7 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
           )
         ) : (
           <CvStudio
+            key={seed?.cvId ?? "new"}
             master={master}
             baseRecipe={loaded.recipe}
             seed={seed}
@@ -160,6 +198,7 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
             onSaved={setCvs}
             onGoMaster={() => go("master")}
             onClearSeed={() => setSeed(null)}
+            onRefreshSource={refreshSource}
           />
         )}
       </div>

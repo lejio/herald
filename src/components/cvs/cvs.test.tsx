@@ -16,6 +16,8 @@ vi.mock("@/api", async (orig) => {
       ...actual.api,
       profile: vi.fn(),
       previewCv: vi.fn(),
+      saveStudioCv: vi.fn(),
+      cvFile: vi.fn(),
     },
   };
 });
@@ -161,7 +163,7 @@ describe("MasterCvPreview", () => {
       dropped: [],
       attempts: 1,
     };
-    vi.mocked(api.previewCv).mockResolvedValue({ pdfBase64: btoa("pdf"), report, recipe: { ...recipe, maxPages: 0 } });
+    vi.mocked(api.previewCv).mockResolvedValue({ pdfBase64: btoa("pdf"), report, recipe: { ...recipe, maxPages: 0 }, sourceRev: "source-1" });
 
     render(
       <MasterCvPreview
@@ -230,7 +232,7 @@ describe("CvStudio", () => {
       profile: { ...emptyProfile(), firstName: "Ada", lastName: "Lovelace", email: "ada@example.com", phone: "+1 555 0100" },
       onboardingCompleted: true,
     });
-    vi.mocked(api.previewCv).mockResolvedValue({ pdfBase64: btoa("pdf"), report, recipe });
+    vi.mocked(api.previewCv).mockResolvedValue({ pdfBase64: btoa("pdf"), report, recipe, sourceRev: "source-1" });
 
     render(
       <CvStudio
@@ -246,6 +248,7 @@ describe("CvStudio", () => {
         onSaved={() => {}}
         onGoMaster={() => {}}
         onClearSeed={() => {}}
+        onRefreshSource={async () => {}}
       />,
     );
 
@@ -261,5 +264,69 @@ describe("CvStudio", () => {
       const last = vi.mocked(api.previewCv).mock.lastCall?.[0];
       expect(last?.hidden).toEqual(expect.arrayContaining(["contact:email", "b1"]));
     });
+  });
+
+  it("saves only against the source shown in the studio preview", async () => {
+    const user = userEvent.setup();
+    const recipe: CvRecipe = {
+      paper: "letter", font: "sans", accent: "ink", maxPages: 1,
+      educationFirst: false, headline: "Engineer", summaryMode: "master", summaryText: "", hidden: [],
+    };
+    const report: FitReport = {
+      engine: "test", paper: "letter", maxPages: 1, pages: 1,
+      fits: true, level: 0, levels: 5, fontPt: 10.5, fill: 70, dropped: [], attempts: 1,
+    };
+    vi.mocked(api.profile).mockResolvedValue({ profile: emptyProfile(), onboardingCompleted: true });
+    vi.mocked(api.previewCv).mockResolvedValue({ pdfBase64: btoa("pdf"), report, recipe, sourceRev: "shown-source" });
+    vi.mocked(api.saveStudioCv).mockResolvedValue({ cv: cv({ id: "saved", kind: "generated" }), cvs: [], report });
+    vi.mocked(api.cvFile).mockResolvedValue(null);
+
+    render(
+      <CvStudio
+        master={{ ...emptyMaster, summary: "Current work" }}
+        baseRecipe={recipe}
+        seed={{ cvId: "saved", label: "Engineer", recipe }}
+        ensureSaved={async () => {}}
+        onSaved={() => {}}
+        onGoMaster={() => {}}
+        onClearSeed={() => {}}
+        onRefreshSource={async () => {}}
+      />,
+    );
+
+    await screen.findByTitle("CV preview");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Update this CV" })).toBeEnabled());
+    expect(vi.mocked(api.previewCv).mock.lastCall?.[1]).toBeUndefined();
+    await user.click(screen.getByRole("button", { name: "Update this CV" }));
+    await waitFor(() => expect(vi.mocked(api.saveStudioCv)).toHaveBeenCalledWith(expect.objectContaining({ expectedSourceRev: "shown-source", replaceId: "saved" })));
+  });
+
+  it("blocks saving when the running bridge cannot identify the preview source", async () => {
+    const recipe: CvRecipe = {
+      paper: "letter", font: "sans", accent: "ink", maxPages: 1,
+      educationFirst: false, headline: null, summaryMode: "master", summaryText: "", hidden: [],
+    };
+    const report: FitReport = {
+      engine: "test", paper: "letter", maxPages: 1, pages: 1,
+      fits: true, level: 0, levels: 5, fontPt: 10.5, fill: 70, dropped: [], attempts: 1,
+    };
+    vi.mocked(api.profile).mockResolvedValue({ profile: emptyProfile(), onboardingCompleted: true });
+    vi.mocked(api.previewCv).mockResolvedValue({ pdfBase64: btoa("pdf"), report, recipe, sourceRev: "" });
+
+    render(
+      <CvStudio
+        master={{ ...emptyMaster, summary: "Current work" }}
+        baseRecipe={recipe}
+        seed={null}
+        ensureSaved={async () => {}}
+        onSaved={() => {}}
+        onGoMaster={() => {}}
+        onClearSeed={() => {}}
+        onRefreshSource={async () => {}}
+      />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Restart Herald before editing CVs");
+    expect(screen.getByRole("button", { name: "Save to my CVs" })).toBeDisabled();
   });
 });
