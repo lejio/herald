@@ -80,7 +80,7 @@ export const TOURS: TourDef[] = [
         popover: {
           title: "CVs",
           description:
-            "Your favourite CVs and a studio that builds application documents from your master CV.",
+            "Your master CV, favourite documents and Studio.",
           side: "top",
         },
       },
@@ -97,7 +97,7 @@ export const TOURS: TourDef[] = [
         data: { route: WELCOME_ROUTES["dock-profile"] },
         popover: {
           title: "Your profile",
-          description: "Your details, master CV and job preferences share one home. Edit career facts in Master CV, contact and application answers in Details, and scan rules in Job preferences.",
+          description: "Edit contact details, work authorization and reusable answers for applications.",
           side: "top",
         },
       },
@@ -178,7 +178,7 @@ export const TOURS: TourDef[] = [
   {
     id: "cvs",
     title: "CVs tour",
-    description: "Favourites, the studio and a shortcut to Master CV.",
+    description: "Master CV, favourites and Studio.",
     steps: [
       {
         element: '[data-tour="cvs-tabs"]',
@@ -194,7 +194,7 @@ export const TOURS: TourDef[] = [
         popover: {
           title: "Start with the master",
           description:
-            "Add your roles, projects, education and skills once, or import them from a CV you already have. Edit career facts in Profile → Master CV. Rebuild saved CVs after changing them.",
+            "Add your roles, projects, education and skills once, or import them from a CV you already have. Edit career facts in CVs → Master CV.",
           side: "top",
         },
       },

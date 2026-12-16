@@ -238,7 +238,7 @@ describe("Assistant", () => {
         emit({ type: "done", awaiting: false });
       },
     );
-    render(<Harness route={{ section: "preferences" }} />);
+    render(<Harness route={{ section: "discover", sub: "preferences" }} />);
     await user.click(screen.getByTestId("assistant-fab"));
     await user.type(screen.getByLabelText("Message the assistant"), "add remote{Enter}");
     expect(await screen.findByText(/locationsAllow: \+ Remote/)).toBeTruthy();

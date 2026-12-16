@@ -93,7 +93,7 @@ const TOOLS = [
     kind: "server",
     def: fn(
       "get_preferences",
-      "Read the user's job-search preferences from the Preferences page: titles to match or exclude, seniority, locations to allow/always allow/block, minimum salary and maximum posting age.",
+      "Read the user's job-search preferences from Discover → Job preferences: titles to match or exclude, seniority, locations to allow/always allow/block, minimum salary and maximum posting age.",
       { properties: {} },
     ),
   },
@@ -130,7 +130,7 @@ const TOOLS = [
     kind: "proposal",
     def: fn(
       "propose_preferences_update",
-      "Propose changes to the user's job-search preferences (the Preferences page that scans use). Use this for 'look for X roles', 'add Remote', 'exclude interns', 'minimum salary 120k'. List fields (" + Object.keys(PREF_LISTS).join(", ") + ") each take an object with add, remove and/or set arrays of strings; prefer add/remove so existing values are kept. Numbers (" + PREF_NUMBERS.join(", ") + ") take a number (maxPostingAgeDays may be null). Example: {\"titlesMustMatch\":{\"add\":[\"Software Engineer\"]},\"locationsAllow\":{\"add\":[\"Remote\"]},\"minSalaryUSD\":120000}. The user must press Save; the Preferences page then updates live.",
+      "Propose changes to the user's job-search preferences (Discover → Job preferences). Use this for 'look for X roles', 'add Remote', 'exclude interns', 'minimum salary 120k'. List fields (" + Object.keys(PREF_LISTS).join(", ") + ") each take an object with add, remove and/or set arrays of strings; prefer add/remove so existing values are kept. Numbers (" + PREF_NUMBERS.join(", ") + ") take a number (maxPostingAgeDays may be null). Example: {\"titlesMustMatch\":{\"add\":[\"Software Engineer\"]},\"locationsAllow\":{\"add\":[\"Remote\"]},\"minSalaryUSD\":120000}. The user must press Save; the Job preferences tab then updates live.",
       {
         properties: {
           patch: { type: "object", description: "Preference changes." },
@@ -144,12 +144,12 @@ const TOOLS = [
     kind: "client",
     def: fn(
       "navigate",
-      "Take the user to a page in the app. section is one of: pipeline (status), discover (sub: scans|schedules|activity), sources (kind: companies|pages|boards, optional slug), preferences, cvs (optional part: favourites|master|studio), profile (optional part), settings (part), apply (jobId).",
+      "Take the user to a page in the app. section is one of: pipeline (status), discover (sub: scans|schedules|activity|preferences), sources (kind: companies|pages|boards, optional slug), preferences, cvs (optional part: favourites|master|studio), profile (optional part), settings (part), apply (jobId).",
       {
         properties: {
           section: { type: "string", enum: ["pipeline", "discover", "sources", "preferences", "cvs", "profile", "settings", "apply"] },
           status: { type: "string", enum: ["inbox", "evaluate", "ready", "applied", "interview", "rejected", "accepted", "skip"] },
-          sub: { type: "string", enum: ["scans", "schedules", "activity"] },
+          sub: { type: "string", enum: ["scans", "schedules", "activity", "preferences"] },
           kind: { type: "string", enum: ["companies", "pages", "boards"] },
           slug: { type: "string" },
           part: {

@@ -90,8 +90,11 @@ export function BasicsSection(props: SectionProps) {
 
 export function ContactSection(props: SectionProps) {
   const { p } = props;
-  const { set, sub } = useSetters(props);
-  const setAddr = sub("address") as (k: keyof ProfileAddress, v: string) => void;
+  const { set } = useSetters(props);
+  const addressLocation = [p.address.city, p.address.region].filter(Boolean).join(", ");
+  const locationOverride = p.location === addressLocation ? "" : p.location;
+  const setAddr = (key: keyof ProfileAddress, value: string) =>
+    props.onChange({ ...p, location: locationOverride, address: { ...p.address, [key]: value } });
   return (
     <Section
       id="profile-contact"
@@ -109,11 +112,11 @@ export function ContactSection(props: SectionProps) {
         <TextField label="Postal code" value={p.address.postalCode} onChange={(v) => setAddr("postalCode", v)} autoComplete="postal-code" />
         <TextField label="Country" value={p.address.country} onChange={(v) => setAddr("country", v)} autoComplete="country-name" />
         <TextField
-          label="Location (as shown on forms)"
-          value={p.location}
+          label="Public location override"
+          value={locationOverride}
           onChange={(v) => set("location", v)}
-          placeholder={[p.address.city, p.address.region].filter(Boolean).join(", ") || "San Francisco, CA"}
-          hint="Used for fields like Where are you based?"
+          placeholder={addressLocation || "City, region"}
+          hint="CVs and forms use your city and region by default."
         />
         <TextField label="Time zone" value={p.timezone} onChange={(v) => set("timezone", v)} placeholder="America/New_York" />
         <ChoiceField label="Open to relocating?" value={p.willingToRelocate} onChange={(v) => set("willingToRelocate", v)} options={YES_NO} />
@@ -217,8 +220,8 @@ export function BackgroundSection(props: SectionProps) {
   return (
     <Section
       id="profile-background"
-      title="Background"
-      description="Answers for application forms. Your headline, summary, roles, education and skills come from Master CV."
+      title="Application details"
+      description="Use these answers on applications. Your career history comes from CVs → Master CV."
       icon={<Briefcase className="size-[18px]" />}
     >
       <FormGrid>
@@ -227,8 +230,8 @@ export function BackgroundSection(props: SectionProps) {
           <TextField label="Salary expectation for applications" inputMode="numeric" value={b.desiredSalary} onChange={(v) => set("desiredSalary", v)} placeholder="120000" />
           <SelectField label="Currency" value={b.salaryCurrency || "USD"} onChange={(v) => set("salaryCurrency", v)} options={CURRENCIES.map((c) => ({ value: c, label: c }))} placeholder="USD" />
         </div>
-        <ChoiceField label="Preferred work mode" value={b.workMode} onChange={(v) => set("workMode", v)} options={WORK_MODES} />
-        <ChoiceField label="Employment type" value={b.employmentType} onChange={(v) => set("employmentType", v)} options={EMPLOYMENT_TYPES} />
+        <ChoiceField label="Work mode for applications" value={b.workMode} onChange={(v) => set("workMode", v)} options={WORK_MODES} />
+        <ChoiceField label="Employment type for applications" value={b.employmentType} onChange={(v) => set("employmentType", v)} options={EMPLOYMENT_TYPES} />
       </FormGrid>
 
       <Button type="button" variant="outline" size="sm" className="mt-5" onClick={() => navigate({ section: "cvs", part: "master" })}>

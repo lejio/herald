@@ -18,7 +18,7 @@ export function registerProfileTools(server) {
     "update_profile",
     {
       title: "Update profile",
-      description: "Replace/update identity, contact and application answers. Pass the full or partial profile object. Once a Master CV is saved, headline, bio, currentTitle, currentCompany, education and skills are read from it; edit those in Profile → Master CV.",
+      description: "Replace/update identity, contact and application answers. Pass the full or partial profile object. Once a Master CV is saved, headline, bio, currentTitle, currentCompany, education and skills are read from it; edit those in CVs → Master CV.",
       inputSchema: {
         profile: z.record(z.string(), z.unknown()),
       },
@@ -107,7 +107,7 @@ export function registerProfileTools(server) {
     {
       title: "Update preferences",
       description:
-        "Update Preferences page filters (title/location/salary/age). Same as set_scan_filters.",
+        "Update Discover → Job preferences filters (title/location/salary/age). Same as set_scan_filters.",
       inputSchema: {
         title_filter: z.unknown().optional(),
         location_filter: z.unknown().optional(),

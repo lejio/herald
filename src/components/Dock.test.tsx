@@ -44,12 +44,6 @@ describe("Dock", () => {
     expect(screen.getByText("12")).toBeTruthy();
   });
 
-  it("keeps Profile active while editing job preferences", () => {
-    setup({ active: "preferences" });
-    expect(screen.getByRole("button", { name: "Profile" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.queryByRole("button", { name: "Preferences" })).toBeNull();
-  });
-
   it("is not rendered in apply mode", () => {
     setup({ visible: false });
     expect(screen.queryByRole("navigation", { name: "Primary" })).toBeNull();

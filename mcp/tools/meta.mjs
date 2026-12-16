@@ -64,7 +64,7 @@ export function registerMetaTools(server) {
         sub: z
           .string()
           .optional()
-          .describe("For discover: scans | schedules | activity | run (with runId in hash via sub)"),
+          .describe("For discover: scans | schedules | activity | preferences | run (with runId in hash via sub)"),
         kind: z
           .enum(["companies", "pages", "boards"])
           .optional()

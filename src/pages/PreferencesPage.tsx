@@ -154,7 +154,6 @@ export function PreferencesPage() {
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader
-        eyebrow="Preferences"
         title="What you're looking for"
         description="Scans only keep jobs that fit these rules. Tune them any time."
         actions={<SaveBadge status={status} error={saveError} />}

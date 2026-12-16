@@ -35,7 +35,8 @@ describe("routing", () => {
     expect(parseHash("#/scan/run/42")).toEqual({ section: "discover", sub: "run", runId: "42" });
     expect(parseHash("#/activity")).toEqual({ section: "discover", sub: "activity" });
     expect(parseHash("#/portals")).toEqual({ section: "sources", kind: "pages" });
-    expect(parseHash("#/filters")).toEqual({ section: "preferences" });
+    expect(parseHash("#/filters")).toEqual({ section: "discover", sub: "preferences" });
+    expect(parseHash("#/preferences")).toEqual({ section: "discover", sub: "preferences" });
     expect(parseHash("#/companies/acme")).toEqual({
       section: "sources",
       kind: "companies",
@@ -58,7 +59,7 @@ describe("routing", () => {
       "#/cvs/studio",
       "#/settings",
       "#/settings/storage",
-      "#/preferences",
+      "#/discover/preferences",
     ]) {
       expect(routeToHash(parseHash(hash))).toBe(hash);
     }

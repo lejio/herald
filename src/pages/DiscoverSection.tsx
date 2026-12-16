@@ -12,6 +12,7 @@ import { ScanPage } from "./ScanPage";
 import { ScanDetailPage } from "./ScanDetailPage";
 import { SchedulePage } from "./SchedulePage";
 import { ActivityPage } from "./ActivityPage";
+import { PreferencesPage } from "./PreferencesPage";
 
 type LogRow = { stream: string; line: string };
 
@@ -215,12 +216,14 @@ export function DiscoverSection({
     <>
       <div className="mb-5" data-tour="discover-tabs">
         <Segmented
+          ariaLabel="Discover sections"
           value={navActive}
           onChange={onSubChange}
           items={[
             { id: "scans", label: "Scans" },
             { id: "schedules", label: "Schedules" },
             { id: "activity", label: "Activity" },
+            { id: "preferences", label: "Job preferences" },
           ]}
         />
       </div>
@@ -249,6 +252,7 @@ export function DiscoverSection({
           onInboxCountChange={onInboxCountChange}
         />
       )}
+      {sub === "preferences" && <PreferencesPage />}
       {sub === "schedules" && <SchedulePage />}
       {sub === "activity" && <ActivityPage refreshSignal={refreshSignal} />}
     </>

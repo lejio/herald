@@ -336,7 +336,7 @@ export function AssistantProvider({
         emitDataChanged("preferences");
         completeCall(call.id, {
           saved: true,
-          savedTo: [{ part: "preferences", label: "Preferences" }],
+          savedTo: [{ part: "preferences", label: "Discover → Job preferences" }],
           preferences: res.preferences,
         });
       } else {

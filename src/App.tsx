@@ -8,7 +8,7 @@ import { SourcesPage } from "./pages/SourcesPage";
 import { DiscoverSection } from "./pages/DiscoverSection";
 import { JobsPage } from "./pages/JobsPage";
 import { CvsPage } from "./pages/CvsPage";
-import { ProfileWorkspace } from "./pages/ProfileWorkspace";
+import { ProfilePage } from "./pages/ProfilePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ApplyMode } from "./pages/ApplyMode";
 import { OnboardingWizard } from "./pages/OnboardingWizard";
@@ -485,10 +485,8 @@ function AppInner() {
                 }}
               />
             )}
-            {page.section === "cvs" && page.part !== "master" && <CvsPage part={page.part} />}
-            {(page.section === "profile" || page.section === "preferences" || (page.section === "cvs" && page.part === "master")) && (
-              <ProfileWorkspace route={page} onSaved={setProfile} />
-            )}
+            {page.section === "cvs" && <CvsPage part={page.part} />}
+            {page.section === "profile" && <ProfilePage part={page.part} onSaved={setProfile} />}
             {page.section === "settings" && (
               <SettingsPage
                 part={page.part}
@@ -531,7 +529,7 @@ function AppInner() {
 
       <Dock
         visible={!pageInApply && !coverVisible}
-        active={page.section === "cvs" && page.part === "master" ? "profile" : page.section}
+        active={page.section}
         inboxCount={jobBadge}
         displayName={displayName}
         onGo={(target) => go(NAV_TARGETS[target])}

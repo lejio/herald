@@ -33,7 +33,7 @@ const SECTION_LABELS: Record<ProfileSection, string> = {
   contact: "Contact",
   links: "Links",
   authorization: "Work authorization",
-  background: "Background",
+  background: "Application details",
   selfid: "Self-ID",
   answers: "Answers",
   memory: "Memory",
@@ -181,8 +181,7 @@ export function ProfilePage({ part, onSaved }: Props) {
   return (
     <>
       <PageHeader
-        eyebrow="You"
-        title="Details"
+        title="Profile"
         description="Edit your identity, contact details, work authorization and reusable application answers here."
       />
 
@@ -193,7 +192,7 @@ export function ProfilePage({ part, onSaved }: Props) {
         <div className="min-w-0 flex-1">
           <p className="truncate text-lg font-semibold">{name}</p>
           <p className="truncate text-sm text-muted-foreground">
-            {profile.headline || profile.email || "Add your details below"}
+            {profile.email || "Add your details below"}
           </p>
           <div className="mt-1.5">
             <SaveBadge status={status} error={error} />

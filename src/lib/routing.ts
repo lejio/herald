@@ -8,7 +8,7 @@ export type JobStatus =
   | "accepted"
   | "skip";
 
-export type DiscoverSub = "scans" | "schedules" | "activity";
+export type DiscoverSub = "scans" | "schedules" | "activity" | "preferences";
 export type SourceKind = "companies" | "pages" | "boards";
 
 export const PROFILE_SECTIONS = [
@@ -45,7 +45,6 @@ export type AppRoute =
   | { section: "discover"; sub: DiscoverSub }
   | { section: "discover"; sub: "run"; runId: string }
   | { section: "sources"; kind: SourceKind; slug?: string }
-  | { section: "preferences" }
   | { section: "cvs"; part?: CvPart }
   | { section: "profile"; part?: ProfileSection }
   | { section: "settings"; part: SettingsSection }
@@ -80,7 +79,7 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   skip: "Skipped",
 };
 
-const DISCOVER_SUBS: DiscoverSub[] = ["scans", "schedules", "activity"];
+const DISCOVER_SUBS: DiscoverSub[] = ["scans", "schedules", "activity", "preferences"];
 const SOURCE_KINDS: SourceKind[] = ["companies", "pages", "boards"];
 
 /** Landing route when the app opens with no (or unknown) hash. */
@@ -148,7 +147,7 @@ export function parseHash(hash = window.location.hash): AppRoute {
       return { section: "sources", kind: "pages" };
     case "preferences":
     case "filters":
-      return { section: "preferences" };
+      return { section: "discover", sub: "preferences" };
     case "cvs":
     case "cv":
       return { section: "cvs", part: pick(CV_PARTS, second) };
@@ -185,8 +184,6 @@ export function routeToHash(route: AppRoute): string {
       return route.slug
         ? `#/sources/${route.kind}/${route.slug}`
         : `#/sources/${route.kind}`;
-    case "preferences":
-      return "#/preferences";
     case "cvs":
       return route.part && route.part !== "favourites" ? `#/cvs/${route.part}` : "#/cvs";
     case "profile":

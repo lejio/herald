@@ -41,7 +41,7 @@ export function Dock({
   active: SectionId;
   inboxCount: number;
   displayName: string;
-  onGo: (target: "pipeline" | "discover" | "sources" | "preferences" | "cvs" | "profile" | "settings") => void;
+  onGo: (target: "pipeline" | "discover" | "sources" | "cvs" | "profile" | "settings") => void;
   onPalette: () => void;
 }) {
   const items: DockItem[] = [
@@ -52,7 +52,6 @@ export function Dock({
   ];
   const mod = formatChord({ key: "k", meta: true }).join("");
   const name = initials(displayName);
-  const inProfile = active === "profile" || active === "preferences";
 
   return (
     <AnimatePresence>
@@ -132,10 +131,10 @@ export function Dock({
               onClick={() => onGo("profile")}
               title="Profile"
               aria-label="Profile"
-              aria-current={inProfile ? "page" : undefined}
+              aria-current={active === "profile" ? "page" : undefined}
               className={cn(
                 "flex size-10 items-center justify-center rounded-full text-xs font-semibold outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring/60",
-                inProfile
+                active === "profile"
                   ? "bg-primary text-primary-foreground shadow-[0_4px_16px_-4px_var(--glow)]"
                   : "bg-muted text-foreground hover:bg-accent",
               )}

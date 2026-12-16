@@ -7,7 +7,7 @@ export const NAV_TARGETS = {
   pipeline: { section: "pipeline", status: "inbox" },
   discover: { section: "discover", sub: "scans" },
   sources: { section: "sources", kind: "companies" },
-  preferences: { section: "preferences" },
+  preferences: { section: "discover", sub: "preferences" },
   cvs: { section: "cvs" },
   profile: { section: "profile" },
   settings: { section: "settings", part: "general" },

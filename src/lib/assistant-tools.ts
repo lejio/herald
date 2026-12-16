@@ -61,7 +61,7 @@ export function routeFromArgs(args: Record<string, unknown>): { route: AppRoute 
       hash = `#/sources/${str("kind") ?? "companies"}${str("slug") ? `/${str("slug")}` : ""}`;
       break;
     case "preferences":
-      hash = "#/preferences";
+      hash = "#/discover/preferences";
       break;
     case "cvs":
       hash = str("part") ? `#/cvs/${str("part")}` : "#/cvs";

@@ -58,6 +58,15 @@ describe("profile + onboarding db APIs", () => {
     assert.equal(merged.github, "https://github.com/ada");
   });
 
+  it("derives the public location from the address unless there is an override", () => {
+    const { setProfile } = profile;
+    assert.equal(setProfile({ address: { city: "Detroit", region: "MI" } }).location, "Detroit, MI");
+    assert.equal(setProfile({ address: { city: "Ann Arbor" } }).location, "Ann Arbor, MI");
+    assert.equal(setProfile({ location: "Metro Detroit" }).location, "Metro Detroit");
+    assert.equal(setProfile({ address: { city: "Detroit" } }).location, "Metro Detroit");
+    assert.equal(setProfile({ location: "" }).location, "Detroit, MI");
+  });
+
   it("allows empty profile save (all optional)", () => {
     const saved = profile.setProfile({});
     assert.equal(saved.profileName, "");

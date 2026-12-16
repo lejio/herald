@@ -305,9 +305,15 @@ export function getProfile() {
  */
 export function setProfile(input) {
   const db = getDb();
-  const next = normalizeProfile(
-    mergeProfile(getProfile(), input && typeof input === "object" ? input : {}),
-  );
+  const current = getProfile();
+  const patch = isPlainObject(input) ? input : {};
+  const merged = mergeProfile(current, patch);
+  // Legacy profiles store the derived location alongside the address.
+  // Recompute it when the address changes, while preserving a custom location.
+  if (current.location === locationFromAddress(current.address) && merged.location === current.location) {
+    merged.location = "";
+  }
+  const next = normalizeProfile(merged);
   validateProfile(next);
   // Career fields remain in the response for existing autofill clients, but
   // once a master exists they must never be persisted as a competing copy.
@@ -316,6 +322,7 @@ export function setProfile(input) {
     delete next.bio;
     for (const key of ["currentTitle", "currentCompany", "education", "skills"]) delete next.background[key];
   }
+  if (next.location === locationFromAddress(next.address)) delete next.location;
   settingSet(db, USER_PROFILE_KEY, next);
   return getProfile();
 }
