@@ -428,6 +428,7 @@ function AppInner() {
 
   const displayName = profileDisplayName(profile);
   const page = contentRoute;
+  const isHomeRoute = route.section === "home";
   const pageInApply = page.section === "apply";
   const isPipeline = page.section === "pipeline";
   const wide =
@@ -438,7 +439,7 @@ function AppInner() {
   return (
     <AssistantProvider route={page} go={go} onProfileSaved={(next) => setProfile(next)}>
     <div className="ambient min-h-screen bg-background text-foreground">
-      <main
+      {!isHomeRoute ? <main
         className={cn(
           isPipeline && "flex h-screen flex-col overflow-hidden px-5 pt-5 pb-24",
           // Same flex height chain as pipeline so the embedded apply webview
@@ -568,7 +569,7 @@ function AppInner() {
             )}
           </motion.div>
         </AnimatePresence>
-      </main>
+      </main> : null}
 
       <Dock
         visible={!pageInApply && !coverVisible}

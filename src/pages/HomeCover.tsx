@@ -9,7 +9,6 @@ import {
   User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { fetchQuote, type Quote } from "@/lib/quotes";
 
 export type HomeQuickLink =
   | "pipeline"
@@ -57,7 +56,7 @@ function formatDate(d: Date) {
 }
 
 /**
- * Full-screen cover: clock, quote, Focused Apply (Filtered queue), and quick links.
+ * Full-screen cover: clock, Focused Apply (Filtered queue), and quick links.
  * Sits above the live page so idle return keeps prior UI state.
  */
 export function HomeCover({
@@ -77,17 +76,6 @@ export function HomeCover({
   onNavigate: (target: HomeQuickLink) => void;
 }) {
   const now = useClock(visible);
-  const [quote, setQuote] = useState<Quote | null>(null);
-
-  useEffect(() => {
-    if (!visible) return;
-    const ac = new AbortController();
-    setQuote(null);
-    void fetchQuote(ac.signal).then((q) => {
-      if (!ac.signal.aborted) setQuote(q);
-    });
-    return () => ac.abort();
-  }, [visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -112,7 +100,7 @@ export function HomeCover({
           role="dialog"
           aria-modal="true"
           aria-label="Home"
-          initial={{ opacity: 0 }}
+          initial={{ opacity: 1 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.35, ease: "easeOut" }}
@@ -149,30 +137,8 @@ export function HomeCover({
                 {formatDate(now)}
               </p>
 
-              <AnimatePresence mode="wait">
-                {quote ? (
-                  <motion.blockquote
-                    key={quote.text}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.4 }}
-                    className="mt-10 max-w-lg"
-                  >
-                    <p className="text-balance text-base text-foreground/85 italic sm:text-lg">
-                      “{quote.text}”
-                    </p>
-                    <footer className="mt-2 text-sm text-muted-foreground">
-                      — {quote.author}
-                    </footer>
-                  </motion.blockquote>
-                ) : (
-                  <div className="mt-10 h-16" aria-hidden />
-                )}
-              </AnimatePresence>
-
               <div
-                className="mt-12 flex flex-col items-center gap-4"
+                className="mt-10 flex flex-col items-center gap-4"
                 onPointerDown={(e) => e.stopPropagation()}
               >
                 {readyCount > 0 ? (

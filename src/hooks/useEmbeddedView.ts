@@ -57,16 +57,29 @@ export function useEmbeddedView(
 
     const flush = (b: NativeBounds) => {
       const key = `${b.x},${b.y},${b.width},${b.height}`;
-      if (key === sentKey) return;
+      if (key === sentKey) {
+        if (shown !== true) {
+          shown = true;
+          void host.setVisible?.(true)?.catch(() => {});
+        }
+        return Promise.resolve();
+      }
       if (inFlight) {
         pending = b;
-        return;
+        return Promise.resolve();
       }
       inFlight = true;
-      host
+      return host
         .setBounds?.(b)
         .then(() => {
           sentKey = key;
+          // The native view starts at its creation bounds. Do not show it
+          // until the first bounds update succeeds, or it can briefly cover
+          // the header before the layout has settled.
+          if (!stopped && shown !== true) {
+            shown = true;
+            void host.setVisible?.(true)?.catch(() => {});
+          }
         })
         .catch(() => {
           /* webview not open yet — retry next frame */
@@ -93,17 +106,31 @@ export function useEmbeddedView(
         const visible = rect.width > MIN_SIZE && rect.height > MIN_SIZE && !overlay;
 
         if (visible) flush(boundsFromRect(rect));
-        if (visible !== shown) {
+        if (!visible && visible !== shown) {
           shown = visible;
           void host.setVisible?.(visible)?.catch(() => {});
         }
       }
       raf = requestAnimationFrame(tick);
     };
+
+    const observer =
+      ref.current && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            sentKey = "";
+          })
+        : null;
+    observer?.observe(ref.current!);
+    const onResize = () => {
+      sentKey = "";
+    };
+    window.addEventListener("resize", onResize);
     raf = requestAnimationFrame(tick);
     return () => {
       stopped = true;
       cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener("resize", onResize);
     };
   }, [ref, host, active]);
 }

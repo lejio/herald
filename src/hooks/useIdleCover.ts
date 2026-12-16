@@ -5,6 +5,7 @@ export const IDLE_MS = 120_000;
 
 const ACTIVITY_EVENTS = [
   "pointerdown",
+  "pointermove",
   "keydown",
   "touchstart",
   "wheel",
