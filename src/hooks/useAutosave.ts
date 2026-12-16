@@ -11,7 +11,7 @@ export function useAutosave<T>(save: (value: T) => Promise<void>, delay = 700) {
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<{ value: T } | null>(null);
   const timer = useRef<number | null>(null);
-  const saving = useRef(false);
+  const inFlight = useRef<Promise<void> | null>(null);
   const saveRef = useRef(save);
   saveRef.current = save;
   const mounted = useRef(true);
@@ -19,25 +19,32 @@ export function useAutosave<T>(save: (value: T) => Promise<void>, delay = 700) {
   const flush = useCallback(async () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
-    if (saving.current || !pending.current) return;
-    const { value } = pending.current;
-    pending.current = null;
-    saving.current = true;
-    if (mounted.current) setStatus("saving");
-    try {
-      await saveRef.current(value);
-      if (mounted.current) {
-        setError(null);
-        setStatus(pending.current ? "dirty" : "saved");
+    for (;;) {
+      if (inFlight.current) {
+        await inFlight.current;
+        continue;
       }
-    } catch (e) {
-      if (mounted.current) {
-        setError(e instanceof Error ? e.message : String(e));
-        setStatus("error");
+      if (!pending.current) return;
+      const { value } = pending.current;
+      pending.current = null;
+      if (mounted.current) setStatus("saving");
+      const task = Promise.resolve().then(() => saveRef.current(value));
+      inFlight.current = task;
+      try {
+        await task;
+        if (mounted.current) {
+          setError(null);
+          setStatus(pending.current ? "dirty" : "saved");
+        }
+      } catch (e) {
+        if (mounted.current) {
+          setError(e instanceof Error ? e.message : String(e));
+          setStatus("error");
+        }
+        throw e;
+      } finally {
+        if (inFlight.current === task) inFlight.current = null;
       }
-    } finally {
-      saving.current = false;
-      if (pending.current && mounted.current) void flush();
     }
   }, []);
 
@@ -46,7 +53,7 @@ export function useAutosave<T>(save: (value: T) => Promise<void>, delay = 700) {
       pending.current = { value };
       setStatus("dirty");
       if (timer.current) window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => void flush(), delay);
+      timer.current = window.setTimeout(() => void flush().catch(() => {}), delay);
     },
     [delay, flush],
   );
@@ -56,7 +63,7 @@ export function useAutosave<T>(save: (value: T) => Promise<void>, delay = 700) {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
     pending.current = null;
-    if (mounted.current && !saving.current) setStatus("idle");
+    if (mounted.current && !inFlight.current) setStatus("idle");
   }, []);
 
   useEffect(() => {
