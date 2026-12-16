@@ -46,7 +46,7 @@ const migrated = new WeakSet();
  * `0` means it uses its own stored limits. Added lazily so older databases
  * upgrade in place; rows with non-default limits keep them as overrides.
  */
-function companiesDb() {
+export function companiesDb() {
   const db = getDb();
   if (migrated.has(db)) return db;
   const cols = db.prepare(`PRAGMA table_info(companies)`).all();

@@ -618,11 +618,13 @@ export async function runDueSchedules({ onLine, skipMissedBefore = null } = {}) 
  */
 export function startSchedulePoller({
   intervalMs = 60 * 1000,
+  shouldRun = () => true,
   onResult,
   onError,
 } = {}) {
   let lastTickMs = null;
   const tick = () => {
+    if (!shouldRun()) return;
     const nowMs = Date.now();
     // First tick (app just started) or a long gap since the last tick (sleep).
     const resumed = lastTickMs == null || nowMs - lastTickMs > intervalMs * 3;
@@ -638,4 +640,8 @@ export function startSchedulePoller({
   const timer = setInterval(tick, intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);
+}
+
+export function isSchedulePassRunning() {
+  return Boolean(dueRunLock);
 }
