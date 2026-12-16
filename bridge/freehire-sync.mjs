@@ -50,7 +50,7 @@ import {
 import { offerToInboxJob } from "./scan-offers.mjs";
 import { ensureCompanyForName } from "./companies.mjs";
 import { getProfile, setProfile } from "./profile.mjs";
-import { masterRev, readMaster, writeMaster } from "./cv-master.mjs";
+import { masterRev, readMaster, seedMasterFromProfile, writeMaster } from "./cv-master.mjs";
 
 /**
  * @param {{ apiKey?: string, fetchImpl?: typeof fetch }} [opts]
@@ -95,11 +95,13 @@ export async function runFreehireSync(opts = {}) {
   if (caps.pullPipeline || caps.pushPipeline) {
     await syncPipeline(caps, summary, clientOpts);
   }
-  if (caps.pullProfile || caps.pushProfile) {
-    await syncProfile(caps, summary, clientOpts);
-  }
   if (caps.pullCv) {
     await syncCv(summary, clientOpts);
+  }
+  // Shared career facts must not be pushed as a profile edit while the user
+  // is still resolving which CV version to keep.
+  if ((caps.pullProfile || caps.pushProfile) && summary.cv !== "conflict") {
+    await syncProfile(caps, summary, clientOpts);
   }
 
   setFreehireLastSync({
@@ -426,7 +428,7 @@ async function syncProfile(caps, summary, clientOpts) {
   }
 
   if (Object.keys(remoteMapped).length && caps.pullProfile && (remoteChanged || !link) && !(localChanged && link)) {
-    const after = setProfile(remoteMapped);
+    const after = await importProfileFacts(remoteMapped);
     upsertSyncLink({
       provider: FREEHIRE_PROVIDER,
       entityType: "profile",
@@ -466,6 +468,27 @@ async function syncProfile(caps, summary, clientOpts) {
   summary.profile = "skipped";
 }
 
+// Provider profile facts and CV facts share the same local master. Keep the
+// other sync baseline current when an import changes their overlapping fields.
+function rebaseLink(entityType, localId, localHash) {
+  const link = getSyncLink(FREEHIRE_PROVIDER, entityType, localId);
+  if (!link) return;
+  upsertSyncLink({ provider: FREEHIRE_PROVIDER, entityType, localId, remoteId: link.remote_id, localHash, remoteHash: link.last_remote_hash });
+}
+
+async function importProfileFacts(patch) {
+  const { master, exists } = await readMaster();
+  if (!exists) return setProfile(patch);
+  const link = getSyncLink(FREEHIRE_PROVIDER, "cv", "master");
+  const wasClean = link?.last_local_hash === masterRev(master);
+  if ("headline" in patch) master.headline = patch.headline;
+  if ("bio" in patch) master.summary = patch.bio;
+  if (patch.background?.skills) master.skills = [{ id: "freehire-skills", category: "Skills", items: patch.background.skills }];
+  const after = await writeMaster(master);
+  if (wasClean) rebaseLink("cv", "master", masterRev(after));
+  return setProfile(patch);
+}
+
 function profileSyncSlice(profile) {
   return { headline: profile.headline, bio: profile.bio, background: { skills: profile.background.skills } };
 }
@@ -488,6 +511,11 @@ async function readBaseCv(preferredId, clientOpts) {
   if (!base.id) throw new Error("The Freehire base CV has no ID.");
   const { data } = await freehireGetCv(base.id, clientOpts);
   const master = freehireCvToMaster(data);
+  // A base document may omit facts supplied by the separate profile export.
+  const fallback = seedMasterFromProfile(getProfile());
+  if (!master.headline) master.headline = fallback.headline;
+  if (!master.summary) master.summary = fallback.summary;
+  if (!master.skills.length) master.skills = fallback.skills;
   return { id: String(base.id), master, rev: String(data.updated_at || syncHash(data.document ?? data.content)) };
 }
 
@@ -533,7 +561,10 @@ async function syncCv(summary, clientOpts) {
   }
 
   if (remoteChanged) {
+    const profileLink = getSyncLink(FREEHIRE_PROVIDER, "profile", "default");
+    const profileWasClean = profileLink?.last_local_hash === syncHash(profileSyncSlice(getProfile()));
     const after = await writeMaster(remoteMaster);
+    if (profileWasClean) rebaseLink("profile", "default", syncHash(profileSyncSlice(getProfile())));
     upsertSyncLink({
       provider: FREEHIRE_PROVIDER,
       entityType: "cv",
@@ -630,7 +661,7 @@ async function resolveProfileConflict(conflict, choice, clientOpts) {
   if (choice === "remote") {
     const { data } = await freehireExportProfile(clientOpts);
     const patch = freehireProfileToHerald(data);
-    setProfile(patch);
+    await importProfileFacts(patch);
     remoteHash = syncHash(patch);
   } else {
     await pushProfile(local, clientOpts);
@@ -653,6 +684,7 @@ async function resolveCvConflict(conflict, choice, clientOpts) {
   }
   // Keeping the local copy acknowledges both versions without uploading it.
   const master = choice === "remote" ? await writeMaster(remote.master) : (await readMaster()).master;
+  if (choice === "remote") rebaseLink("profile", "default", syncHash(profileSyncSlice(getProfile())));
   upsertSyncLink({
     provider: FREEHIRE_PROVIDER,
     entityType: "cv",

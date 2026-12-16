@@ -85,6 +85,8 @@ test("manual sync imports a base CV and profile, then resolves a conflicting edi
   expect(profile).toMatchObject({ email: "keep@example.test", headline: "Compiler developer", background: { skills: ["Rust"] } });
   const { master } = await (await request.get("/api/cv/master")).json();
   expect(master.summary).toBe("Remote revision 1");
+  expect(master.headline).toBe("Compiler developer");
+  expect(master.skills.flatMap(group => group.items)).toEqual(["Rust"]);
   expect(master.experience[0].start).toBe("2024-03");
   await expect(await request.put("/api/cv/master", { data: { ...master, summary: "Local edit" } })).toBeOK();
   revision++;
