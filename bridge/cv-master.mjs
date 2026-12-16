@@ -203,7 +203,7 @@ export function seedMasterFromProfile(profile) {
   seed.summary = text(p.bio, LIMITS.summary);
   if (bg.currentTitle || bg.currentCompany) {
     seed.experience.push({
-      id: newId("x"),
+      id: "profile-job",
       company: str(bg.currentCompany),
       role: str(bg.currentTitle),
       location: "",
@@ -213,8 +213,8 @@ export function seedMasterFromProfile(profile) {
       bullets: [],
     });
   }
-  seed.education = list(bg.education).map((e) => ({
-    id: newId("d"),
+  seed.education = list(bg.education).map((e, i) => ({
+    id: `profile-education-${i}`,
     school: str(e?.school),
     degree: str(e?.degree),
     field: str(e?.field),
@@ -224,7 +224,7 @@ export function seedMasterFromProfile(profile) {
     details: "",
   }));
   if (list(bg.skills).length) {
-    seed.skills.push({ id: newId("s"), category: "Skills", items: bg.skills.map((s) => str(s, 60)).filter(Boolean) });
+    seed.skills.push({ id: "profile-skills", category: "Skills", items: bg.skills.map((s) => str(s, 60)).filter(Boolean) });
   }
   return normalizeMaster(seed);
 }
@@ -249,7 +249,7 @@ export async function writeMaster(input) {
   master.updatedAt = new Date().toISOString();
   const file = masterPath();
   await mkdir(join(dataRoot(), "data"), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}.${newId("tmp")}`;
   await writeFile(tmp, JSON.stringify(master, null, 2));
   await rename(tmp, file);
   return master;

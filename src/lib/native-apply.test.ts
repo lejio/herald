@@ -409,7 +409,7 @@ describe("createNativeApply", () => {
       await api.uploadResume(2);
       expect(calls.find((c) => c.fn === "attachFile")?.args).toEqual([
         '[data-px-field="2"]',
-        "Ada-Lovelace-Backend-Engineer-CV.pdf",
+        "Ada-Lovelace-CV.pdf",
         "application/pdf",
         "JVBERi0x",
       ]);
