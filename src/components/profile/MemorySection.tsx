@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BrainCircuit, Check, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
 import { api, type AiMemory, type MemoryKind } from "@/api";
 import { Section, selectClass } from "@/components/form-kit";
 import { Button } from "@/components/ui/button";
@@ -88,7 +88,7 @@ export function MemorySection() {
       id="profile-memory"
       title="Assistant memory"
       description="Extra context for the assistant, saved on this device after you confirm."
-      icon={<BrainCircuit className="size-[18px]" />}
+      layout="row"
       actions={
         <Button type="button" variant="outline" size="sm" onClick={() => setDraft({ ...blank })}>
           <Plus /> Add

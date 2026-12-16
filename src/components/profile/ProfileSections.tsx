@@ -1,16 +1,5 @@
 import { useState } from "react";
-import {
-  BadgeCheck,
-  Briefcase,
-  ChevronDown,
-  Globe,
-  Lock,
-  MapPin,
-  MessageSquareQuote,
-  Plus,
-  Trash2,
-  User,
-} from "lucide-react";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import type { ProfileAddress, UserProfile } from "@/api";
 import {
   ChoiceField,
@@ -62,24 +51,24 @@ export function BasicsSection(props: SectionProps) {
   return (
     <Section
       id="profile-basics"
-      title="Basics"
-      description="How you appear on applications."
-      icon={<User className="size-[18px]" />}
+      title="Name and identity"
+      description="Your first and last name appear on CVs and application forms."
+      layout="row"
     >
       <FormGrid cols={3}>
         <TextField label="First name" value={p.firstName} onChange={(v) => set("firstName", v)} autoComplete="given-name" placeholder="Ada" />
         <TextField label="Middle name" value={p.middleName} onChange={(v) => set("middleName", v)} autoComplete="additional-name" placeholder="Optional" />
         <TextField label="Last name" value={p.lastName} onChange={(v) => set("lastName", v)} autoComplete="family-name" placeholder="Lovelace" />
       </FormGrid>
-      <FormGrid className="mt-4">
+      <FormGrid className="mt-4" cols={3}>
         <TextField label="Preferred name" value={p.preferredName} onChange={(v) => set("preferredName", v)} hint="If different from your legal first name." />
         <SelectField label="Pronouns" value={p.pronouns} onChange={(v) => set("pronouns", v)} options={PRONOUNS} placeholder="Prefer not to say" />
         <TextField
-          label="Profile name"
+          label="Profile handle"
           value={p.profileName}
           onChange={(v) => set("profileName", v.replace(/\s+/g, ""))}
           placeholder="adalovelace"
-          hint="A short handle for this profile. No spaces."
+          hint="Optional. No spaces."
           error={props.errors?.profileName}
           autoComplete="username"
         />
@@ -99,12 +88,14 @@ export function ContactSection(props: SectionProps) {
     <Section
       id="profile-contact"
       title="Contact and location"
-      description="Used for contact fields and address questions."
-      icon={<MapPin className="size-[18px]" />}
+      description="Herald uses these details for CV headers and application forms."
+      layout="row"
     >
       <FormGrid>
         <TextField label="Email" type="email" value={p.email} onChange={(v) => set("email", v)} placeholder="ada@example.com" autoComplete="email" error={props.errors?.email} />
         <TextField label="Phone" type="tel" value={p.phone} onChange={(v) => set("phone", v)} placeholder="+1 555 0100" autoComplete="tel" />
+      </FormGrid>
+      <FormGrid className="mt-5 border-t border-border pt-5">
         <TextField className="sm:col-span-2" label="Address line 1" value={p.address.line1} onChange={(v) => setAddr("line1", v)} autoComplete="address-line1" />
         <TextField className="sm:col-span-2" label="Address line 2" value={p.address.line2} onChange={(v) => setAddr("line2", v)} autoComplete="address-line2" />
         <TextField label="City" value={p.address.city} onChange={(v) => setAddr("city", v)} autoComplete="address-level2" />
@@ -138,7 +129,7 @@ export function LinksSection(props: SectionProps) {
       id="profile-links"
       title="Links"
       description="Profiles and portfolios recruiters ask for."
-      icon={<Globe className="size-[18px]" />}
+      layout="row"
     >
       <FormGrid>
         <TextField label="LinkedIn" type="url" value={p.linkedin} onChange={(v) => set("linkedin", v)} placeholder="https://linkedin.com/in/…" error={props.errors?.linkedin} />
@@ -147,16 +138,16 @@ export function LinksSection(props: SectionProps) {
         <TextField label="Personal website" type="url" value={p.website} onChange={(v) => set("website", v)} placeholder="https://example.com" error={props.errors?.website} />
       </FormGrid>
       <div className="mt-5 space-y-2">
-        <p className="text-[13px] font-medium">Other links</p>
+        {p.links.length > 0 && <h3 className="text-[13px] font-medium">Other links</h3>}
         {p.links.map((l, i) => (
-          <div key={i} className="flex gap-2">
-            <TextField className="w-40 shrink-0" label="Label" value={l.label} onChange={(v) => setLink(i, { label: v })} placeholder="Blog" />
+          <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto]">
+            <TextField className="col-span-2 sm:col-span-1" label="Label" value={l.label} onChange={(v) => setLink(i, { label: v })} placeholder="Blog" />
             <TextField className="min-w-0 flex-1" label="URL" type="url" value={l.url} onChange={(v) => setLink(i, { url: v })} placeholder="https://…" />
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className="mt-[1.65rem] shrink-0 text-muted-foreground hover:text-destructive"
+              className="text-muted-foreground hover:text-destructive"
               aria-label="Remove link"
               onClick={() => set("links", p.links.filter((_, idx) => idx !== i))}
             >
@@ -182,15 +173,14 @@ export function AuthorizationSection(props: SectionProps) {
   return (
     <Section
       id="profile-authorization"
-      tour="profile-authorization"
       title="Work authorization"
-      description="Almost every application asks about sponsorship. Answer once, honestly, and it's filled for you."
-      icon={<BadgeCheck className="size-[18px]" />}
+      description="Save your work eligibility and sponsorship answers for autofill."
+      layout="row"
     >
       <FormGrid>
-        <ChoiceField label="Legally authorized to work in the country you're applying in?" value={a.authorizedToWork} onChange={(v) => set("authorizedToWork", v)} options={YES_NO} />
-        <ChoiceField label="Will you now require visa sponsorship?" value={a.requiresSponsorship} onChange={(v) => set("requiresSponsorship", v)} options={YES_NO} />
-        <ChoiceField label="Will you require sponsorship in the future?" value={a.futureSponsorship} onChange={(v) => set("futureSponsorship", v)} options={YES_NO} hint="For example, moving from F-1 OPT to H-1B." />
+        <ChoiceField label="Authorized to work in your target country?" value={a.authorizedToWork} onChange={(v) => set("authorizedToWork", v)} options={YES_NO} />
+        <ChoiceField label="Need visa sponsorship now?" value={a.requiresSponsorship} onChange={(v) => set("requiresSponsorship", v)} options={YES_NO} />
+        <ChoiceField label="Need visa sponsorship in the future?" value={a.futureSponsorship} onChange={(v) => set("futureSponsorship", v)} options={YES_NO} hint="For example, moving from F-1 OPT to H-1B." />
         <TextField label="Country you work in" value={a.workCountry} onChange={(v) => set("workCountry", v)} placeholder="United States" />
         <SelectField label="Current status" value={a.status} onChange={(v) => set("status", v)} options={WORK_STATUS} />
         {a.status === "other" ? (
@@ -221,17 +211,17 @@ export function BackgroundSection(props: SectionProps) {
     <Section
       id="profile-background"
       title="Application details"
-      description="Use these answers on applications. Your career history comes from CVs → Master CV."
-      icon={<Briefcase className="size-[18px]" />}
+      description="Herald uses these answers to fill application forms."
+      layout="row"
     >
       <FormGrid>
         <TextField label="Years of experience" inputMode="numeric" value={b.yearsExperience} onChange={(v) => set("yearsExperience", v)} />
         <div className="grid grid-cols-[1fr_6rem] gap-2">
-          <TextField label="Salary expectation for applications" inputMode="numeric" value={b.desiredSalary} onChange={(v) => set("desiredSalary", v)} placeholder="120000" />
+          <TextField label="Expected salary" inputMode="numeric" value={b.desiredSalary} onChange={(v) => set("desiredSalary", v)} placeholder="120000" />
           <SelectField label="Currency" value={b.salaryCurrency || "USD"} onChange={(v) => set("salaryCurrency", v)} options={CURRENCIES.map((c) => ({ value: c, label: c }))} placeholder="USD" />
         </div>
-        <ChoiceField label="Work mode for applications" value={b.workMode} onChange={(v) => set("workMode", v)} options={WORK_MODES} />
-        <ChoiceField label="Employment type for applications" value={b.employmentType} onChange={(v) => set("employmentType", v)} options={EMPLOYMENT_TYPES} />
+        <ChoiceField label="Preferred work mode" value={b.workMode} onChange={(v) => set("workMode", v)} options={WORK_MODES} />
+        <ChoiceField label="Employment type" value={b.employmentType} onChange={(v) => set("employmentType", v)} options={EMPLOYMENT_TYPES} />
       </FormGrid>
 
       <Button type="button" variant="outline" size="sm" className="mt-5" onClick={() => navigate({ section: "cvs", part: "master" })}>
@@ -251,8 +241,8 @@ export function SelfIdSection(props: SectionProps) {
     <Section
       id="profile-selfid"
       title="Voluntary self-identification"
-      description="Entirely optional. Many US employers ask these for equal-opportunity reporting. They're never required, and leaving them blank is fine."
-      icon={<Lock className="size-[18px]" />}
+      description="Optional answers for equal opportunity reporting."
+      layout="row"
       actions={
         <Button type="button" variant="ghost" size="sm" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           {open ? "Hide" : "Show"}
@@ -291,8 +281,8 @@ export function AnswersSection(props: SectionProps) {
     <Section
       id="profile-answers"
       title="Answer bank"
-      description="Reusable answers to questions that keep coming up. Apply mode can paste them in."
-      icon={<MessageSquareQuote className="size-[18px]" />}
+      description="Save answers to questions you see often. You can reuse them in Apply mode."
+      layout="row"
     >
       <div className="space-y-3">
         {p.answers.map((a, i) => (

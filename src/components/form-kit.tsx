@@ -191,7 +191,7 @@ export function FormGrid({
   );
 }
 
-/** Titled card used for every section of long forms. */
+/** Titled form block, either in its own card or as a row in a shared panel. */
 export function Section({
   id,
   title,
@@ -199,7 +199,7 @@ export function Section({
   icon,
   actions,
   children,
-  tour,
+  layout = "card",
 }: {
   id?: string;
   title: string;
@@ -207,15 +207,20 @@ export function Section({
   icon?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
-  tour?: string;
+  layout?: "card" | "row";
 }) {
   return (
     <section
       id={id}
-      data-tour={tour}
-      className="surface scroll-mt-24 p-5 sm:p-6"
+      className={cn(
+        layout === "card" && "surface scroll-mt-24 p-5 sm:p-6",
+        layout === "row" && "grid min-w-0 scroll-mt-5 gap-5 p-5 sm:p-7 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-8",
+      )}
     >
-      <header className="mb-5 flex items-start justify-between gap-3">
+      <header className={cn(
+        "flex items-start justify-between gap-3",
+        layout === "card" ? "mb-5" : "lg:flex-col",
+      )}>
         <div className="flex items-start gap-3">
           {icon ? (
             <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
@@ -233,7 +238,7 @@ export function Section({
         </div>
         {actions}
       </header>
-      {children}
+      {layout === "row" ? <div className="min-w-0">{children}</div> : children}
     </section>
   );
 }

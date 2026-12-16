@@ -209,17 +209,8 @@ export const TOURS: TourDef[] = [
         element: '[data-tour="profile-sections"]',
         popover: {
           title: "Sections",
-          description: "Jump between sections. Everything saves automatically.",
+          description: "Find personal details, contacts, application answers and assistant memory in these tabs. Edits save automatically.",
           side: "bottom",
-        },
-      },
-      {
-        element: '[data-tour="profile-authorization"]',
-        popover: {
-          title: "Work authorization",
-          description:
-            "Sponsorship and visa status are asked on almost every application. Answer once here.",
-          side: "top",
         },
       },
     ],

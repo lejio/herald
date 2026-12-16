@@ -21,6 +21,7 @@ export function Segmented<T extends string>({
   className,
   size = "md",
   ariaLabel = "Section",
+  panelId,
 }: {
   items: SegmentedItem<T>[];
   value: T;
@@ -28,6 +29,7 @@ export function Segmented<T extends string>({
   className?: string;
   size?: "sm" | "md";
   ariaLabel?: string;
+  panelId?: string;
 }) {
   const group = useId();
   return (
@@ -45,6 +47,8 @@ export function Segmented<T extends string>({
           <button
             key={item.id}
             role="tab"
+            id={panelId ? `${panelId}-${item.id}` : undefined}
+            aria-controls={panelId}
             type="button"
             aria-selected={active}
             disabled={item.disabled}

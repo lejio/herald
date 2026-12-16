@@ -1,7 +1,8 @@
 import { SaveBadge } from "@/components/SaveBadge";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
-import { api, emptyProfile, profileDisplayName, type UserProfile } from "@/api";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { BrainCircuit, Briefcase, Mail, MessageSquareQuote, User } from "lucide-react";
+import { api, type UserProfile } from "@/api";
+import { ErrorBanner } from "@/components/ErrorBanner";
 import { PageHeader } from "@/components/PageHeader";
 import {
   AnswersSection,
@@ -16,27 +17,27 @@ import { MemorySection } from "@/components/profile/MemorySection";
 import { Segmented } from "@/components/ui/segmented";
 import { useAutosave } from "@/hooks/useAutosave";
 import { useDataChanged } from "@/lib/data-events";
-import {
-  initials,
-  profileChecklist,
-  profileCompleteness,
-} from "@/lib/profile-completeness";
-import {
-  navigate,
-  PROFILE_SECTIONS,
-  type ProfileSection,
-} from "@/lib/routing";
-import { cn } from "@/lib/utils";
+import { navigate, type ProfileSection } from "@/lib/routing";
 
-const SECTION_LABELS: Record<ProfileSection, string> = {
-  basics: "Basics",
-  contact: "Contact",
-  links: "Links",
-  authorization: "Work authorization",
-  background: "Application details",
-  selfid: "Self-ID",
-  answers: "Answers",
-  memory: "Memory",
+const TABS = [
+  { id: "basics", label: "Personal", icon: User },
+  { id: "contact", label: "Contact & links", icon: Mail },
+  { id: "authorization", label: "Applications", icon: Briefcase },
+  { id: "answers", label: "Answers", icon: MessageSquareQuote },
+  { id: "memory", label: "Memory", icon: BrainCircuit },
+] as const;
+
+type ProfileTab = (typeof TABS)[number]["id"];
+
+const TAB_BY_SECTION: Record<ProfileSection, ProfileTab> = {
+  basics: "basics",
+  contact: "contact",
+  links: "contact",
+  authorization: "authorization",
+  background: "authorization",
+  selfid: "authorization",
+  answers: "answers",
+  memory: "memory",
 };
 
 /** Map a server validation message to the field it's about. */
@@ -52,44 +53,16 @@ export function errorField(message: string): string | null {
   return null;
 }
 
-function Ring({ value }: { value: number }) {
-  const r = 26;
-  const c = 2 * Math.PI * r;
-  return (
-    <div className="relative size-16 shrink-0" aria-label={`Profile ${value}% complete`}>
-      <svg viewBox="0 0 64 64" className="size-16 -rotate-90">
-        <circle cx="32" cy="32" r={r} fill="none" strokeWidth="6" className="stroke-muted" />
-        <motion.circle
-          cx="32"
-          cy="32"
-          r={r}
-          fill="none"
-          strokeWidth="6"
-          strokeLinecap="round"
-          className="stroke-primary"
-          strokeDasharray={c}
-          initial={false}
-          animate={{ strokeDashoffset: c * (1 - value / 100) }}
-          transition={{ type: "spring", stiffness: 120, damping: 20 }}
-        />
-      </svg>
-      <span className="absolute inset-0 flex items-center justify-center text-sm font-semibold tabular-nums">
-        {value}%
-      </span>
-    </div>
-  );
-}
-
 type Props = {
   part?: ProfileSection;
   onSaved?: (profile: UserProfile) => void;
 };
 
 export function ProfilePage({ part, onSaved }: Props) {
-  const [profile, setProfile] = useState<UserProfile>(emptyProfile());
-  const [loaded, setLoaded] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [active, setActive] = useState<ProfileSection>(part ?? "basics");
+  const active = TAB_BY_SECTION[part ?? "basics"];
+  const panelId = useId();
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
 
@@ -99,13 +72,16 @@ export function ProfilePage({ part, onSaved }: Props) {
   });
 
   useEffect(() => {
+    let live = true;
     api
       .profile()
-      .then((state) => {
-        setProfile(state.profile);
-        setLoaded(true);
+      .then(({ profile }) => {
+        if (live) setProfile(profile);
       })
-      .catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => {
+        if (live) setLoadError(e instanceof Error ? e.message : String(e));
+      });
+    return () => { live = false; };
   }, []);
 
   // The assistant saved something to the profile: show it live.
@@ -125,126 +101,69 @@ export function ProfilePage({ part, onSaved }: Props) {
     [schedule],
   );
 
-  // Scroll to the section named in the route.
+  // Bookmarks and assistant actions can still target a specific subsection.
+  const ready = profile !== null;
   useEffect(() => {
-    if (!loaded || !part) return;
-    document
-      .getElementById(`profile-${part}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    setActive(part);
-  }, [part, loaded]);
-
-  // Scroll-spy for the pill row.
-  useEffect(() => {
-    if (!loaded) return;
-    const els = PROFILE_SECTIONS.map((s) => document.getElementById(`profile-${s}`)).filter(
-      (e): e is HTMLElement => e != null,
-    );
-    const io = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-        if (visible) {
-          setActive(visible.target.id.replace("profile-", "") as ProfileSection);
-        }
-      },
-      { rootMargin: "-20% 0px -65% 0px" },
-    );
-    els.forEach((el) => io.observe(el));
-    return () => io.disconnect();
-  }, [loaded]);
-
-  const errors = useMemo(() => {
-    const out: Record<string, string> = {};
-    if (status === "error" && error) {
-      const f = errorField(error);
-      if (f) out[f] = error;
+    if (!ready) return;
+    if (part && part !== active) {
+      document.getElementById(`profile-${part}`)?.scrollIntoView?.({ block: "start" });
+    } else {
+      window.scrollTo({ top: 0 });
     }
-    return out;
-  }, [status, error]);
+  }, [part, active, ready]);
 
-  const completeness = profileCompleteness(profile);
-  const missing = profileChecklist(profile).filter((i) => !i.done);
-  const name = profileDisplayName(profile);
-
-  if (loadError) {
-    return (
-      <p className="text-sm text-destructive" role="alert">
-        {loadError}
-      </p>
-    );
-  }
-
-  const shared = { p: profile, onChange, errors };
+  const field = status === "error" && error ? errorField(error) : null;
+  const editorProps = profile && {
+    p: profile,
+    onChange,
+    errors: field && error ? { [field]: error } : undefined,
+  };
 
   return (
     <>
       <PageHeader
         title="Profile"
-        description="Edit your identity, contact details, work authorization and reusable application answers here."
+        description="Manage the details Herald uses on applications and CVs."
+        actions={ready && <SaveBadge status={status} error={error} />}
       />
 
-      <div className="surface mb-4 flex flex-wrap items-center gap-5 p-5">
-        <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-primary text-xl font-semibold text-primary-foreground shadow-[0_8px_24px_-8px_var(--glow)]">
-          {initials(profile) || "·"}
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-lg font-semibold">{name}</p>
-          <p className="truncate text-sm text-muted-foreground">
-            {profile.email || "Add your details below"}
-          </p>
-          <div className="mt-1.5">
-            <SaveBadge status={status} error={error} />
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="hidden max-w-[14rem] text-right text-xs text-muted-foreground sm:block">
-            {missing.length
-              ? `Still to add: ${missing
-                  .slice(0, 3)
-                  .map((m) => m.label)
-                  .join(", ")}${missing.length > 3 ? "…" : ""}`
-              : "Everything common is filled in"}
-          </div>
-          <Ring value={completeness} />
-        </div>
-      </div>
-
-      <div
-        data-tour="profile-sections"
-        className="sticky top-3 z-20 mb-4 flex justify-center"
-      >
+      <div className="mb-6" data-tour="profile-sections">
         <Segmented
-          size="sm"
           ariaLabel="Profile sections"
-          className={cn("glass shadow-lg")}
+          panelId={panelId}
+          className="flex flex-wrap rounded-2xl sm:inline-flex sm:rounded-full"
           value={active}
-          onChange={(id) => {
-            setActive(id);
-            navigate({ section: "profile", part: id });
-            document
-              .getElementById(`profile-${id}`)
-              ?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}
-          items={PROFILE_SECTIONS.map((id) => ({ id, label: SECTION_LABELS[id] }))}
+          onChange={(id) => navigate({ section: "profile", part: id === "basics" ? undefined : id })}
+          items={TABS.map(({ id, label, icon: Icon }) => ({ id, label, icon: <Icon className="size-3.5" /> }))}
         />
       </div>
 
-      {!loaded ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      ) : (
-        <div className="space-y-4">
-          <BasicsSection {...shared} />
-          <ContactSection {...shared} />
-          <LinksSection {...shared} />
-          <AuthorizationSection {...shared} />
-          <BackgroundSection {...shared} />
-          <SelfIdSection {...shared} />
-          <AnswersSection {...shared} />
-          <MemorySection />
-        </div>
-      )}
+      <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${active}`}>
+        {loadError ? (
+          <ErrorBanner message={loadError} />
+        ) : editorProps ? (
+          <div className="surface divide-y divide-border">
+            {active === "basics" && <BasicsSection {...editorProps} />}
+            {active === "contact" && (
+              <>
+                <ContactSection {...editorProps} />
+                <LinksSection {...editorProps} />
+              </>
+            )}
+            {active === "authorization" && (
+              <>
+                <AuthorizationSection {...editorProps} />
+                <BackgroundSection {...editorProps} />
+                <SelfIdSection {...editorProps} />
+              </>
+            )}
+            {active === "answers" && <AnswersSection {...editorProps} />}
+            {active === "memory" && <MemorySection />}
+          </div>
+        ) : (
+          <p className="surface p-5 text-sm text-muted-foreground" role="status">Loading profile…</p>
+        )}
+      </div>
     </>
   );
 }
