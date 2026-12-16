@@ -104,6 +104,8 @@ import {
   getEvaluationForJob,
   getEvaluateSettings,
   setEvaluateSettings,
+  getDeveloperMode,
+  setDeveloperMode,
 } from "./evaluate.mjs";
 import { listCodexModels, readCodexConfigModel, resolveCodexModel } from "./codex-cli.mjs";
 import {
@@ -1060,6 +1062,19 @@ const server = http.createServer(async (req, res) => {
         hasKey: Boolean(s.apiKey),
         codexModel: s.codexModel || "",
       });
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/settings/developer") {
+      await ensureDataLayout();
+      send(res, 200, { enabled: getDeveloperMode() });
+      return;
+    }
+
+    if (req.method === "PUT" && path === "/api/settings/developer") {
+      await ensureDataLayout();
+      const body = await readJson(req);
+      send(res, 200, { enabled: setDeveloperMode(body.enabled) });
       return;
     }
 

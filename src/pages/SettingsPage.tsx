@@ -76,6 +76,8 @@ function General() {
   } | null>(null);
   const [checks, setChecks] = useState<EnvCheck[]>([]);
   const [yieldInfo, setYieldInfo] = useState("");
+  const [developerMode, setDeveloperMode] = useState(false);
+  const [developerBusy, setDeveloperBusy] = useState(false);
   useEffect(() => {
     Promise.all([
       api.health().catch(() => null),
@@ -97,6 +99,7 @@ function General() {
         setYieldInfo(`${y.inboxCount} in inbox · ${y.historyCount} jobs seen · ${y.runs.length} recent scans`);
       }
     });
+    api.developerSettings().then((s) => setDeveloperMode(s.enabled)).catch(() => {});
   }, []);
   const rows: [string, string | undefined][] = [
     ["About", info ? `${info.product || "Herald"} ${info.version || "0.1.0"}` : undefined],
@@ -123,6 +126,28 @@ function General() {
         ))}
       </dl>
       {yieldInfo ? <p className="text-sm text-muted-foreground">{yieldInfo}</p> : null}
+      <div className="rounded-2xl border border-border bg-card px-4 py-4">
+        <label className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            className="mt-1 size-4 accent-primary"
+            checked={developerMode}
+            disabled={developerBusy}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              setDeveloperMode(enabled);
+              setDeveloperBusy(true);
+              void api.updateDeveloperSettings(enabled).finally(() => setDeveloperBusy(false));
+            }}
+          />
+          <span>
+            <span className="block text-sm font-medium">Enable developer mode</span>
+            <span className="mt-0.5 block text-sm text-muted-foreground">
+              Show advanced AI prompts and control exactly which context is shared with AI.
+            </span>
+          </span>
+        </label>
+      </div>
       <div>
         <h3 className="mb-3 text-sm font-semibold tracking-tight">Environment</h3>
         {checks.length ? (

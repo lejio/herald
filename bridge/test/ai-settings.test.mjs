@@ -42,4 +42,20 @@ describe("AI settings provider", () => {
     assert.equal(loaded.provider, "chatgpt");
     assert.equal(loaded.apiKey, "sk-test");
   });
+
+  it("persists developer prompts and context choices", () => {
+    evaluate.setEvaluateSettings({
+      evalPrompt: "custom evaluation",
+      autofillPrompt: "custom autofill",
+      evalContext: { cv: false },
+      autofillContext: { evaluation: false },
+    });
+    const loaded = evaluate.getEvaluateSettings();
+    assert.equal(loaded.evalPrompt, "custom evaluation");
+    assert.equal(loaded.autofillPrompt, "custom autofill");
+    assert.equal(loaded.evalContext.cv, false);
+    assert.equal(loaded.autofillContext.evaluation, false);
+    assert.equal(evaluate.setDeveloperMode(true), true);
+    assert.equal(evaluate.getDeveloperMode(), true);
+  });
 });

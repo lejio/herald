@@ -976,11 +976,21 @@ export const api = {
       baseUrl: string;
       hasKey: boolean;
       codexModel?: string;
+      evalPrompt?: string;
+      autofillPrompt?: string;
+      evalContext?: Record<string, boolean>;
+      autofillContext?: Record<string, boolean>;
     }>("/api/ai/settings"),
   updateAiSettings: (body: Record<string, unknown>) =>
     json<Record<string, unknown>>("/api/ai/settings", {
       method: "PUT",
       body: JSON.stringify(body),
+    }),
+  developerSettings: () => json<{ enabled: boolean }>("/api/settings/developer"),
+  updateDeveloperSettings: (enabled: boolean) =>
+    json<{ enabled: boolean }>("/api/settings/developer", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
     }),
   codexModels: () =>
     json<{

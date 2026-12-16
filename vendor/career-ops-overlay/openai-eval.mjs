@@ -317,6 +317,8 @@ function readFile(path, label) {
 console.log('\n📂  Loading context files...');
 
 const slimFit = Boolean(modeFile);
+let heraldContext = {};
+try { heraldContext = JSON.parse(process.env.HERALD_EVAL_CONTEXT || '{}'); } catch { heraldContext = {}; }
 const modePath = slimFit
   ? (modeFile.startsWith('/') ? modeFile : join(ROOT, modeFile))
   : PATHS.oferta;
@@ -328,11 +330,11 @@ const sharedContext = slimFit ? '' : readFile(PATHS.shared, 'modes/_shared.md');
 const ofertaLogic   = slimFit
   ? readFile(modePath, modeFile)
   : readFile(PATHS.oferta, 'modes/oferta.md');
-const cvContent     = readFile(PATHS.cv,         'cv.md');
-const profileYml    = readFile(PATHS.profileYml, 'config/profile.yml');
-const profileContent = readFile(PATHS.profile,   'modes/_profile.md');
+const cvContent     = heraldContext.cv === false ? '[CV withheld by the user]' : readFile(PATHS.cv, 'cv.md');
+const profileYml    = heraldContext.profile === false ? '[Profile withheld by the user]' : readFile(PATHS.profileYml, 'config/profile.yml');
+const profileContent = heraldContext.profile === false ? '[Profile withheld by the user]' : readFile(PATHS.profile, 'modes/_profile.md');
 // _custom.md is optional: an absent file is a valid end state, so no warning.
-const customContent = existsSync(PATHS.custom) ? readFileSync(PATHS.custom, 'utf-8').trim() : '';
+const customContent = heraldContext.profile === false ? '[Profile customization withheld by the user]' : (existsSync(PATHS.custom) ? readFileSync(PATHS.custom, 'utf-8').trim() : '');
 const languageInstruction = outputLanguageInstruction(parseOutputLanguage(profileYml));
 
 // Output cap. With no limit in the request, a gateway budgets the call for the
@@ -383,8 +385,9 @@ if (budgetReport.compressed) {
   console.log(`📊  Token budget: ${budgetReport.totalTokens} tokens (within ${budgetReport.budget} limit)`);
 }
 
+const customEvalPrompt = process.env.HERALD_EVAL_PROMPT?.trim();
 const systemPrompt = slimFit
-  ? `You are Herald's slim job-fit evaluator.
+  ? `${customEvalPrompt || `You are Herald's slim job-fit evaluator.
 Follow the methodology below exactly. Output ONLY what it asks for (short markdown, Machine Summary YAML, VERDICT line). No interview plans, company research, or legitimacy essays.
 
 ${contextBody}
@@ -396,7 +399,7 @@ OPERATING RULES
 2. ${languageInstruction}
 3. Do not invent compensation, company history, or facts absent from the JD/CV.
 4. Wrap the short markdown + Machine Summary in <<report-md>> … <</report-md>>, then end with VERDICT.
-`
+`}`
   : `You are career-ops, an AI-powered job search assistant.
 You evaluate job offers against the user's CV using a structured A-G scoring system.
 
