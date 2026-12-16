@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import http from "node:http";
+import { menuBarStatus, enableDailyScanner } from "./menu-bar.mjs";
 import { ensureDataLayout, codeRoot, dataRoot, portalsPath, pipelinePath, bridgePort } from "./paths.mjs";
 import { probeEnvironment } from "./deps.mjs";
 import {
@@ -82,6 +83,7 @@ import {
 } from "./companies.mjs";
 import {
   listSchedules,
+  setScheduleEnabled,
   upsertSchedule,
   deleteSchedule,
   runDueSchedules,
@@ -430,8 +432,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && path === "/api/menu-bar") {
-      const { inbox, ready } = jobStatusCounts();
-      send(res, 200, { inbox, ready: isOnboardingCompleted() ? ready : 0 });
+      send(res, 200, await menuBarStatus());
       return;
     }
 
@@ -850,6 +851,25 @@ const server = http.createServer(async (req, res) => {
         } catch {
           /* ignore */
         }
+      }
+      return;
+    }
+
+    if (req.method === "PATCH" && /^\/api\/schedules\/\d+\/enabled$/.test(path)) {
+      const body = await readJson(req);
+      try {
+        send(res, 200, { schedule: await setScheduleEnabled(Number(path.split("/")[3]), body.enabled) });
+      } catch (err) {
+        send(res, err.status || 500, { error: err.message });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && /^\/api\/menu-bar\/scanners\/[a-z-]+\/daily$/.test(path)) {
+      try {
+        send(res, 200, { schedules: await enableDailyScanner(path.split("/")[4]) });
+      } catch (err) {
+        send(res, err.status || 500, { error: err.message });
       }
       return;
     }

@@ -425,6 +425,19 @@ export async function upsertSchedule(input = {}) {
   );
 }
 
+/** Change only the enabled flag; preserve options, history and the next slot. */
+export async function setScheduleEnabled(id, enabled) {
+  if (typeof enabled !== "boolean") {
+    throw Object.assign(new Error("enabled must be a boolean"), { status: 400 });
+  }
+  await ensureDataLayout();
+  const db = getDb();
+  const result = db.prepare(`UPDATE scan_schedules SET enabled = ?, updated_at = ? WHERE id = ?`)
+    .run(enabled ? 1 : 0, nowIso(), id);
+  if (!result.changes) throw Object.assign(new Error("Schedule not found"), { status: 404 });
+  return getSchedule(id);
+}
+
 export async function deleteSchedule(id) {
   await ensureDataLayout();
   getDb().prepare(`DELETE FROM scan_schedules WHERE id = ?`).run(id);
@@ -510,7 +523,14 @@ async function executeSchedule(schedule, { onLine } = {}) {
       onLine,
     });
     const ok = result.exitCode === 0;
-    const message = `exit ${result.exitCode}`;
+    const receipt = result.receipt || {};
+    const found = receipt.found ?? receipt.postingsKept ?? receipt.matched;
+    const added = receipt.added ?? receipt.new_added;
+    const message = [
+      `exit ${result.exitCode}`,
+      found != null ? `${found} found` : null,
+      added != null ? `${added} new in inbox` : null,
+    ].filter(Boolean).join(" · ");
     markScheduleResult(db, schedule, { ok, message });
     return { id: schedule.id, ok, exitCode: result.exitCode };
   } catch (err) {
