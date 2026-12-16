@@ -8,9 +8,13 @@ export function registerScanTools(server) {
     {
       title: "Start scan",
       description:
-        "Start a job scan (portals, ats-full, hn, dayforce). Streams until done and returns a summary with offer count and logs tail.",
+        "Start a job scan. Streams until done and returns a summary with offer count and logs tail.",
       inputSchema: {
-        scanType: z.enum(["portals", "ats-full", "hn", "dayforce"]).optional(),
+        scanType: z.enum(["portals", "ats-full", "hn", "dayforce", "freehire"]).optional(),
+        q: z.string().optional().describe("Freehire search query"),
+        countries: z.string().optional().describe("Freehire country codes, comma-separated"),
+        work_mode: z.string().optional().describe("Freehire work mode"),
+        seniority: z.string().optional().describe("Freehire seniority"),
         dryRun: z.boolean().optional(),
         company: z.string().optional(),
         since: z.union([z.string(), z.number()]).optional(),

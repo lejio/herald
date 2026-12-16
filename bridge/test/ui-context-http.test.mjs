@@ -1,6 +1,5 @@
 /**
  * HTTP-level checks for UI context routes against a temporary bridge listen.
- * Skips if port bind fails.
  */
 import assert from "node:assert/strict";
 import { describe, it, before, after } from "node:test";
@@ -104,7 +103,8 @@ describe("ui-context tiny HTTP server", () => {
       }
       send(404, { error: "not found" });
     });
-    await new Promise((resolve) => {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
       server.listen(0, "127.0.0.1", () => {
         port = server.address().port;
         resolve();

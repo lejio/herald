@@ -41,8 +41,8 @@ const server = new McpServer(
 );
 
 registerResources(server);
-enrichToolDescriptions();
 registerAllTools(server);
+enrichToolDescriptions(server);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
