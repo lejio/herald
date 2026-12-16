@@ -46,6 +46,8 @@ Built on [Career Ops](https://github.com/career-ops-hq/career-ops). Discover can
 cd project-x   # checkout folder name; parent Workspace/Project X left as-is
 git submodule update --init --depth 1 vendor/career-ops
 npm install
+npm run hooks:install      # enable Git hooks for this clone
+npx playwright install chromium
 npm run setup:career-ops   # pin checkout + npm install in submodule + overlay sync
 npm start                  # bridge on :1470 + Vite on :1420
 ```
@@ -147,6 +149,12 @@ npm run test:e2e
 Playwright builds the frontend and runs each test with its own bridge, temporary database, and browser context. The tests click through the CV studio and library, inspect downloaded PDF files, connect an MCP client over stdio, and exercise Freehire settings, sync, and discovery against a local provider fixture.
 
 To include the anonymous search against Freehire’s live public catalogue, run `HERALD_E2E_LIVE_FREEHIRE=1 npm run test:e2e`. It saves the returned roles to the test database. Account sync uses fixture credentials. On a failure, Playwright prints the path to a trace you can open with `npx playwright show-trace <trace.zip>`.
+
+### Git hooks
+
+Enable the hooks once per clone with `npm run hooks:install`. Before a commit, Git checks the staged diff for whitespace errors and runs the TypeScript checker on the current checkout.
+
+Before a push, Git runs `npm run test:full` from the current checkout. It runs the bridge and React tests, builds the frontend, and runs every Playwright test, including the live Freehire catalogue search. A failed check blocks the push. The full run needs Chromium (`npx playwright install chromium`) and network access to Freehire.
 
 ## Smoke test
 

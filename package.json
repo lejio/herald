@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "hooks:install": "git config --local core.hooksPath .githooks",
+    "typecheck": "tsc --noEmit",
     "dev": "vite --config vite.config.ts",
     "bridge": "node bridge/server.mjs",
     "import:portals": "node scripts/import-portals.mjs",
@@ -21,6 +23,7 @@
     "test:e2e": "npm run build && playwright test",
     "test:ui": "vitest run --config vite.config.ts",
     "test": "npm run test:bridge && npm run test:ui",
+    "test:full": "sh scripts/test-full.sh",
     "mcp": "node mcp/server.mjs",
     "mcp:smoke": "node mcp/smoke-test.mjs",
     "tauri": "sh scripts/with-cargo.sh tauri",
