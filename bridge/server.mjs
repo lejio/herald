@@ -48,7 +48,7 @@ import {
   setOnboardingStep,
 } from "./profile.mjs";
 import { ResumeError } from "./resume.mjs";
-import { handleCvStudio } from "./cv-routes.mjs";
+import { handleCvStudio, refreshCurrentSavedCvs, waitForCvEdits, withCvEdits } from "./cv-routes.mjs";
 import { CvPdfError, closeCvBrowser } from "./cv-pdf.mjs";
 import { CvImportError } from "./cv-import.mjs";
 import {
@@ -521,6 +521,7 @@ const server = http.createServer(async (req, res) => {
         await ensureDataLayout();
         try {
           const { getCvText } = await import("./assistant/cv-text.mjs");
+          await waitForCvEdits();
           const result = await getCvText(decodeURIComponent(textMatch[1]));
           if (!result) {
             send(res, 404, { error: "CV not found" });
@@ -535,6 +536,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === "/api/profile/cvs" || path.startsWith("/api/profile/cvs/")) {
       await ensureDataLayout();
+      if (req.method === "GET") await waitForCvEdits();
       try {
         const id = path === "/api/profile/cvs" ? "" : decodeURIComponent(path.split("/")[4] || "");
         if (!id) {
@@ -571,7 +573,7 @@ const server = http.createServer(async (req, res) => {
           }
           if (req.method === "PATCH") {
             const body = await readJson(req);
-            const cv = await updateCv(id, {
+            const update = () => updateCv(id, {
               label: body?.label,
               tags: body?.tags,
               isDefault: body?.isDefault,
@@ -579,6 +581,7 @@ const server = http.createServer(async (req, res) => {
               name: body?.name,
               base64: body?.base64,
             });
+            const cv = await (body?.base64 ? withCvEdits(update) : update());
             send(res, 200, { cv, cvs: await listCvs() });
             return;
           }
@@ -601,6 +604,7 @@ const server = http.createServer(async (req, res) => {
       await ensureDataLayout();
       try {
         if (req.method === "GET") {
+          await waitForCvEdits();
           if (url.searchParams.get("content") === "1") {
             const full = await readCv(url.searchParams.get("cv") || undefined);
             if (!full) {
@@ -615,10 +619,12 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === "PUT") {
           const body = await readJson(req);
-          const current = await getDefaultCv();
-          const cv = current
-            ? await updateCv(current.id, { name: body?.name, base64: body?.base64 })
-            : await registerCv({ name: body?.name, base64: body?.base64 });
+          const cv = await withCvEdits(async () => {
+            const current = await getDefaultCv();
+            return current
+              ? updateCv(current.id, { name: body?.name, base64: body?.base64 })
+              : registerCv({ name: body?.name, base64: body?.base64 });
+          });
           send(res, 200, { resume: cv });
           return;
         }
@@ -655,8 +661,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "PUT" && path === "/api/profile") {
       await ensureDataLayout();
       const body = await readJson(req);
-      const profile = setProfile(body?.profile ?? body);
-      send(res, 200, getProfileState());
+      const state = await withCvEdits(async () => {
+        setProfile(body?.profile ?? body);
+        await refreshCurrentSavedCvs();
+        return getProfileState();
+      });
+      send(res, 200, state);
       return;
     }
 
@@ -1042,6 +1052,7 @@ const server = http.createServer(async (req, res) => {
       await ensureDataLayout();
       try {
         const result = await runFreehireSync();
+        await withCvEdits(refreshCurrentSavedCvs);
         send(res, 200, result);
       } catch (err) {
         const status = err instanceof FreehireApiError ? err.status || 400 : 400;
@@ -1071,10 +1082,8 @@ const server = http.createServer(async (req, res) => {
             send(res, 400, { error: "choice must be local, remote, or skip" });
             return;
           }
-          const result = await resolveFreehireConflict(
-            resolveMatch[1],
-            choice,
-          );
+          const result = await resolveFreehireConflict(resolveMatch[1], choice);
+          await withCvEdits(refreshCurrentSavedCvs);
           send(res, 200, result);
         } catch (err) {
           const status =
@@ -1269,6 +1278,7 @@ const server = http.createServer(async (req, res) => {
               return;
             }
             if (action === "upload") {
+              await waitForCvEdits();
               send(res, 200, {
                 session: await applyManager.uploadResume(sid, body.index, body.cvId),
               });
@@ -1411,6 +1421,7 @@ const server = http.createServer(async (req, res) => {
           force: body.force === true,
           onLine: (stream, line) => writeEvent("log", { stream, line }),
         });
+        await withCvEdits(refreshCurrentSavedCvs);
         writeEvent("done", { result });
       } catch (err) {
         writeEvent("error", { message: err?.message || String(err), code: err?.code });
@@ -1533,6 +1544,11 @@ server.listen(PORT, HOST, () => {
   console.log(`Herald bridge on http://${HOST}:${server.address().port}`);
   console.log(`  code: ${codeRoot()}`);
   console.log(`  data: ${dataRoot()}`);
+
+  // Catch up if the bridge exited before finishing a refresh.
+  void withCvEdits(refreshCurrentSavedCvs).catch((err) => {
+    console.warn("[bridge] Saved CV refresh skipped:", err?.message || err);
+  });
 
   // In-process due-schedule poller (complements OS worker). Runs once right
   // away: slots missed while the app was offline are skipped (not run) and each

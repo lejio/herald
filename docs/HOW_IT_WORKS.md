@@ -25,7 +25,7 @@ flowchart LR
 
 | Layer | Role |
 |-------|------|
-| **`src/`** | React app: dock navigation, Pipeline, Discover, Sources, Preferences, Profile, CVs, Apply mode, assistant UI |
+| **`src/`** | React app: dock navigation, Pipeline, Discover, Sources, Profile, CVs, Apply mode, assistant UI |
 | **`bridge/`** | Local HTTP API, SQLite, scan runner, evaluate, CV studio, Apply session (Chrome/Obscura), assistant backend |
 | **`vendor/career-ops`** | Pinned Career Ops submodule — portal / ATS scanners and eval CLIs |
 | **`vendor/career-ops-overlay`** | Herald-only modes and patches (e.g. `px-fit`) applied onto the pin |
@@ -53,7 +53,7 @@ Typical contents:
 
 ### 1. Sources and preferences
 
-Enable career pages / boards and set Preferences. Stored in SQLite, exported into the scanner config.
+Enable career pages / boards and set Job preferences under Discover. Stored in SQLite, exported into the scanner config.
 
 ### 2. Scan
 
@@ -117,7 +117,7 @@ Edit the **overlay**, not files inside the submodule. Bump checklist: [CAREER_OP
 ## Profile, CVs, and studio
 
 - **Profile** — contact, work authorization, background, voluntary self-ID, answer bank; autosaves; completeness at the top
-- **Favourites** — uploaded / generated CVs under `<data>/data/cvs/`
+- **Favourites** — uploaded and generated CVs under `<data>/data/cvs/`. Generated PDFs refresh in place after Master CV or CV contact details change.
 - **Master CV** — structured career facts (`cv-master.json`); optional AI **import from CV** (transcribe only, confirm before write)
 - **Studio** — HTML → PDF via local Chrome; deterministic page-fit (`bridge/cv-fit.mjs`) tightens typography then drops lowest-value bullets; master is never mutated
 
@@ -158,7 +158,7 @@ Guided tours (driver.js) cover dock, Pipeline, Discover, Profile, and Apply; rep
 ## Customizing
 
 1. **Fit / eval prompts** — `vendor/career-ops-overlay/modes/px-fit.md` (etc.), then `npm run sync:career-ops`
-2. **Scan** — bridge flags + Preferences; bump the Career Ops pin for upstream scanner changes ([CAREER_OPS.md](./CAREER_OPS.md))
+2. **Scan** — bridge flags + Discover job preferences; bump the Career Ops pin for upstream scanner changes ([CAREER_OPS.md](./CAREER_OPS.md))
 3. **UI** — `src/`
 4. **Bridge APIs** — `bridge/`, wired from `bridge/server.mjs`
 5. **Apply DOM** — `shared/apply-core.mjs` (shared by desktop + CDP)

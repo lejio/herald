@@ -16,7 +16,6 @@ import { pdfGateAllows } from "./score-action.mjs";
 import { codeRoot, dataRoot } from "./paths.mjs";
 import { capabilitiesFor } from "./worker-capabilities.mjs";
 import { fenceCodexArgs } from "./cli-fencing.mjs";
-import { updateCv, readCv } from "./cvs.mjs";
 import {
   exportCareerOpsUserLayer,
   exportSummaryLine,
@@ -214,6 +213,7 @@ export async function generateTailoredCv(input = {}) {
     label,
     favourite: true,
     makeDefault: false,
+    tailoring: { jobId, evaluationId: evaluation.id, company: job.company, role: job.role, relevance },
   });
 
   const db = getDb();
@@ -222,25 +222,6 @@ export async function generateTailoredCv(input = {}) {
     `UPDATE inbox_jobs SET tailored_cv_id = ?, updated_at = ? WHERE id = ?`,
   ).run(cv.id, nowIso(), jobId);
 
-  try {
-    const existing = await readCv(cv.id);
-    if (existing) {
-      await updateCv(cv.id, {
-        origin: {
-          ...(existing.origin || {}),
-          type: "tailored",
-          jobId,
-          evaluationId: evaluation.id,
-          company: job.company,
-          role: job.role,
-          fitReport: report,
-          relevance,
-        },
-      });
-    }
-  } catch {
-    /* non-fatal */
-  }
 
   input.onLine?.("stdout", `Saved tailored CV ${cv.id}`);
   return { cv, evaluationId: evaluation.id, jobId, report, summary };

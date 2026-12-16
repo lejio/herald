@@ -5,18 +5,36 @@
  */
 
 import { getCvText } from "./assistant/cv-text.mjs";
-import { buildCv, rebuildCv, saveGeneratedCv, staleCvIds } from "./cv-build.mjs";
+import { buildCv, cvContactRev, rebuildCv, refreshSavedCvs, saveGeneratedCv, staleCvIds } from "./cv-build.mjs";
 import { importMasterFromCv } from "./cv-import.mjs";
 import { isMasterEmpty, masterRev, normalizeMaster, readMaster, seedMasterFromProfile, writeMaster } from "./cv-master.mjs";
 import { defaultRecipe } from "./cv-recipe.mjs";
-import { listCvs } from "./cvs.mjs";
+import { CvError, listCvs } from "./cvs.mjs";
 import { getEvaluateSettings } from "./evaluate.mjs";
 import { getProfile } from "./profile.mjs";
 
+// Keep a newer save from being overwritten by an earlier render finishing late.
+let pendingCvEdit = Promise.resolve();
+export function withCvEdits(fn) {
+  const result = pendingCvEdit.then(fn);
+  pendingCvEdit = result.catch(() => {});
+  return result;
+}
+
+export function waitForCvEdits() {
+  return pendingCvEdit;
+}
+
+export async function refreshCurrentSavedCvs() {
+  const { master, profile } = await masterState();
+  return refreshSavedCvs({ master, profile });
+}
+
 async function masterState() {
   const { master, exists } = await readMaster();
-  const effective = exists ? master : seedMasterFromProfile(getProfile());
-  return { master: effective, exists, rev: masterRev(effective) };
+  const profile = getProfile();
+  const effective = exists ? master : seedMasterFromProfile(profile);
+  return { master: effective, profile, exists, rev: masterRev(effective) };
 }
 
 /**
@@ -27,15 +45,27 @@ export async function handleCvStudio({ req, res, path, readJson, send }) {
 
   if (path === "/api/cv/master") {
     if (method === "GET") {
-      const state = await masterState();
-      send(res, 200, { ...state, recipe: defaultRecipe(getProfile()) });
+      await waitForCvEdits();
+      const { profile, ...state } = await masterState();
+      send(res, 200, { ...state, contactRev: cvContactRev(profile), recipe: defaultRecipe(profile) });
       return true;
     }
     if (method === "PUT") {
       const body = await readJson(req);
-      const master = await writeMaster(body?.master ?? body);
-      const rev = masterRev(master);
-      send(res, 200, { master, exists: true, rev, staleIds: staleCvIds(await listCvs(), master) });
+      const state = await withCvEdits(async () => {
+        const master = await writeMaster(body?.master ?? body);
+        const profile = getProfile();
+        const cvs = await refreshSavedCvs({ master, profile });
+        return {
+          master,
+          exists: true,
+          rev: masterRev(master),
+          contactRev: cvContactRev(profile),
+          staleIds: staleCvIds(cvs, master, profile),
+          cvs,
+        };
+      });
+      send(res, 200, state);
       return true;
     }
   }
@@ -56,38 +86,41 @@ export async function handleCvStudio({ req, res, path, readJson, send }) {
     const body = await readJson(req);
     const stored = await masterState();
     const master = body?.master ? normalizeMaster(body.master) : stored.master;
-    const built = await buildCv({ profile: getProfile(), master, recipe: body?.recipe });
+    const built = await buildCv({ profile: stored.profile, master, recipe: body?.recipe });
     send(res, 200, { pdfBase64: built.pdf.toString("base64"), report: built.report, recipe: built.recipe, sourceRev: built.sourceRev });
     return true;
   }
 
   if (method === "POST" && path === "/api/cv/save") {
     const body = await readJson(req);
-    const stored = await masterState();
-    if (isMasterEmpty(stored.master)) {
-      send(res, 400, { error: "Add your experience, education or skills to the master CV first." });
-      return true;
-    }
-    // Saving builds from the stored master, so the saved CV and its recorded
-    // revision always agree.
-    const result = await saveGeneratedCv({
-      profile: getProfile(),
-      master: stored.master,
-      recipe: body?.recipe,
-      label: body?.label,
-      favourite: body?.favourite,
-      makeDefault: body?.makeDefault === true,
-      replaceId: typeof body?.replaceId === "string" ? body.replaceId : undefined,
-      expectedSourceRev: typeof body?.expectedSourceRev === "string" ? body.expectedSourceRev : undefined,
+    const state = await withCvEdits(async () => {
+      const { master, profile } = await masterState();
+      if (isMasterEmpty(master)) {
+        throw new CvError("Add your experience, education or skills to the master CV first.");
+      }
+      const result = await saveGeneratedCv({
+        profile,
+        master,
+        recipe: body?.recipe,
+        label: body?.label,
+        favourite: body?.favourite,
+        makeDefault: body?.makeDefault === true,
+        replaceId: typeof body?.replaceId === "string" ? body.replaceId : undefined,
+        expectedSourceRev: typeof body?.expectedSourceRev === "string" ? body.expectedSourceRev : undefined,
+      });
+      return { ...result, cvs: await listCvs() };
     });
-    send(res, 200, { ...result, cvs: await listCvs() });
+    send(res, 200, state);
     return true;
   }
 
   const rebuild = path.match(/^\/api\/profile\/cvs\/([^/]+)\/rebuild$/);
   if (method === "POST" && rebuild) {
-    const stored = await masterState();
-    send(res, 200, await rebuildCv(decodeURIComponent(rebuild[1]), { profile: getProfile(), master: stored.master }));
+    const result = await withCvEdits(async () => {
+      const { master, profile } = await masterState();
+      return rebuildCv(decodeURIComponent(rebuild[1]), { profile, master });
+    });
+    send(res, 200, result);
     return true;
   }
 

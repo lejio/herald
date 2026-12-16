@@ -124,6 +124,34 @@ describe("studio CVs in the library", () => {
     assert.equal(calls.length, 2, "rejected saves must not render or replace the file");
   });
 
+  it("rebuilds a tailored CV without losing the job link or bypassing the fact gate", async () => {
+    const { render } = fakeRender();
+    const source = normalizeMaster({ summary: "Reduced costs by 20%." });
+    const { cv } = await saveGeneratedCv({
+      profile, master: source, tailoring: { jobId: 42 },
+      recipe: { summaryMode: "custom", summaryText: "Cut costs by 20%." },
+    }, { render });
+    const changed = normalizeMaster({ ...source, headline: "Engineer" });
+    assert.deepEqual(staleCvIds(await listCvs(), changed), [cv.id]);
+    const refreshed = await rebuildCv(cv.id, { profile, master: changed }, { render });
+    assert.equal(refreshed.cv.origin.type, "tailored");
+    assert.equal(refreshed.cv.origin.jobId, 42);
+    const previous = (await readCv(cv.id)).base64;
+    await assert.rejects(
+      rebuildCv(cv.id, { profile, master: normalizeMaster({ summary: "Builds tools." }) }, { render }),
+      /metrics that are missing/,
+    );
+    assert.equal((await readCv(cv.id)).base64, previous);
+  });
+
+  it("treats an uploaded replacement as a snapshot", async () => {
+    const { render } = fakeRender();
+    const { cv } = await saveGeneratedCv({ profile, master }, { render });
+    const replacement = await updateCv(cv.id, { name: "replacement.pdf", base64: Buffer.from("%PDF-upload").toString("base64") });
+    assert.equal(replacement.kind, "uploaded");
+    assert.deepEqual(staleCvIds(await listCvs(), emptyMaster()), []);
+  });
+
   it("will not rebuild an upload", async () => {
     const up = await registerCv({ name: "mine.pdf", base64: Buffer.from("%PDF-up").toString("base64") });
     await assert.rejects(rebuildCv(up.id, { profile, master }, { render: fakeRender().render }), /made in the studio/);

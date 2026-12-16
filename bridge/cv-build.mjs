@@ -7,6 +7,8 @@
  */
 
 import { createHash } from "node:crypto";
+import { personalFields } from "../shared/cv-personal.mjs";
+import { verifyCvFacts } from "./cv-facts.mjs";
 import { CvError, listCvs, readCv, registerCv, updateCv } from "./cvs.mjs";
 import { masterRev, isMasterEmpty } from "./cv-master.mjs";
 import { renderCvPdf } from "./cv-pdf.mjs";
@@ -14,6 +16,19 @@ import { normalizeRecipe } from "./cv-recipe.mjs";
 import { composeDoc } from "./cv-render.mjs";
 
 export const STUDIO_ORIGIN = "studio";
+
+export function cvContactRev(profile) {
+  return createHash("sha256").update(JSON.stringify(personalFields(profile))).digest("hex").slice(0, 16);
+}
+
+function recipeOrigin(built, profile) {
+  return {
+    recipe: built.recipe,
+    masterRev: built.masterRev,
+    contactRev: cvContactRev(profile),
+    report: built.report,
+  };
+}
 
 /** Fingerprint every input that can change the rendered PDF. */
 export function cvSourceRev({ profile, master, recipe }) {
@@ -54,7 +69,7 @@ export async function buildCv({ profile, master, recipe }, deps = {}) {
 /**
  * Build a CV and add it to the library as a generated favourite, or, with
  * `replaceId`, re-save an existing studio CV with a new recipe.
- * @param {{ profile: Record<string, any>, master: Record<string, any>, recipe?: unknown, label?: string, favourite?: boolean, makeDefault?: boolean, replaceId?: string }} input
+ * @param {{ profile: Record<string, any>, master: Record<string, any>, recipe?: unknown, label?: string, favourite?: boolean, makeDefault?: boolean, replaceId?: string, expectedSourceRev?: string, tailoring?: Record<string, unknown> }} input
  */
 export async function saveGeneratedCv(input, deps = {}) {
   if (input.expectedSourceRev && input.expectedSourceRev !== cvSourceRev(input)) {
@@ -62,7 +77,10 @@ export async function saveGeneratedCv(input, deps = {}) {
   }
   const built = await buildCv(input, deps);
   const label = String(input.label ?? "").trim().slice(0, 80) || "Generated CV";
-  const origin = { type: STUDIO_ORIGIN, recipe: built.recipe, masterRev: built.masterRev, report: built.report };
+  const source = recipeOrigin(built, input.profile);
+  const origin = input.tailoring
+    ? { ...input.tailoring, ...source, type: "tailored", fitReport: built.report }
+    : { ...source, type: STUDIO_ORIGIN };
   if (input.replaceId) {
     const existing = await readCv(input.replaceId);
     if (!existing) throw new CvError("CV not found.", 404);
@@ -90,7 +108,7 @@ export async function saveGeneratedCv(input, deps = {}) {
 }
 
 /**
- * Re-render a studio CV from the current master, keeping its label, tags and
+ * Re-render a generated CV from the current master, keeping its label, tags and
  * place in the library. Uploaded CVs have no recipe and cannot be rebuilt.
  * @param {string} id
  * @param {{ profile: Record<string, any>, master: Record<string, any> }} input
@@ -98,24 +116,57 @@ export async function saveGeneratedCv(input, deps = {}) {
 export async function rebuildCv(id, { profile, master }, deps = {}) {
   const existing = await readCv(id);
   if (!existing) throw new CvError("CV not found.", 404);
-  const origin = existing.origin;
-  if (!origin || origin.type !== STUDIO_ORIGIN || !origin.recipe) {
-    throw new CvError("Only CVs made in the studio can be rebuilt. Uploaded files are kept as they are.");
-  }
-  const built = await buildCv({ profile, master, recipe: origin.recipe }, deps);
-  const cv = await updateCv(id, {
-    name: fileNameFor(profile, existing.label),
-    base64: built.pdf.toString("base64"),
-    origin: { type: STUDIO_ORIGIN, recipe: built.recipe, masterRev: built.masterRev, report: built.report },
-    fullName: fullNameFrom(profile),
-  });
-  return { cv, report: built.report, cvs: await listCvs() };
+  const { cv, report } = await rebuildSavedCv(existing, { profile, master }, deps);
+  return { cv, report, cvs: await listCvs() };
 }
 
-/** Generated CVs whose master has changed since they were built. */
-export function staleCvIds(cvs, master) {
+async function rebuildSavedCv(existing, { profile, master }, deps) {
+  const origin = existing.origin;
+  if (!hasSavedRecipe(existing)) {
+    throw new CvError("Only CVs made in the studio or tailored to a job can be rebuilt.");
+  }
+  if (origin.type === "tailored" && origin.recipe.summaryMode === "custom") {
+    const facts = verifyCvFacts({ summary: origin.recipe.summaryText }, master);
+    if (!facts.ok) throw new CvError("The tailored summary contains metrics that are missing from Master CV.");
+  }
+  const built = await buildCv({ profile, master, recipe: origin.recipe }, deps);
+  const refreshedOrigin = { ...origin, ...recipeOrigin(built, profile) };
+  if (origin.type === "tailored") refreshedOrigin.fitReport = built.report;
+  const cv = await updateCv(existing.id, {
+    name: fileNameFor(profile, existing.label),
+    base64: built.pdf.toString("base64"),
+    origin: refreshedOrigin,
+    fullName: fullNameFrom(profile),
+  });
+  return { cv, report: built.report };
+}
+
+function hasSavedRecipe(cv) {
+  return cv.kind === "generated" && cv.origin?.recipe &&
+    (cv.origin.type === STUDIO_ORIGIN || cv.origin.type === "tailored");
+}
+
+/** Recipe-backed CVs whose master or contact details have changed. */
+export function staleCvIds(cvs, master, profile) {
   const rev = masterRev(master);
+  const contactRev = profile && cvContactRev(profile);
   return cvs
-    .filter((c) => c.origin?.type === STUDIO_ORIGIN && c.origin.masterRev && c.origin.masterRev !== rev)
-    .map((c) => c.id);
+    .filter((cv) => hasSavedRecipe(cv) &&
+      (cv.origin.masterRev !== rev || (contactRev && cv.origin.contactRev !== contactRev)))
+    .map((cv) => cv.id);
+}
+
+/** Refresh PDFs in place. A failed render keeps the previous PDF available for retry. */
+export async function refreshSavedCvs({ profile, master }) {
+  const cvs = await listCvs();
+  const stale = new Set(staleCvIds(cvs, master, profile));
+  for (const cv of cvs) {
+    if (!stale.has(cv.id)) continue;
+    try {
+      await rebuildSavedCv(cv, { profile, master });
+    } catch (err) {
+      console.warn(`[bridge] Could not refresh CV ${cv.id}: ${err?.message || err}`);
+    }
+  }
+  return stale.size ? listCvs() : cvs;
 }

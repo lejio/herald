@@ -6,7 +6,7 @@ import { ImportFromCv } from "@/components/cvs/ImportFromCv";
 import { MasterCvPreview } from "@/components/cvs/MasterCvPreview";
 import { MasterEditor } from "@/components/cvs/MasterEditor";
 import { PageHeader } from "@/components/PageHeader";
-import { CvLibrary, useCvs } from "@/components/profile/CvLibrary";
+import { CvLibrary, isCvOutdated, useCvs } from "@/components/profile/CvLibrary";
 import { SaveBadge } from "@/components/SaveBadge";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -19,13 +19,13 @@ const TAB_LABEL: Record<CvPart, string> = {
   studio: "Studio",
 };
 
-type MasterLoad = { master: MasterCv; rev: string; recipe: CvRecipe };
+type MasterLoad = { rev: string; contactRev: string; recipe: CvRecipe };
 
 /**
  * Everything about CVs in one place: the ones you apply with (favourites), the
  * master record they are all built from, and the studio that builds them.
  */
-export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPart; embedded?: boolean }) {
+export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
   const { cvs, setCvs, error, setError } = useCvs();
   const [loaded, setLoaded] = useState<MasterLoad | null>(null);
   const [master, setMaster] = useState<MasterCv | null>(null);
@@ -39,7 +39,7 @@ export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPa
       .cvMaster()
       .then((s) => {
         if (!live) return;
-        setLoaded({ master: s.master, rev: s.rev, recipe: s.recipe });
+        setLoaded(s);
         setMaster(s.master);
       })
       .catch((e) => live && setLoadError(e instanceof Error ? e.message : String(e)));
@@ -48,20 +48,17 @@ export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPa
     };
   }, []);
 
-  const [rev, setRev] = useState<string | null>(null);
-  const currentRev = rev ?? loaded?.rev ?? null;
-
   const autosave = useAutosave<MasterCv>(async (m) => {
     const res = await api.saveCvMaster(m);
-    setRev(res.rev);
+    setLoaded((prev) => prev && { ...prev, rev: res.rev, contactRev: res.contactRev });
+    setCvs(res.cvs);
   });
   const { schedule, flush } = autosave;
 
   const refreshSource = useCallback(async () => {
     const [state, library] = await Promise.all([api.cvMaster(), api.cvs()]);
-    setLoaded({ master: state.master, rev: state.rev, recipe: state.recipe });
+    setLoaded(state);
     setMaster(state.master);
-    setRev(state.rev);
     setCvs(library.cvs);
     return library.cvs;
   }, [setCvs]);
@@ -100,6 +97,7 @@ export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPa
     }
   }
 
+  const hasOutdatedCv = loaded && cvs?.some((cv) => isCvOutdated(cv, loaded.rev, loaded.contactRev));
   const favouriteCount = cvs?.filter((c) => c.favourite).length ?? 0;
 
   async function editInStudio(cv: CvInfo) {
@@ -119,9 +117,7 @@ export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPa
   const masterToolbar = master ? (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <p className="max-w-md text-sm text-muted-foreground">
-        {editingMaster
-          ? "Everything about your career, written once. CVs in the studio are built from this, so rebuild saved CVs after making changes. Contact details come from Details."
-          : "Your full career record as a PDF. Studio builds shorter versions from this. Edit career facts here; contact details come from Details."}
+        Saved generated CVs update when you edit your career history here. Your name, contact details and links come from Profile.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <ImportFromCv
@@ -145,14 +141,13 @@ export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPa
   return (
     <div>
       <PageHeader
-        title={embedded ? "Master CV" : "CVs"}
-        description={embedded ? "Edit your headline, summary, experience, education and skills here. Applications use these same career facts." : "Build application documents from your master CV and keep your favourites here."}
+        title="CVs"
         actions={
           part === "master" ? <SaveBadge status={autosave.status} error={autosave.error} /> : undefined
         }
       />
 
-      {!embedded && <div className="mb-6" data-tour="cvs-tabs">
+      <div className="mb-6" data-tour="cvs-tabs">
         <Segmented<CvPart>
           ariaLabel="CV sections"
           value={part}
@@ -163,8 +158,13 @@ export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPa
             { id: "studio", label: TAB_LABEL.studio, icon: <Hammer className="size-3.5" /> },
           ]}
         />
-      </div>}
+      </div>
 
+      {part === "master" && autosave.status === "saved" && hasOutdatedCv && (
+        <p className="mb-4 text-sm text-muted-foreground" role="status">
+          Master CV saved. Some PDFs could not be refreshed. Open Favourites to retry.
+        </p>
+      )}
       <div data-tour="cvs-main">
         {part === "favourites" ? (
           <CvLibrary
@@ -172,7 +172,8 @@ export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPa
             setCvs={setCvs}
             error={error}
             setError={setError}
-            masterRev={currentRev}
+            masterRev={loaded?.rev ?? null}
+            contactRev={loaded?.contactRev ?? null}
             onEditInStudio={(cv) => void editInStudio(cv)}
             onOpenStudio={() => void openStudio()}
           />

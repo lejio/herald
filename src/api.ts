@@ -1113,7 +1113,7 @@ export const api = {
     }),
   cvMaster: () => json<MasterState>("/api/cv/master"),
   saveCvMaster: (master: MasterCv) =>
-    json<{ master: MasterCv; exists: boolean; rev: string; staleIds: string[] }>("/api/cv/master", {
+    json<{ master: MasterCv; exists: boolean; rev: string; contactRev: string; staleIds: string[]; cvs: CvInfo[] }>("/api/cv/master", {
       method: "PUT",
       body: JSON.stringify({ master }),
     }),
@@ -1367,6 +1367,7 @@ export type MasterState = {
   /** False until the first save; the master is then a draft seeded from the profile. */
   exists: boolean;
   rev: string;
+  contactRev: string;
   recipe: CvRecipe;
 };
 

@@ -165,11 +165,12 @@ function fmtDate(iso: string) {
     : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-type StudioOrigin = { type?: string; masterRev?: string };
+type StudioOrigin = { type?: string; masterRev?: string; contactRev?: string };
 const studioOrigin = (cv: CvInfo) => (cv.origin?.type === "studio" ? (cv.origin as StudioOrigin) : null);
-const isStale = (cv: CvInfo, masterRev: string | null) => {
-  const o = studioOrigin(cv);
-  return Boolean(o && masterRev && o.masterRev !== masterRev);
+export const isCvOutdated = (cv: CvInfo, masterRev: string | null, contactRev: string | null) => {
+  const origin = cv.origin as (StudioOrigin & { recipe?: unknown }) | null | undefined;
+  if (cv.kind !== "generated" || !origin?.recipe || (origin.type !== "studio" && origin.type !== "tailored")) return false;
+  return Boolean((masterRev && origin.masterRev !== masterRev) || (contactRev && origin.contactRev !== contactRev));
 };
 
 /** Favourites (offered first when applying) and every other CV. */
@@ -179,6 +180,7 @@ export function CvLibrary({
   error,
   setError,
   masterRev,
+  contactRev,
   onEditInStudio,
   onOpenStudio,
 }: {
@@ -188,6 +190,7 @@ export function CvLibrary({
   setError: (e: string | null) => void;
   /** Revision of the current master CV, to spot generated CVs that fell behind. */
   masterRev: string | null;
+  contactRev?: string | null;
   onEditInStudio: (cv: CvInfo) => void;
   onOpenStudio: () => void;
 }) {
@@ -261,7 +264,7 @@ export function CvLibrary({
 
   const card = (cv: CvInfo) => {
     const studio = studioOrigin(cv);
-    const stale = isStale(cv, masterRev);
+    const stale = isCvOutdated(cv, masterRev, contactRev ?? null);
     return (
       <li
         key={cv.id}
@@ -327,7 +330,7 @@ export function CvLibrary({
           </div>
         ) : null}
         {stale ? (
-          <p className="text-xs text-muted-foreground">Your master CV changed after this was made.</p>
+          <p className="text-xs text-muted-foreground">This PDF is waiting to be refreshed from your latest details.</p>
         ) : null}
         <div className="mt-auto flex flex-wrap items-center gap-1">
           {stale ? (

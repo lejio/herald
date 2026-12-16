@@ -30,8 +30,8 @@ Built on [Career Ops](https://github.com/career-ops-hq/career-ops). Discover can
 | **Discover** | Scan career pages and boards for matching roles |
 | **Pipeline** | Triage inbox jobs and move them through stages |
 | **Apply** | Guided apply with an embedded browser on desktop |
-| **CVs** | Studio and favourite application documents |
-| **Profile** | Details, Master CV and Job preferences in one place |
+| **CVs** | Master CV, Studio and favourite application documents |
+| **Profile** | Contact information and answers for application forms |
 | **Assistant** | In-app chat + Cursor MCP against the local bridge |
 
 ## Requirements
@@ -95,20 +95,16 @@ There is no sidebar. A floating **dock** holds the app:
 | Dock | Contents |
 |------|----------|
 | **Pipeline** | Jobs by stage + Apply |
-| **Discover** | Scans, schedules, activity |
+| **Discover** | Scans, schedules, activity and job preferences |
 | **Sources** | Companies, career pages, boards |
 | Search / <kbd>⌘K</kbd> | Command palette |
-| CVs | Favourites and studio; shortcut to Master CV |
-| Avatar | Profile → Details / Master CV / Job preferences |
+| CVs | Favourites, Master CV and Studio |
+| Avatar | Profile |
 | Gear | Settings |
 
-Edit each kind of information once under **Profile**:
-
-- **Details:** identity, contact information, links, work authorization, application answers and assistant memory. Salary expectation is an application answer; minimum salary under Job preferences filters search results.
-- **Master CV:** headline, summary, experience, projects, education, skills and certifications. These career facts also feed application autofill. Existing profile facts seed the master until you save it for the first time.
-- **Job preferences:** title, location, minimum salary and posting-age rules for scans.
-
-Saved CVs are application documents. Rebuild them after changing the master to update their contents. Old profile, CV and preference links and keyboard shortcuts still work.
+- **Profile** holds identity, contact information, links, work authorization and reusable answers. CVs share the name, contact information and links stored here.
+- **CVs → Master CV** holds your career history for Studio and application autofill. Generated PDFs refresh automatically when you change your Master CV or CV contact details, using the layout and content selections for each version.
+- **Discover → Job preferences** sets the title, location, minimum salary and posting age rules for scans. Salary expectation in Profile is the answer used on application forms.
 
 Shortcuts: `⌘1`–`⌘6` pages, `⌘,` Settings, `g` then `j`/`d`/`s`/`f`/`u` (Pipeline / Discover / Sources / Preferences / Profile), `?` for the full list. Legacy `#/jobs`, `#/scan`, `#/portals`, `#/filters`, `#/companies` hashes still redirect.
 
@@ -165,7 +161,7 @@ Before a push, Git runs `npm run test:full` from the current checkout. It runs t
 
 ## Smoke test
 
-1. **Sources → Career pages / Job boards** — ~205 companies / 32 boards after import; logos appear. **Preferences** shows your filters.
+1. **Sources → Career pages / Job boards** — ~205 companies / 32 boards after import; logos appear. **Discover → Job preferences** shows your filters.
 2. **Discover → Scans** — start a scan (dry-run first if you like).
 3. **Pipeline → Inbox** — after a real scan, jobs appear; press `a` to enter Apply mode.
 

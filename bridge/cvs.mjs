@@ -109,10 +109,31 @@ async function hasIndex() {
   }
 }
 
+// Rendering happens outside this lock. Only library reads and writes are
+// serialized so a refresh cannot overwrite a concurrent rename or favourite.
+let pendingLibraryOp = Promise.resolve();
+function libraryOp(fn) {
+  return (...args) => {
+    const result = pendingLibraryOp.then(() => fn(...args));
+    pendingLibraryOp = result.catch(() => {});
+    return result;
+  };
+}
+
+async function replaceFile(path, contents) {
+  const tmp = `${path}.${newId()}.tmp`;
+  try {
+    await writeFile(tmp, contents);
+    await rename(tmp, path);
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
 /** @param {CvRecord[]} cvs */
 async function writeIndex(cvs) {
   await mkdir(cvsDir(), { recursive: true });
-  await writeFile(indexPath(), JSON.stringify({ version: 1, cvs }, null, 2));
+  await replaceFile(indexPath(), JSON.stringify({ version: 1, cvs }, null, 2));
 }
 
 function newId() {
@@ -209,14 +230,14 @@ async function load() {
 }
 
 /** Boot-time remigration so Finder names update without opening the CV list. */
-export async function ensureCvDiskNames() {
+export const ensureCvDiskNames = libraryOp(async () => {
   return load();
-}
+});
 
-export async function listCvs() {
+export const listCvs = libraryOp(async () => {
   const cvs = await load();
   return cvs.map(publicCv);
-}
+});
 
 function validateUpload({ name, base64 }) {
   const fileName = sanitizeFileName(name);
@@ -235,7 +256,7 @@ function validateUpload({ name, base64 }) {
  * app ends up holding (uploads now, generated/tailored CVs later).
  * @param {{ name: string, base64: string, label?: string, tags?: string[], kind?: string, origin?: Record<string, unknown> | null, makeDefault?: boolean, favourite?: boolean, fullName?: string }} input
  */
-export async function registerCv(input) {
+export const registerCv = libraryOp(async (input) => {
   const cvs = await load();
   if (cvs.length >= MAX_CVS) throw new CvError(`You can keep up to ${MAX_CVS} CVs.`);
   const { fileName: rawName, ext, mime, bytes } = validateUpload(input);
@@ -268,7 +289,7 @@ export async function registerCv(input) {
   const next = [...(makeDefault ? cvs.map((c) => ({ ...c, isDefault: false })) : cvs), record];
   await writeIndex(next);
   return publicCv(record);
-}
+});
 
 export const addCv = registerCv;
 
@@ -314,7 +335,7 @@ async function syncDiskName(cvs, cv, ext, fullName) {
  * @param {string} id
  * @param {{ label?: string, tags?: string[], isDefault?: boolean, favourite?: boolean, name?: string, base64?: string, origin?: Record<string, unknown> | null, fullName?: string }} patch
  */
-export async function updateCv(id, patch) {
+export const updateCv = libraryOp(async (id, patch) => {
   const cvs = await load();
   const cv = find(cvs, id);
   if (patch.favourite === false && cv.isDefault) {
@@ -341,9 +362,14 @@ export async function updateCv(id, patch) {
       taken,
     });
     await mkdir(cvsDir(), { recursive: true });
-    await writeFile(join(cvsDir(), file), bytes);
+    await replaceFile(join(cvsDir(), file), bytes);
     if (file !== cv.file) await rm(join(cvsDir(), cv.file), { force: true }).catch(() => {});
     Object.assign(cv, { file, fileName: file, mime, size: bytes.length });
+    // An explicit file upload replaces the generated document with a snapshot.
+    if (cv.kind === "generated" && patch.origin === undefined) {
+      cv.kind = "uploaded";
+      cv.origin = null;
+    }
   } else if (patch.label !== undefined || patch.fullName !== undefined) {
     await syncDiskName(cvs, cv, normalizeExt(extname(cv.file)), namingName);
   }
@@ -356,9 +382,9 @@ export async function updateCv(id, patch) {
   }
   await writeIndex(cvs);
   return publicCv(cv);
-}
+});
 
-export async function removeCv(id) {
+export const removeCv = libraryOp(async (id) => {
   const cvs = await load();
   const cv = find(cvs, id);
   await rm(join(cvsDir(), cv.file), { force: true }).catch(() => {});
@@ -371,10 +397,10 @@ export async function removeCv(id) {
   }
   await writeIndex(rest);
   return rest.map(publicCv);
-}
+});
 
 /** CV metadata plus base64 bytes. Defaults to the default CV when no id. */
-export async function readCv(id) {
+export const readCv = libraryOp(async (id) => {
   const cvs = await load();
   const cv = id ? cvs.find((c) => c.id === id) : cvs.find((c) => c.isDefault) || cvs[0];
   if (!cv) return null;
@@ -389,12 +415,12 @@ export async function readCv(id) {
   } catch {
     return null;
   }
-}
+});
 
-export async function getDefaultCv() {
+export const getDefaultCv = libraryOp(async () => {
   const cvs = await load();
   return publicCv(cvs.find((c) => c.isDefault) || cvs[0] || null);
-}
+});
 
 /** Total bytes used by stored CV files. */
 export async function cvsDiskUsage() {

@@ -70,15 +70,10 @@ export function useAutosave<T>(save: (value: T) => Promise<void>, delay = 700) {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (timer.current) window.clearTimeout(timer.current);
-      // Don't lose edits made right before navigating away.
-      if (pending.current) {
-        const { value } = pending.current;
-        pending.current = null;
-        void saveRef.current(value).catch(() => {});
-      }
+      // Flush through the same queue so a newer draft cannot race an earlier save.
+      void flush().catch(() => {});
     };
-  }, []);
+  }, [flush]);
 
   return { status, error, schedule, flush, cancel };
 }
