@@ -19,7 +19,6 @@ import {
   SelectField,
   TextField,
 } from "@/components/form-kit";
-import { TagInput } from "@/components/TagInput";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -36,6 +35,7 @@ import {
   YES_NO,
   YES_NO_DECLINE,
 } from "@/lib/profile-options";
+import { navigate } from "@/lib/routing";
 import { cn } from "@/lib/utils";
 
 type SectionKey = "address" | "authorization" | "background" | "selfId";
@@ -74,7 +74,6 @@ export function BasicsSection(props: SectionProps) {
       <FormGrid className="mt-4">
         <TextField label="Preferred name" value={p.preferredName} onChange={(v) => set("preferredName", v)} hint="If different from your legal first name." />
         <SelectField label="Pronouns" value={p.pronouns} onChange={(v) => set("pronouns", v)} options={PRONOUNS} placeholder="Prefer not to say" />
-        <TextField label="Headline" value={p.headline} onChange={(v) => set("headline", v)} placeholder="Software engineer" />
         <TextField
           label="Profile name"
           value={p.profileName}
@@ -84,7 +83,6 @@ export function BasicsSection(props: SectionProps) {
           error={props.errors?.profileName}
           autoComplete="username"
         />
-        <TextField className="sm:col-span-2" label="Short bio" multiline rows={3} value={p.bio} onChange={(v) => set("bio", v)} placeholder="A sentence or two about what you're looking for." />
       </FormGrid>
     </Section>
   );
@@ -216,59 +214,26 @@ export function BackgroundSection(props: SectionProps) {
   const { sub } = useSetters(props);
   const set = sub("background") as (k: keyof UserProfile["background"], v: unknown) => void;
   const b = p.background;
-  const setEdu = (i: number, key: string, v: string) =>
-    set("education", b.education.map((e, idx) => (idx === i ? { ...e, [key]: v } : e)));
   return (
     <Section
       id="profile-background"
       title="Background"
-      description="Experience, education and what you're looking for."
+      description="Answers for application forms. Your headline, summary, roles, education and skills come from Master CV."
       icon={<Briefcase className="size-[18px]" />}
     >
       <FormGrid>
-        <TextField label="Current title" value={b.currentTitle} onChange={(v) => set("currentTitle", v)} />
-        <TextField label="Current company" value={b.currentCompany} onChange={(v) => set("currentCompany", v)} />
         <TextField label="Years of experience" inputMode="numeric" value={b.yearsExperience} onChange={(v) => set("yearsExperience", v)} />
         <div className="grid grid-cols-[1fr_6rem] gap-2">
-          <TextField label="Desired salary" inputMode="numeric" value={b.desiredSalary} onChange={(v) => set("desiredSalary", v)} placeholder="120000" />
+          <TextField label="Salary expectation for applications" inputMode="numeric" value={b.desiredSalary} onChange={(v) => set("desiredSalary", v)} placeholder="120000" />
           <SelectField label="Currency" value={b.salaryCurrency || "USD"} onChange={(v) => set("salaryCurrency", v)} options={CURRENCIES.map((c) => ({ value: c, label: c }))} placeholder="USD" />
         </div>
         <ChoiceField label="Preferred work mode" value={b.workMode} onChange={(v) => set("workMode", v)} options={WORK_MODES} />
         <ChoiceField label="Employment type" value={b.employmentType} onChange={(v) => set("employmentType", v)} options={EMPLOYMENT_TYPES} />
       </FormGrid>
 
-      <div className="mt-5 space-y-2">
-        <p className="text-[13px] font-medium">Skills</p>
-        <TagInput values={b.skills} onChange={(v) => set("skills", v)} placeholder="TypeScript, Python, SQL…" />
-      </div>
-
-      <div className="mt-5 space-y-3">
-        <p className="text-[13px] font-medium">Education</p>
-        {b.education.map((e, i) => (
-          <div key={i} className="rounded-2xl border border-border bg-muted/30 p-4">
-            <FormGrid cols={3}>
-              <TextField className="sm:col-span-2" label="School" value={e.school} onChange={(v) => setEdu(i, "school", v)} />
-              <TextField label="Degree" value={e.degree} onChange={(v) => setEdu(i, "degree", v)} placeholder="B.S." />
-              <TextField label="Field of study" value={e.field} onChange={(v) => setEdu(i, "field", v)} />
-              <TextField label="Graduation" value={e.graduation} onChange={(v) => setEdu(i, "graduation", v)} placeholder="2026-05" />
-              <TextField label="GPA" value={e.gpa} onChange={(v) => setEdu(i, "gpa", v)} />
-            </FormGrid>
-            <Button type="button" variant="ghost" size="sm" className="mt-2 text-muted-foreground hover:text-destructive" onClick={() => set("education", b.education.filter((_, idx) => idx !== i))}>
-              <Trash2 /> Remove
-            </Button>
-          </div>
-        ))}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            set("education", [...b.education, { school: "", degree: "", field: "", graduation: "", gpa: "" }])
-          }
-        >
-          <Plus /> Add education
-        </Button>
-      </div>
+      <Button type="button" variant="outline" size="sm" className="mt-5" onClick={() => navigate({ section: "cvs", part: "master" })}>
+        Edit career facts in Master CV
+      </Button>
     </Section>
   );
 }

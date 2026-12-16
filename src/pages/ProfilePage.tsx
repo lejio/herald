@@ -1,6 +1,5 @@
 import { SaveBadge } from "@/components/SaveBadge";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileText } from "lucide-react";
 import { motion } from "motion/react";
 import { api, emptyProfile, profileDisplayName, type UserProfile } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
@@ -14,7 +13,6 @@ import {
   SelfIdSection,
 } from "@/components/profile/ProfileSections";
 import { MemorySection } from "@/components/profile/MemorySection";
-import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { useAutosave } from "@/hooks/useAutosave";
 import { useDataChanged } from "@/lib/data-events";
@@ -184,13 +182,8 @@ export function ProfilePage({ part, onSaved }: Props) {
     <>
       <PageHeader
         eyebrow="You"
-        title="Profile"
-        description="Fill this in once. Herald uses it to complete applications for you."
-        actions={
-          <Button variant="outline" size="sm" onClick={() => navigate({ section: "cvs" })}>
-            <FileText /> Your CVs
-          </Button>
-        }
+        title="Details"
+        description="Edit your identity, contact details, work authorization and reusable application answers here."
       />
 
       <div className="surface mb-4 flex flex-wrap items-center gap-5 p-5">

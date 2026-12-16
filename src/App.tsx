@@ -5,11 +5,10 @@ import { BrandMark } from "@/components/BrandMark";
 import { Dock } from "@/components/Dock";
 import { Toaster } from "@/components/ui/sonner";
 import { SourcesPage } from "./pages/SourcesPage";
-import { PreferencesPage } from "./pages/PreferencesPage";
 import { DiscoverSection } from "./pages/DiscoverSection";
 import { JobsPage } from "./pages/JobsPage";
 import { CvsPage } from "./pages/CvsPage";
-import { ProfilePage } from "./pages/ProfilePage";
+import { ProfileWorkspace } from "./pages/ProfileWorkspace";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ApplyMode } from "./pages/ApplyMode";
 import { OnboardingWizard } from "./pages/OnboardingWizard";
@@ -486,13 +485,9 @@ function AppInner() {
                 }}
               />
             )}
-            {page.section === "preferences" && <PreferencesPage />}
-            {page.section === "cvs" && <CvsPage part={page.part} />}
-            {page.section === "profile" && (
-              <ProfilePage
-                part={page.part}
-                onSaved={(next) => setProfile(next)}
-              />
+            {page.section === "cvs" && page.part !== "master" && <CvsPage part={page.part} />}
+            {(page.section === "profile" || page.section === "preferences" || (page.section === "cvs" && page.part === "master")) && (
+              <ProfileWorkspace route={page} onSaved={setProfile} />
             )}
             {page.section === "settings" && (
               <SettingsPage
@@ -536,7 +531,7 @@ function AppInner() {
 
       <Dock
         visible={!pageInApply && !coverVisible}
-        active={page.section}
+        active={page.section === "cvs" && page.part === "master" ? "profile" : page.section}
         inboxCount={jobBadge}
         displayName={displayName}
         onGo={(target) => go(NAV_TARGETS[target])}

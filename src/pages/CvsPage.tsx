@@ -25,7 +25,7 @@ type MasterLoad = { master: MasterCv; rev: string; recipe: CvRecipe };
  * Everything about CVs in one place: the ones you apply with (favourites), the
  * master record they are all built from, and the studio that builds them.
  */
-export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
+export function CvsPage({ part = "favourites", embedded = false }: { part?: CvPart; embedded?: boolean }) {
   const { cvs, setCvs, error, setError } = useCvs();
   const [loaded, setLoaded] = useState<MasterLoad | null>(null);
   const [master, setMaster] = useState<MasterCv | null>(null);
@@ -120,8 +120,8 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
     <div className="flex flex-wrap items-start justify-between gap-3">
       <p className="max-w-md text-sm text-muted-foreground">
         {editingMaster
-          ? "Everything about your career, written once. CVs in the studio are built from this, so a fix here reaches all of them. Contact details come from your Profile."
-          : "Your full career record as a PDF. Studio builds shorter versions from this. Contact details come from your Profile."}
+          ? "Everything about your career, written once. CVs in the studio are built from this, so rebuild saved CVs after making changes. Contact details come from Details."
+          : "Your full career record as a PDF. Studio builds shorter versions from this. Edit career facts here; contact details come from Details."}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <ImportFromCv
@@ -145,14 +145,14 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
   return (
     <div>
       <PageHeader
-        title="CVs"
-        description="Keep your facts in one master CV, build one-page versions from it, and mark the ones you apply with as favourites."
+        title={embedded ? "Master CV" : "CVs"}
+        description={embedded ? "Edit your headline, summary, experience, education and skills here. Applications use these same career facts." : "Build application documents from your master CV and keep your favourites here."}
         actions={
           part === "master" ? <SaveBadge status={autosave.status} error={autosave.error} /> : undefined
         }
       />
 
-      <div className="mb-6" data-tour="cvs-tabs">
+      {!embedded && <div className="mb-6" data-tour="cvs-tabs">
         <Segmented<CvPart>
           ariaLabel="CV sections"
           value={part}
@@ -163,7 +163,7 @@ export function CvsPage({ part = "favourites" }: { part?: CvPart }) {
             { id: "studio", label: TAB_LABEL.studio, icon: <Hammer className="size-3.5" /> },
           ]}
         />
-      </div>
+      </div>}
 
       <div data-tour="cvs-main">
         {part === "favourites" ? (

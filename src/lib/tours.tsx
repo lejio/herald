@@ -28,7 +28,6 @@ const WELCOME_ROUTES: Record<string, AppRoute> = {
   'dock-pipeline': { section: "pipeline", status: "inbox" },
   'dock-discover': { section: "discover", sub: "scans" },
   'dock-sources': { section: "sources", kind: "companies" },
-  'dock-preferences': { section: "preferences" },
   'dock-cvs': { section: "cvs" },
   'dock-profile': { section: "profile" },
   'dock-settings': { section: "settings", part: "general" },
@@ -76,21 +75,12 @@ export const TOURS: TourDef[] = [
         },
       },
       {
-        element: '[data-tour="dock-preferences"]',
-        data: { route: WELCOME_ROUTES["dock-preferences"] },
-        popover: {
-          title: "Preferences",
-          description: "Titles, locations, salary and freshness: what a good job looks like to you.",
-          side: "top",
-        },
-      },
-      {
         element: '[data-tour="dock-cvs"]',
         data: { route: WELCOME_ROUTES["dock-cvs"] },
         popover: {
           title: "CVs",
           description:
-            "Your master record, your favourite CVs, and a studio that builds a CV for any role and keeps it on the page count you choose.",
+            "Your favourite CVs and a studio that builds application documents from your master CV.",
           side: "top",
         },
       },
@@ -107,7 +97,7 @@ export const TOURS: TourDef[] = [
         data: { route: WELCOME_ROUTES["dock-profile"] },
         popover: {
           title: "Your profile",
-          description: "Everything an application asks for. It powers autofill in Apply mode.",
+          description: "Your details, master CV and job preferences share one home. Edit career facts in Master CV, contact and application answers in Details, and scan rules in Job preferences.",
           side: "top",
         },
       },
@@ -188,7 +178,7 @@ export const TOURS: TourDef[] = [
   {
     id: "cvs",
     title: "CVs tour",
-    description: "Master record, favourites and the studio.",
+    description: "Favourites, the studio and a shortcut to Master CV.",
     steps: [
       {
         element: '[data-tour="cvs-tabs"]',
@@ -204,7 +194,7 @@ export const TOURS: TourDef[] = [
         popover: {
           title: "Start with the master",
           description:
-            "Add your roles, projects, education and skills once, or import them from a CV you already have. Generated CVs always read from here, so a fix flows everywhere.",
+            "Add your roles, projects, education and skills once, or import them from a CV you already have. Edit career facts in Profile → Master CV. Rebuild saved CVs after changing them.",
           side: "top",
         },
       },

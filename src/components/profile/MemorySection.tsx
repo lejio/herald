@@ -87,7 +87,7 @@ export function MemorySection() {
     <Section
       id="profile-memory"
       title="Assistant memory"
-      description="Things the assistant has learned about you, saved only after you confirm. It uses them in future chats and applications. Stored on this device."
+      description="Extra context for the assistant, saved on this device after you confirm. Edit contact details and reusable answers in Details, career facts in Master CV, and scan rules in Job preferences."
       icon={<BrainCircuit className="size-[18px]" />}
       actions={
         <Button type="button" variant="outline" size="sm" onClick={() => setDraft({ ...blank })}>

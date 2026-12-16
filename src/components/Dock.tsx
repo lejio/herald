@@ -5,7 +5,6 @@ import {
   KanbanSquare,
   Search,
   Settings2,
-  SlidersHorizontal,
   Globe2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -49,11 +48,11 @@ export function Dock({
     { id: "pipeline", label: "Pipeline", icon: KanbanSquare, badge: inboxCount, tour: "dock-pipeline" },
     { id: "discover", label: "Discover", icon: Compass, tour: "dock-discover" },
     { id: "sources", label: "Sources", icon: Globe2, tour: "dock-sources" },
-    { id: "preferences", label: "Preferences", icon: SlidersHorizontal, tour: "dock-preferences" },
     { id: "cvs", label: "CVs", icon: FileText, tour: "dock-cvs" },
   ];
   const mod = formatChord({ key: "k", meta: true }).join("");
   const name = initials(displayName);
+  const inProfile = active === "profile" || active === "preferences";
 
   return (
     <AnimatePresence>
@@ -133,10 +132,10 @@ export function Dock({
               onClick={() => onGo("profile")}
               title="Profile"
               aria-label="Profile"
-              aria-current={active === "profile" ? "page" : undefined}
+              aria-current={inProfile ? "page" : undefined}
               className={cn(
                 "flex size-10 items-center justify-center rounded-full text-xs font-semibold outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring/60",
-                active === "profile"
+                inProfile
                   ? "bg-primary text-primary-foreground shadow-[0_4px_16px_-4px_var(--glow)]"
                   : "bg-muted text-foreground hover:bg-accent",
               )}

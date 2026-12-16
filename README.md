@@ -30,8 +30,8 @@ Built on [Career Ops](https://github.com/career-ops-hq/career-ops). Discover can
 | **Discover** | Scan career pages and boards for matching roles |
 | **Pipeline** | Triage inbox jobs and move them through stages |
 | **Apply** | Guided apply with an embedded browser on desktop |
-| **CVs** | Master CV, studio, favourites, and form answers |
-| **Preferences** | Titles, locations, salary, posting age |
+| **CVs** | Studio and favourite application documents |
+| **Profile** | Details, Master CV and Job preferences in one place |
 | **Assistant** | In-app chat + Cursor MCP against the local bridge |
 
 ## Requirements
@@ -97,11 +97,18 @@ There is no sidebar. A floating **dock** holds the app:
 | **Pipeline** | Jobs by stage + Apply |
 | **Discover** | Scans, schedules, activity |
 | **Sources** | Companies, career pages, boards |
-| **Preferences** | Title / location / salary filters |
 | Search / <kbd>⌘K</kbd> | Command palette |
-| CVs | Favourites, master CV, studio |
-| Avatar | Profile |
+| CVs | Favourites and studio; shortcut to Master CV |
+| Avatar | Profile → Details / Master CV / Job preferences |
 | Gear | Settings |
+
+Edit each kind of information once under **Profile**:
+
+- **Details:** identity, contact information, links, work authorization, application answers and assistant memory. Salary expectation is an application answer; minimum salary under Job preferences filters search results.
+- **Master CV:** headline, summary, experience, projects, education, skills and certifications. These career facts also feed application autofill. Existing profile facts seed the master until you save it for the first time.
+- **Job preferences:** title, location, minimum salary and posting-age rules for scans.
+
+Saved CVs are application documents. Rebuild them after changing the master to update their contents. Old profile, CV and preference links and keyboard shortcuts still work.
 
 Shortcuts: `⌘1`–`⌘6` pages, `⌘,` Settings, `g` then `j`/`d`/`s`/`f`/`u` (Pipeline / Discover / Sources / Preferences / Profile), `?` for the full list. Legacy `#/jobs`, `#/scan`, `#/portals`, `#/filters`, `#/companies` hashes still redirect.
 

@@ -106,7 +106,7 @@ export function useAppShortcuts(h: Handlers) {
       nav("Go to Pipeline", "nav-pipeline", [{ key: "1", meta: true }], "pipeline"),
       nav("Go to Discover", "nav-discover", [{ key: "2", meta: true }], "discover"),
       nav("Go to Sources", "nav-sources", [{ key: "3", meta: true }], "sources"),
-      nav("Go to Preferences", "nav-preferences", [{ key: "4", meta: true }], "preferences"),
+      nav("Go to Job preferences", "nav-preferences", [{ key: "4", meta: true }], "preferences"),
       nav("Go to Profile", "nav-profile", [{ key: "5", meta: true }], "profile"),
       nav("Go to CVs", "nav-cvs", [{ key: "6", meta: true }], "cvs"),
       nav("Go to Settings", "nav-settings", [{ key: ",", meta: true }], "settings"),

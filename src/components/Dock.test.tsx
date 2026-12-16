@@ -26,13 +26,11 @@ describe("Dock", () => {
     const { onGo, onPalette } = setup();
     await user.click(screen.getByRole("button", { name: "Discover" }));
     await user.click(screen.getByRole("button", { name: "Sources" }));
-    await user.click(screen.getByRole("button", { name: "Preferences" }));
     await user.click(screen.getByRole("button", { name: "Profile" }));
     await user.click(screen.getByRole("button", { name: "Settings" }));
     expect(onGo.mock.calls.map((c) => c[0])).toEqual([
       "discover",
       "sources",
-      "preferences",
       "profile",
       "settings",
     ]);
@@ -44,6 +42,12 @@ describe("Dock", () => {
     setup();
     expect(screen.getByRole("button", { name: "Pipeline" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByText("12")).toBeTruthy();
+  });
+
+  it("keeps Profile active while editing job preferences", () => {
+    setup({ active: "preferences" });
+    expect(screen.getByRole("button", { name: "Profile" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByRole("button", { name: "Preferences" })).toBeNull();
   });
 
   it("is not rendered in apply mode", () => {
