@@ -1,7 +1,21 @@
 use plist::{Dictionary, Value};
-use std::{fs, io, path::Path, process::Command, time::UNIX_EPOCH};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::UNIX_EPOCH,
+};
 
 const LABEL: &str = "com.pranav.herald.bridge";
+
+fn launch_domain() -> String {
+    format!("gui/{}", unsafe { libc::geteuid() })
+}
+
+fn agent_config(home: &Path) -> PathBuf {
+    home.join("Library/LaunchAgents")
+        .join(format!("{LABEL}.plist"))
+}
 
 fn launchctl(args: &[&str]) -> io::Result<std::process::Output> {
     Command::new("/bin/launchctl").args(args).output()
@@ -15,6 +29,20 @@ fn checked_launchctl(args: &[&str]) -> io::Result<()> {
     Err(io::Error::other(
         String::from_utf8_lossy(&output.stderr).trim().to_owned(),
     ))
+}
+
+pub fn stop() -> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::var("HOME")?;
+    let service = format!("{}/{LABEL}", launch_domain());
+    if launchctl(&["print", &service])?.status.success() {
+        checked_launchctl(&["bootout", &service])?;
+    }
+    // Stop automatic startup at login until the user opens Herald again.
+    match fs::remove_file(agent_config(Path::new(&home))) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.into()),
+    }
 }
 
 pub fn start(
@@ -37,8 +65,8 @@ pub fn start(
     let logs = Path::new(&home).join("Library/Logs/Herald");
     fs::create_dir_all(&agents)?;
     fs::create_dir_all(&logs)?;
-    let config = agents.join(format!("{LABEL}.plist"));
-    let domain = format!("gui/{}", unsafe { libc::geteuid() });
+    let config = agent_config(Path::new(&home));
+    let domain = launch_domain();
     let service = format!("{domain}/{LABEL}");
     let loaded = launchctl(&["print", &service])?.status.success();
 

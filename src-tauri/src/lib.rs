@@ -362,6 +362,16 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = (window, event);
         })
+        .on_menu_event(|app, event| {
+            #[cfg(target_os = "macos")]
+            if event.id().as_ref() == menu_bar::DESKTOP_QUIT
+                && let Err(err) = menu_bar::quit_desktop(app)
+            {
+                eprintln!("Herald: could not quit the desktop window: {err}");
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        })
         .build(tauri::generate_context!())
         .expect("error while building Herald")
         .run(|app, event| match event {
@@ -370,12 +380,34 @@ pub fn run() {
                 has_visible_windows: false,
                 ..
             } => {
-                menu_bar::show_main(app);
+                if let Err(err) = menu_bar::show_main(app) {
+                    eprintln!("Herald: could not reopen the desktop window: {err}");
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::ExitRequested { code: None, api, .. }
+                if app.tray_by_id("herald-menu").is_some() =>
+            {
+                // Destroying the last desktop window must leave the menu bar host alive.
+                api.prevent_exit();
             }
             tauri::RunEvent::Exit => {
                 if let Ok(mut slot) = app.state::<BridgeProcess>().0.lock()
                     && let Some(mut child) = slot.take()
                 {
+                    #[cfg(target_os = "macos")]
+                    {
+                        // Let the fallback bridge cancel its active scan before exiting.
+                        if unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } == 0 {
+                            let deadline = Instant::now() + Duration::from_secs(2);
+                            while Instant::now() < deadline {
+                                if matches!(child.try_wait(), Ok(Some(_))) {
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                        }
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                 }

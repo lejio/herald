@@ -46,11 +46,14 @@ The build copies `bridge/`, `vendor/career-ops`, production `node_modules`, and 
 
 The installed app registers a per-user macOS LaunchAgent on first launch. It starts at login and keeps scheduled scans running after you close the window or choose **Quit Herald**. The service checks for due scans once a minute. Scans require an awake Mac and a logged-in user. Schedules resume at their next slot after sleep or logout.
 
-The Herald menu bar item shows the current Inbox count. **Open Inbox** brings the pipeline forward, and **Focused Apply** starts a session with the jobs in Filtered. Closing the window leaves the menu available. Quitting Herald removes the menu until you reopen the app.
+The native menu bar displays **Herald** followed by the number of jobs in Focused Apply. **Focused Apply** starts a session with the jobs in Filtered. **Open Inbox** shows the separate Inbox count and brings the pipeline forward.
+
+- **Herald → Quit Herald** (`⌘Q`) closes the desktop window and removes Herald from the Dock. The menu bar and scheduled scans stay active. Choose **Open Herald** in the menu bar to reopen the desktop window.
+- **Menu bar → Quit Herald and Stop Scans** closes the desktop window, removes the menu bar item, and stops the scanner service, including active scans. Saved schedules resume when you open Herald again.
 
 If the menu reports **Background scans unavailable**, open the copy installed in Applications and check that macOS allows Herald to run in the background. Service logs are in `~/Library/Logs/Herald`.
 
-When uninstalling Herald, unload its background service and remove its registration before deleting the app:
+To uninstall Herald, choose **Quit Herald and Stop Scans** before deleting the app. If Herald cannot open, unload the service and remove its registration manually:
 
 ```sh
 launchctl bootout "gui/$(id -u)/com.pranav.herald.bridge"
@@ -82,14 +85,17 @@ The backup carries your profile, job pipeline and status history, company blackl
 Current mark is a black-and-white **Herald** wordmark:
 
 - `public/herald-mark.svg` — in-app / favicon
-- `public/herald-mark.png` — 1024×1024 master for Tauri icons
-- `src-tauri/icons/` — regenerated dock / installer icons
+- `public/herald-mark.png` — square wordmark
+- `src-tauri/icons/herald-dock.svg` — rounded macOS Dock icon source
+- `src-tauri/icons/icon.icns` — bundled macOS Dock icon
 
-To replace later:
+To regenerate the Dock icon after editing its SVG, use `rsvg-convert` and the Tauri CLI.
 
 ```bash
-cp /path/to/herald-logo.png public/herald-mark.png
-npm run tauri -- icon public/herald-mark.png
+icon_tmp=$(mktemp -d)
+rsvg-convert -w 1024 -h 1024 -o "$icon_tmp/dock.png" src-tauri/icons/herald-dock.svg
+npm run tauri -- icon "$icon_tmp/dock.png" --output "$icon_tmp/icons"
+cp "$icon_tmp/icons/icon.icns" src-tauri/icons/icon.icns
 ```
 
 ## Not in this pass

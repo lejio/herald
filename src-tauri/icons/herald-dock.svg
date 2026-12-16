@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Herald">
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="#fff"/>
+  <text
+    x="512"
+    y="589"
+    text-anchor="middle"
+    fill="#000"
+    font-family="'Helvetica Neue', Helvetica, Arial, sans-serif"
+    font-size="218"
+    font-weight="700"
+    letter-spacing="-7"
+  >Herald</text>
+</svg>
