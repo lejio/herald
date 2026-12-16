@@ -42,6 +42,21 @@ The build copies `bridge/`, `vendor/career-ops`, production `node_modules`, and 
 
 4. Onboarding runs a **system check**, then profile setup, then an **AI** step (Codex CLI or ChatGPT API).
 
+## Background scans and menu bar
+
+The installed app registers a per-user macOS LaunchAgent on first launch. It starts at login and keeps scheduled scans running after you close the window or choose **Quit Herald**. The service checks for due scans once a minute. Scans require an awake Mac and a logged-in user. Schedules resume at their next slot after sleep or logout.
+
+The Herald menu bar item shows the current Inbox count. **Open Inbox** brings the pipeline forward, and **Focused Apply** starts a session with the jobs in Filtered. Closing the window leaves the menu available. Quitting Herald removes the menu until you reopen the app.
+
+If the menu reports **Background scans unavailable**, open the copy installed in Applications and check that macOS allows Herald to run in the background. Service logs are in `~/Library/Logs/Herald`.
+
+When uninstalling Herald, unload its background service and remove its registration before deleting the app:
+
+```sh
+launchctl bootout "gui/$(id -u)/com.pranav.herald.bridge"
+rm "$HOME/Library/LaunchAgents/com.pranav.herald.bridge.plist"
+```
+
 ## Move to another computer
 
 1. On the old computer, open **Settings → Data & reset**, choose **Export backup**, and use **Show in Finder** to locate the `.heraldbackup` file.

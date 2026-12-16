@@ -45,6 +45,7 @@ import {
   getProfileState,
   setProfile,
   completeOnboarding,
+  isOnboardingCompleted,
   resetOnboarding,
   setOnboardingStep,
 } from "./profile.mjs";
@@ -155,6 +156,12 @@ import {
 
 const PORT = bridgePort();
 const HOST = "127.0.0.1";
+const managedBridge = process.env.HERALD_MANAGED_BRIDGE === "1";
+
+function isLocalOrigin(origin) {
+  return !origin || /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin) ||
+    ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"].includes(origin);
+}
 let dataRequests = 0;
 let transferringBackup = false;
 
@@ -209,9 +216,7 @@ function sendApplyError(res, err) {
 
 async function handleBackup(req, res, path) {
   const origin = req.headers.origin;
-  const localOrigin = !origin || /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin) ||
-    ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"].includes(origin);
-  if (!localOrigin || req.headers["x-herald-backup"] !== "1") {
+  if (!isLocalOrigin(origin) || req.headers["x-herald-backup"] !== "1") {
     send(res, 403, { error: "Open Herald to back up or restore your data." });
     return;
   }
@@ -241,6 +246,16 @@ async function handleBackup(req, res, path) {
 const server = http.createServer(async (req, res) => {
   let tracksDataRequest = false;
   try {
+    // The login service stays reachable even when no Herald window is open.
+    // Reject web origins and Host values outside the local desktop boundary.
+    if (managedBridge &&
+        (!isLocalOrigin(req.headers.origin) ||
+         !/^(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(req.headers.host ?? "") ||
+         (req.headers["sec-fetch-site"] === "cross-site" && !req.headers.origin &&
+          req.method !== "GET" && req.method !== "HEAD"))) {
+      res.writeHead(403).end();
+      return;
+    }
     if (req.method === "OPTIONS") {
       send(res, 204, "");
       return;
@@ -409,6 +424,12 @@ const server = http.createServer(async (req, res) => {
         jobs: listInboxJobs(status ? { status } : { includeDone: true }),
         counts: jobStatusCounts(),
       });
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/menu-bar") {
+      const { inbox, ready } = jobStatusCounts();
+      send(res, 200, { inbox, ready: isOnboardingCompleted() ? ready : 0 });
       return;
     }
 
@@ -1567,7 +1588,7 @@ await ensureCvDiskNames().catch((err) => {
 });
 
 server.on("error", async (err) => {
-  if (err?.code !== "EADDRINUSE") {
+  if (managedBridge || err?.code !== "EADDRINUSE") {
     console.error(err);
     process.exit(1);
   }
@@ -1589,6 +1610,7 @@ server.on("error", async (err) => {
 // Don't orphan the Obscura child process when the bridge stops.
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.once(sig, () => {
+    cancelActiveScan();
     Promise.all([applyManager.closeAll().catch(() => {}), closeCvBrowser()]).finally(() => process.exit(0));
   });
 }
@@ -1603,9 +1625,8 @@ server.listen(PORT, HOST, () => {
     console.warn("[bridge] Saved CV refresh skipped:", err?.message || err);
   });
 
-  // In-process due-schedule poller (complements OS worker). Runs once right
-  // away: slots missed while the app was offline are skipped (not run) and each
-  // schedule resumes at its next future slot.
+  // The bridge owns the schedule poller, including when launchd runs it
+  // independently of the desktop window.
   // Started only after a successful listen so a duplicate bridge process
   // (EADDRINUSE) never double-runs schedules.
   startSchedulePoller({

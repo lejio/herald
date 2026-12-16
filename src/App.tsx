@@ -39,6 +39,7 @@ import { AssistantProvider } from "@/components/assistant/AssistantProvider";
 import { AssistantMount } from "@/components/assistant/AssistantMount";
 import { FocusedApplyFab } from "@/components/FocusedApplyFab";
 import { startUiMcpBridge } from "@/lib/ui-mcp-bridge";
+import { isTauriApp } from "@/lib/native-apply";
 import {
   clearApplyRun,
   createApplyRun,
@@ -105,9 +106,8 @@ function AppInner() {
     async function boot() {
       setBooting(true);
       setBootError(null);
-      // Packaged apps spawn the bridge on launch — retry briefly so the first
-      // paint does not flash the "bridge isn't running" screen.
-      const attempts = 8;
+      // On first launch, allow time for the background service to initialize.
+      const attempts = 20;
       let lastErr: unknown = null;
       for (let i = 0; i < attempts; i++) {
         try {
@@ -255,6 +255,40 @@ function AppInner() {
       go({ section: "pipeline", status: "ready" });
     }
   }, [go, beginFocusedApply]);
+
+  useEffect(() => {
+    if (booting || !onboardingCompleted || !isTauriApp()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void Promise.all([import("@tauri-apps/api/core"), import("@tauri-apps/api/event")])
+      .then(async ([{ invoke }, { listen }]) => {
+        if (disposed) return;
+        const deliver = async () => {
+          if (disposed) return;
+          const action = await invoke<"inbox" | "focused-apply" | null>("take_menu_bar_action");
+          if (disposed) return;
+          if (action === "inbox") {
+            go({ section: "pipeline", status: "inbox" });
+            setRefreshSignal((n) => n + 1);
+          } else if (action === "focused-apply") {
+            await startApplying();
+          }
+        };
+        const stop = await listen("menu-bar-action", () => void deliver().catch(() => {}));
+        if (disposed) {
+          stop();
+          return;
+        }
+        unlisten = stop;
+        // Handle clicks made while the webview was booting or onboarding.
+        await deliver();
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [booting, onboardingCompleted, go, startApplying]);
 
   const onHomeNavigate = useCallback(
     (target: HomeQuickLink) => {

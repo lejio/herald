@@ -1,4 +1,8 @@
 mod apply_webview;
+#[cfg(target_os = "macos")]
+mod background_service;
+#[cfg(target_os = "macos")]
+mod menu_bar;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -290,7 +294,11 @@ fn start_bridge(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(menu_bar::PendingAction::default());
+
+    builder
         .plugin(tauri_plugin_opener::init())
         .manage(BridgeProcess(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
@@ -301,24 +309,77 @@ pub fn run() {
             apply_webview::apply_url,
             apply_webview::apply_eval,
             apply_webview::apply_close,
+            #[cfg(target_os = "macos")]
+            menu_bar::take_menu_bar_action,
         ])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                let mut background_available = None;
+                if should_spawn_bridge() {
+                    let runtime = bundled_node_candidates(app.handle())
+                        .into_iter()
+                        .filter_map(|node| node.parent()?.parent()?.parent().map(Path::to_path_buf))
+                        .find(|path| {
+                            path.join("node/bin/node").is_file()
+                                && path.join("bridge/server.mjs").is_file()
+                        });
+                    if let Some(runtime) = runtime.filter(|_| !cfg!(debug_assertions)) {
+                        let node_override = env_node_override();
+                        background_available = Some(
+                            match background_service::start(&runtime, node_override.as_deref()) {
+                                Ok(()) => true,
+                                Err(err) => {
+                                    eprintln!("Herald: background service failed to start: {err}");
+                                    false
+                                }
+                            },
+                        );
+                    }
+                    if background_available != Some(true) {
+                        start_bridge(app.handle());
+                    }
+                }
+                if let Err(err) = menu_bar::setup(app.handle(), background_available) {
+                    eprintln!("Herald: menu bar setup failed: {err}");
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
             if should_spawn_bridge() {
                 start_bridge(app.handle());
             }
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                if let Some(state) = window.try_state::<BridgeProcess>() {
-                    if let Ok(mut slot) = state.0.lock() {
-                        if let Some(mut child) = slot.take() {
-                            let _ = child.kill();
-                        }
-                    }
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+                && window.app_handle().tray_by_id("herald-menu").is_some()
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (window, event);
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Herald")
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                menu_bar::show_main(app);
+            }
+            tauri::RunEvent::Exit => {
+                if let Ok(mut slot) = app.state::<BridgeProcess>().0.lock()
+                    && let Some(mut child) = slot.take()
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
                 }
             }
-        })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+            _ => {}
+        });
 }
