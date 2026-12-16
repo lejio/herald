@@ -1,12 +1,14 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { withTempDataRoot } from "./helpers.mjs";
-import { openDatabase } from "../db.mjs";
+import { getDb, openDatabase } from "../db.mjs";
 import {
   computeNextRun,
   listSchedules,
   upsertSchedule,
   runDueSchedules,
+  scheduledScansPaused,
+  setScheduledScansPaused,
 } from "../schedules.mjs";
 import { __setActiveScanForTests } from "../scan-runner.mjs";
 
@@ -73,6 +75,31 @@ describe("computeNextRun", () => {
       timezone: "UTC",
     });
     assert.equal(next, "2026-03-11T09:00:00.000Z");
+  });
+});
+
+describe("scheduled scan pause", () => {
+  let ctx;
+  beforeEach(async () => {
+    ctx = await withTempDataRoot();
+  });
+  after(async () => {
+    await ctx?.cleanup();
+  });
+
+  it("blocks due passes without disabling saved schedules", async () => {
+    const schedule = await upsertSchedule({ scanType: "portals", intervalEvery: 1 });
+    assert.equal(await scheduledScansPaused(), false);
+    assert.equal(await setScheduledScansPaused(true), true);
+    const result = await runDueSchedules();
+    assert.equal(result.ran, 0);
+    assert.equal(result.reason, "Scheduled scans paused");
+    assert.equal((await listSchedules())[0].enabled, schedule.enabled);
+    getDb().prepare("UPDATE scan_schedules SET next_run_at = ? WHERE id = ?")
+      .run("2020-01-01T00:00:00.000Z", schedule.id);
+    assert.equal(await setScheduledScansPaused(false), false);
+    assert.equal(await scheduledScansPaused(), false);
+    assert.ok(Date.parse((await listSchedules())[0].nextRunAt) > Date.now());
   });
 });
 

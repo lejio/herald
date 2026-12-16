@@ -1,8 +1,8 @@
 use std::{process::Command, sync::Mutex, thread, time::Duration};
 use tauri::{
-    ActivationPolicy, AppHandle, Emitter, Manager, WebviewWindowBuilder,
-    menu::{CheckMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
+    menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem},
     tray::TrayIconBuilder,
+    ActivationPolicy, AppHandle, Emitter, Manager, WebviewWindowBuilder,
 };
 
 pub const DESKTOP_QUIT: &str = "quit-desktop";
@@ -28,37 +28,7 @@ struct MenuStatus {
     inbox: u64,
     ready: u64,
     scanning: bool,
-    scanners: Vec<ScannerStatus>,
-    running: Vec<ActivityStatus>,
-    recent: Vec<ActivityStatus>,
-}
-
-#[derive(PartialEq, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ScannerStatus {
-    scan_type: String,
-    label: String,
-    running: bool,
-    last_run: String,
-    result: String,
-    schedules: Vec<ScheduleStatus>,
-}
-
-#[derive(PartialEq, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ScheduleStatus {
-    id: u64,
-    name: String,
-    enabled: bool,
-    last_run: String,
-    result: String,
-    next_run: String,
-}
-
-#[derive(PartialEq, serde::Deserialize)]
-struct ActivityStatus {
-    title: String,
-    detail: String,
+    scans_paused: bool,
 }
 
 pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
@@ -105,101 +75,6 @@ fn replace_desktop_quit(app: &AppHandle) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-fn label(text: &str) -> String {
-    // Native menus interpret ampersands as mnemonics. Keep logs on one line.
-    let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut short: String = cleaned.chars().take(180).collect();
-    if cleaned.chars().count() > 180 {
-        short.push('…');
-    }
-    short.replace('&', "&&")
-}
-
-fn detail(app: &AppHandle, text: &str) -> tauri::Result<MenuItem<tauri::Wry>> {
-    MenuItem::new(app, label(text), false, None::<&str>)
-}
-
-fn populate_scans(
-    app: &AppHandle,
-    menu: &Submenu<tauri::Wry>,
-    status: &MenuStatus,
-) -> tauri::Result<()> {
-    for item in menu.items()? {
-        menu.remove(&item)?;
-    }
-    for scanner in &status.scanners {
-        let title = format!(
-            "{}{}",
-            scanner.label,
-            if scanner.running { " · Running" } else { "" }
-        );
-        let scan = Submenu::new(app, label(&title), true)?;
-        scan.append(&detail(app, &scanner.last_run)?)?;
-        scan.append(&detail(app, &scanner.result)?)?;
-        if scanner.schedules.is_empty() {
-            scan.append(&detail(app, "Next run: Not scheduled")?)?;
-            scan.append(&CheckMenuItem::with_id(
-                app,
-                format!("daily:{}", scanner.scan_type),
-                "Enable daily scans (every 24 hours)",
-                true,
-                false,
-                None::<&str>,
-            )?)?;
-        } else {
-            for schedule in &scanner.schedules {
-                scan.append(&PredefinedMenuItem::separator(app)?)?;
-                scan.append(&CheckMenuItem::with_id(
-                    app,
-                    format!("schedule:{}:{}", schedule.id, !schedule.enabled),
-                    label(&schedule.name),
-                    true,
-                    schedule.enabled,
-                    None::<&str>,
-                )?)?;
-                scan.append(&detail(app, &schedule.last_run)?)?;
-                scan.append(&detail(app, &schedule.result)?)?;
-                scan.append(&detail(app, &schedule.next_run)?)?;
-            }
-        }
-        menu.append(&scan)?;
-    }
-    if status.scanners.is_empty() {
-        menu.append(&detail(app, "No scanners available")?)?;
-    }
-    Ok(())
-}
-
-fn populate_activity(
-    app: &AppHandle,
-    menu: &Submenu<tauri::Wry>,
-    status: &MenuStatus,
-) -> tauri::Result<()> {
-    for item in menu.items()? {
-        menu.remove(&item)?;
-    }
-    menu.append(&detail(app, "Current activity")?)?;
-    if status.running.is_empty() {
-        menu.append(&detail(app, "Nothing running")?)?;
-    }
-    for activity in &status.running {
-        let item = Submenu::new(app, label(&activity.title), true)?;
-        item.append(&detail(app, &activity.detail)?)?;
-        menu.append(&item)?;
-    }
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&detail(app, "Recent activity")?)?;
-    if status.recent.is_empty() {
-        menu.append(&detail(app, "No recent activity")?)?;
-    }
-    for activity in &status.recent {
-        let item = Submenu::new(app, label(&activity.title), true)?;
-        item.append(&detail(app, &activity.detail)?)?;
-        menu.append(&item)?;
-    }
-    Ok(())
-}
-
 fn request(url: &str, mutation: Option<(&str, &str)>) -> Result<Vec<u8>, String> {
     let mut command = Command::new("/usr/bin/curl");
     command.args([
@@ -229,12 +104,10 @@ fn request(url: &str, mutation: Option<(&str, &str)>) -> Result<Vec<u8>, String>
     Ok(output.stdout)
 }
 
-pub fn setup(app: &AppHandle, background_available: Option<bool>) -> tauri::Result<()> {
-    let header = detail(app, "Connecting to scanners…")?;
-    let scans = Submenu::new(app, "Scans", false)?;
-    let activity = Submenu::new(app, "Activity", false)?;
+pub fn setup(app: &AppHandle, _background_available: Option<bool>) -> tauri::Result<()> {
     let inbox = MenuItem::with_id(app, "inbox", "Open Inbox", true, None::<&str>)?;
     let focused = MenuItem::with_id(app, "focused-apply", "Focused Apply", false, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause-scans", "Pause scans", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Herald", true, None::<&str>)?;
     let quit = MenuItem::with_id(
         app,
@@ -244,15 +117,7 @@ pub fn setup(app: &AppHandle, background_available: Option<bool>) -> tauri::Resu
         None::<&str>,
     )?;
     let divider = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &header, &scans, &activity, &divider, &focused, &inbox, &open, &quit,
-        ],
-    )?;
-    if background_available == Some(false) {
-        menu.insert(&detail(app, "Background scans unavailable")?, 1)?;
-    }
+    let menu = Menu::with_items(app, &[&focused, &inbox, &pause, &divider, &open, &quit])?;
     let port = ["HERALD_BRIDGE_PORT", "PROJECT_X_BRIDGE_PORT"]
         .iter()
         .find_map(|name| std::env::var(name).ok()?.trim().parse::<u16>().ok())
@@ -265,7 +130,7 @@ pub fn setup(app: &AppHandle, background_available: Option<bool>) -> tauri::Resu
         .title("Herald")
         .on_menu_event(move |app, event| {
             let id = event.id().as_ref();
-            if id.starts_with("schedule:") || id.starts_with("daily:") {
+            if id == "pause-scans" {
                 let _ = send.send(id.to_string());
                 return;
             }
@@ -309,7 +174,6 @@ pub fn setup(app: &AppHandle, background_available: Option<bool>) -> tauri::Resu
     if let Err(err) = replace_desktop_quit(app) {
         eprintln!("Herald: could not set up desktop quit: {err}");
     }
-    let app = app.clone();
     thread::spawn(move || {
         let mut previous: Option<MenuStatus> = None;
         let mut next_poll = std::time::Instant::now();
@@ -318,24 +182,24 @@ pub fn setup(app: &AppHandle, background_available: Option<bool>) -> tauri::Resu
         let mut force_refresh = true;
         loop {
             // Keep mutations off the main thread and apply them in click order.
-            if let Ok(action) = receive.recv_timeout(Duration::from_millis(150)) {
-                let parts: Vec<_> = action.split(':').collect();
-                let result = match parts.as_slice() {
-                    ["schedule", id, enabled] => request(
-                        &format!("{base}/api/schedules/{id}/enabled"),
-                        Some(("PATCH", &format!("{{\"enabled\":{enabled}}}"))),
-                    ),
-                    ["daily", scan_type] => request(
-                        &format!("{base}/api/menu-bar/scanners/{scan_type}/daily"),
-                        Some(("POST", "{}")),
-                    ),
-                    _ => continue,
-                };
+            if receive.recv_timeout(Duration::from_millis(150)).is_ok() {
+                let paused = previous.as_ref().is_some_and(|s| s.scans_paused);
+                let result = request(
+                    &format!("{base}/api/schedules/pause"),
+                    Some((
+                        "PATCH",
+                        if paused {
+                            "{\"paused\":false}"
+                        } else {
+                            "{\"paused\":true}"
+                        },
+                    )),
+                );
                 toggle_error = result.is_err();
                 if let Err(err) = result {
-                    eprintln!("Herald: schedule toggle failed: {err}");
+                    eprintln!("Herald: scheduled scan pause failed: {err}");
                 }
-                // Force a refresh, including rollback of the native checked state on failure.
+                // Refresh the label from the bridge after the update.
                 force_refresh = true;
                 next_poll = std::time::Instant::now();
             }
@@ -358,37 +222,28 @@ pub fn setup(app: &AppHandle, background_available: Option<bool>) -> tauri::Resu
                     });
                     let _ = focused.set_enabled(ready > 0);
                     if let Some(status) = &status {
-                        if let Err(err) = populate_scans(&app, &scans, status)
-                            .and_then(|_| populate_activity(&app, &activity, status))
-                        {
-                            eprintln!("Herald: could not refresh menu: {err}");
-                        }
+                        let _ = pause.set_text(if status.scans_paused {
+                            "Continue scans"
+                        } else {
+                            "Pause scans"
+                        });
                     }
-                    let _ = scans.set_enabled(status.is_some());
-                    let _ = activity.set_enabled(status.is_some());
                     previous = status;
                 }
                 next_poll = std::time::Instant::now() + Duration::from_secs(2);
             }
             let spinner = ["◐", "◓", "◑", "◒"][frame % 4];
             frame += 1;
-            let (title, text) = match &previous {
-                Some(s) if s.scanning => (
-                    format!("{spinner} Herald {}", s.ready),
-                    format!("{spinner} Scanner running…"),
-                ),
-                Some(s) => (format!("Herald {}", s.ready), "Scanners idle".into()),
-                None => (
-                    "Herald".into(),
-                    "Scanner service unavailable · Reconnecting…".into(),
-                ),
+            let title = match &previous {
+                Some(s) if s.scanning => format!("{spinner} Herald {}", s.ready),
+                Some(s) => format!("Herald {}", s.ready),
+                None => "Herald".into(),
             };
-            let _ = tray.set_title(Some(title));
-            let _ = header.set_text(if toggle_error {
-                "Couldn’t update schedule · Please retry".into()
+            let _ = tray.set_title(Some(if toggle_error {
+                "Herald · Schedule update failed".into()
             } else {
-                text
-            });
+                title
+            }));
         }
     });
     Ok(())

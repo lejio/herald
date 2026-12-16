@@ -116,6 +116,7 @@ function draftFromSchedule(s: ScanSchedule): Draft {
 
 export function SchedulePage() {
   const [schedules, setSchedules] = useState<ScanSchedule[]>([]);
+  const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -124,10 +125,18 @@ export function SchedulePage() {
   async function refresh() {
     const res = await api.schedules();
     setSchedules(res.schedules);
+    setPaused(res.paused);
   }
 
   useEffect(() => {
     refresh().catch((e) => setError(e.message));
+    const timer = window.setInterval(() => {
+      api.schedules().then((res) => {
+        setPaused(res.paused);
+        if (res.paused) setDialogOpen(false);
+      }).catch(() => {});
+    }, 3000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const sorted = useMemo(
@@ -140,17 +149,20 @@ export function SchedulePage() {
   );
 
   function openCreate() {
+    if (paused) return;
     setDraft(blankDraft());
     setDialogOpen(true);
   }
 
   function openEdit(s: ScanSchedule) {
+    if (paused) return;
     setDraft(draftFromSchedule(s));
     setDialogOpen(true);
   }
 
   async function onSave(e: FormEvent) {
     e.preventDefault();
+    if (paused) return;
     setBusy(true);
     setError(null);
     try {
@@ -178,6 +190,7 @@ export function SchedulePage() {
   }
 
   async function toggle(schedule: ScanSchedule, enabled: boolean) {
+    if (paused) return;
     setBusy(true);
     setError(null);
     try {
@@ -194,7 +207,21 @@ export function SchedulePage() {
     }
   }
 
+  async function togglePause() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.setScheduledScansPaused(!paused);
+      setPaused(result.paused);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function remove(id: number) {
+    if (paused) return;
     setBusy(true);
     setError(null);
     try {
@@ -208,6 +235,7 @@ export function SchedulePage() {
   }
 
   async function runOne(id: number) {
+    if (paused) return;
     setBusy(true);
     setError(null);
     try {
@@ -226,12 +254,13 @@ export function SchedulePage() {
   }
 
   async function runDue() {
+    if (paused) return;
     setBusy(true);
     setError(null);
     try {
       const res = await api.runDueSchedules();
       await refresh();
-      if (res.ran === 0) setError("No due schedules right now.");
+      if (res.ran === 0) setError(paused ? "Scheduled scans are paused." : "No due schedules right now.");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -265,16 +294,19 @@ export function SchedulePage() {
         }
         actions={
           <div className="flex items-center gap-2">
+            <Button type="button" size="sm" variant={paused ? "default" : "outline"} disabled={busy} onClick={togglePause}>
+              {paused ? "Continue scans" : "Pause scans"}
+            </Button>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={busy}
+              disabled={busy || paused}
               onClick={runDue}
             >
               Run due now
             </Button>
-            <Button type="button" size="sm" disabled={busy} onClick={openCreate}>
+            <Button type="button" size="sm" disabled={busy || paused} onClick={openCreate}>
               New schedule
             </Button>
           </div>
@@ -282,17 +314,23 @@ export function SchedulePage() {
       />
       <ErrorBanner message={error} />
 
+      {paused ? (
+        <p className="mb-3 text-xs text-muted-foreground" role="status">
+          Scheduled scans are paused. Continue scans to use the controls below.
+        </p>
+      ) : null}
+
       {sorted.length === 0 ? (
-        <div className="console-panel flex min-h-[280px] flex-col items-center justify-center gap-3 px-6 text-center">
+        <div className={cn("console-panel flex min-h-[280px] flex-col items-center justify-center gap-3 px-6 text-center", paused && "pointer-events-none select-none opacity-45")} aria-disabled={paused}>
           <p className="text-sm text-muted-foreground">
             No schedules yet. Create a timed run with full scan parameters.
           </p>
-          <Button type="button" size="sm" onClick={openCreate}>
+          <Button type="button" size="sm" disabled={busy || paused} onClick={openCreate}>
             New schedule
           </Button>
         </div>
       ) : (
-        <div className="console-panel overflow-x-auto">
+        <div className={cn("console-panel overflow-x-auto transition-opacity", paused && "pointer-events-none select-none opacity-45")} aria-disabled={paused}>
           <table className="w-full min-w-[720px] table-fixed border-collapse text-xs">
             <colgroup>
               <col className="w-[18%]" />
@@ -333,7 +371,8 @@ export function SchedulePage() {
                 <tr
                   key={s.id}
                   className={cn(
-                    "transition-colors hover:bg-muted/30",
+                    "transition-colors",
+                    !paused && "hover:bg-muted/30",
                     !s.enabled && "opacity-60",
                   )}
                 >
@@ -368,7 +407,7 @@ export function SchedulePage() {
                     <Switch
                       checked={s.enabled}
                       onCheckedChange={(v) => toggle(s, v)}
-                      disabled={busy}
+                      disabled={busy || paused}
                     />
                   </td>
                   <td className="px-2.5 py-2">
@@ -377,7 +416,7 @@ export function SchedulePage() {
                         type="button"
                         size="xs"
                         variant="ghost"
-                        disabled={busy}
+                        disabled={busy || paused}
                         onClick={() => runOne(s.id)}
                       >
                         Run
@@ -386,7 +425,7 @@ export function SchedulePage() {
                         type="button"
                         size="xs"
                         variant="ghost"
-                        disabled={busy}
+                        disabled={busy || paused}
                         onClick={() => openEdit(s)}
                       >
                         Edit
@@ -395,7 +434,7 @@ export function SchedulePage() {
                         type="button"
                         size="xs"
                         variant="ghost"
-                        disabled={busy}
+                        disabled={busy || paused}
                         onClick={() => remove(s.id)}
                       >
                         Delete

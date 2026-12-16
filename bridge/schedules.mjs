@@ -7,6 +7,29 @@ const ALL_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
 
 /** @type {Promise<unknown> | null} */
 let dueRunLock = null;
+const PAUSE_KEY = "scheduled_scans_paused";
+
+export async function scheduledScansPaused() {
+  await ensureDataLayout();
+  const row = getDb().prepare("SELECT value_json FROM settings_kv WHERE key = ?").get(PAUSE_KEY);
+  return row?.value_json === "true";
+}
+
+export async function setScheduledScansPaused(paused) {
+  if (typeof paused !== "boolean") throw Object.assign(new Error("paused must be a boolean"), { status: 400 });
+  await ensureDataLayout();
+  const db = getDb();
+  const wasPaused = db.prepare("SELECT value_json FROM settings_kv WHERE key = ?").get(PAUSE_KEY)?.value_json === "true";
+  if (wasPaused && !paused) {
+    const now = nowIso();
+    const missed = db.prepare(`SELECT * FROM scan_schedules
+      WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at < ?`).all(now);
+    for (const row of missed) skipMissedSlot(db, mapSchedule(row));
+  }
+  db.prepare(`INSERT INTO settings_kv (key, value_json) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`).run(PAUSE_KEY, JSON.stringify(paused));
+  return paused;
+}
 
 function nowIso() {
   return new Date().toISOString();
@@ -571,6 +594,9 @@ export async function runDueSchedules({ onLine, skipMissedBefore = null } = {}) 
 
   try {
     await ensureDataLayout();
+    if (await scheduledScansPaused()) {
+      return { ran: 0, results: [], skipped: true, reason: "Scheduled scans paused" };
+    }
     const db = getDb();
     const now = nowIso();
     const due = db
@@ -584,6 +610,7 @@ export async function runDueSchedules({ onLine, skipMissedBefore = null } = {}) 
 
     const results = [];
     for (const row of due) {
+      if (await scheduledScansPaused()) break;
       const schedule = mapSchedule(row);
       const dueMs = Date.parse(schedule.nextRunAt || "");
       if (
@@ -644,7 +671,14 @@ export function startSchedulePoller({
 } = {}) {
   let lastTickMs = null;
   const tick = () => {
-    if (!shouldRun()) return;
+    if (!shouldRun()) {
+      lastTickMs = null;
+      return;
+    }
+    if (getDb().prepare("SELECT value_json FROM settings_kv WHERE key = ?").get(PAUSE_KEY)?.value_json === "true") {
+      lastTickMs = null;
+      return;
+    }
     const nowMs = Date.now();
     // First tick (app just started) or a long gap since the last tick (sleep).
     const resumed = lastTickMs == null || nowMs - lastTickMs > intervalMs * 3;

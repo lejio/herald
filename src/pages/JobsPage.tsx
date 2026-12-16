@@ -164,10 +164,7 @@ export function JobsPage({
     });
     setCounts(res.counts ?? null);
     if (res.counts) {
-      // Inbox tab includes leftover evaluate-stage jobs.
-      onInboxCountChange?.(
-        (res.counts.inbox ?? 0) + (res.counts.evaluate ?? 0),
-      );
+      onInboxCountChange?.(res.counts.inbox ?? 0);
     }
     if (typeof res.counts?.ready === "number") {
       onReadyCountChange?.(res.counts.ready);
@@ -1074,8 +1071,7 @@ export function JobsPage({
 
   useShortcuts(jobShortcuts);
 
-  const inboxCount =
-    (counts?.inbox ?? 0) + (counts?.evaluate ?? 0);
+  const inboxCount = counts?.inbox ?? 0;
 
   const isInbox = status === "inbox";
   const isReady = status === "ready";
@@ -1355,7 +1351,7 @@ export function JobsPage({
             label: JOB_STATUS_LABELS[s],
             badge:
               s === "inbox"
-                ? (counts?.inbox ?? 0) + (counts?.evaluate ?? 0) || undefined
+                ? counts?.inbox || undefined
                 : counts?.[s],
           }))}
         />

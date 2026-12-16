@@ -865,7 +865,12 @@ export const api = {
       method: "POST",
       body: "{}",
     }),
-  schedules: () => json<{ schedules: ScanSchedule[] }>("/api/schedules"),
+  schedules: () => json<{ schedules: ScanSchedule[]; paused: boolean }>("/api/schedules"),
+  setScheduledScansPaused: (paused: boolean) =>
+    json<{ paused: boolean }>("/api/schedules/pause", {
+      method: "PATCH",
+      body: JSON.stringify({ paused }),
+    }),
   upsertSchedule: (
     body: Partial<ScanSchedule> & {
       cadenceHours?: number;

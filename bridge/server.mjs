@@ -90,6 +90,8 @@ import {
   runSchedule,
   isSchedulePassRunning,
   startSchedulePoller,
+  scheduledScansPaused,
+  setScheduledScansPaused,
 } from "./schedules.mjs";
 import {
   captureJob,
@@ -875,7 +877,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && path === "/api/schedules") {
-      send(res, 200, { schedules: await listSchedules() });
+      send(res, 200, { schedules: await listSchedules(), paused: await scheduledScansPaused() });
+      return;
+    }
+
+    if (req.method === "PATCH" && path === "/api/schedules/pause") {
+      const body = await readJson(req);
+      try {
+        send(res, 200, { paused: await setScheduledScansPaused(body.paused) });
+      } catch (err) {
+        send(res, err.status || 500, { error: err.message });
+      }
       return;
     }
 
