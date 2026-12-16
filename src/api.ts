@@ -175,6 +175,11 @@ export type JobEvaluation = {
     strengths?: string[];
     hardStops?: string[];
     softGaps?: string[];
+    requirementMatches?: { requirement: string; priority: "required" | "preferred" | null; match: "matched" | "partial" | "missing" | null; jdEvidence: string | null; candidateEvidence: string | null }[];
+    eligibility?: "explicit_conflict" | "needs_confirmation" | "no_stated_conflict" | null;
+    eligibilityReason?: string | null;
+    confidence?: "High" | "Medium" | "Low" | null;
+    confidenceReason?: string | null;
     finalDecision?: string | null;
     yearsRequired?: { min: number; max: number } | null;
     yearsCandidate?: number | null;

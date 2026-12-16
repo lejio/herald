@@ -61,6 +61,17 @@ function strings(v) {
     : [];
 }
 
+function requirementMatches(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 5).filter((row) => row && typeof row === "object").map((row) => ({
+    requirement: String(row.requirement ?? "").trim(),
+    priority: ["required", "preferred"].includes(row.priority) ? row.priority : null,
+    match: ["matched", "partial", "missing"].includes(row.match) ? row.match : null,
+    jdEvidence: row.jd_evidence == null ? null : String(row.jd_evidence).trim(),
+    candidateEvidence: row.candidate_evidence == null ? null : String(row.candidate_evidence).trim(),
+  })).filter((row) => row.requirement);
+}
+
 function finiteOrNull(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
@@ -109,6 +120,11 @@ export function parseMachineSummary(report) {
     strengths: strings(raw.top_strengths),
     hardStops: strings(raw.hard_stops),
     softGaps: strings(raw.soft_gaps),
+    requirementMatches: requirementMatches(raw.requirement_matches),
+    eligibility: ["explicit_conflict", "needs_confirmation", "no_stated_conflict"].includes(raw.eligibility) ? raw.eligibility : null,
+    eligibilityReason: String(raw.eligibility_reason ?? "").trim() || null,
+    confidence: ["High", "Medium", "Low"].includes(raw.confidence) ? raw.confidence : null,
+    confidenceReason: String(raw.confidence_reason ?? "").trim() || null,
     confidenceGaps: strings(raw.confidence_gaps),
     scoreEvidence: evidence,
     requirementImportance: Array.isArray(raw.requirement_importance)

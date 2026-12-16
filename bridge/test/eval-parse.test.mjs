@@ -24,6 +24,16 @@ years_candidate: 2.6
 years_delta: -0.4
 technicality: medium
 technicality_fit: partial
+requirement_matches:
+  - requirement: Go APIs
+    priority: required
+    match: matched
+    jd_evidence: Go required
+    candidate_evidence: Acme API work
+eligibility: needs_confirmation
+eligibility_reason: Confirm program access
+confidence: Medium
+confidence_reason: Clearance policy unstated
 top_strengths:
   - Platform experience
 soft_gaps:
@@ -61,6 +71,9 @@ describe("eval-parse", () => {
     assert.equal(summary.yearsDelta, -0.4);
     assert.equal(summary.technicality, "medium");
     assert.equal(summary.technicalityFit, "partial");
+    assert.equal(summary.requirementMatches[0].candidateEvidence, "Acme API work");
+    assert.equal(summary.eligibility, "needs_confirmation");
+    assert.equal(summary.confidence, "Medium");
   });
 
   it("enriches with score band action", () => {

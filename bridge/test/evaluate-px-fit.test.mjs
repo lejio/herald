@@ -46,6 +46,8 @@ describe("px-fit slim evaluate prompt", () => {
     assert.match(prompt, /Evidence density/i);
     assert.match(prompt, /Applied AI vs research ML/i);
     assert.match(prompt, /Work authorization \/ EAD \/ sponsorship/i);
+    assert.match(prompt, /Defense and security-sensitive roles/i);
+    assert.match(prompt, /temporary visa\/EAD\/OPT/);
     assert.match(prompt, /without EAD or sponsorship/i);
     assert.match(prompt, /years_candidate/);
     assert.match(prompt, /technicality_fit/);

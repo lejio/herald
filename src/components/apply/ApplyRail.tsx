@@ -15,6 +15,7 @@ import type { CvInfo, InboxJob, UserProfile } from "@/api";
 import { ApplyActions } from "@/components/apply/ApplyActions";
 import { ApplyAnswerBank } from "@/components/apply/ApplyAnswerBank";
 import { ApplyCompanyBrief } from "@/components/apply/ApplyCompanyBrief";
+import { ApplyEvaluation } from "@/components/apply/ApplyEvaluation";
 import { ApplyJobBrief } from "@/components/apply/ApplyJobBrief";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -22,7 +23,7 @@ import type { ApplyState } from "@/components/apply/useApplySession";
 import { openExternal } from "@/lib/native";
 
 const TAB_KEY = "px.applyRailTab";
-const TAB_VALUES = ["answers", "job", "company"] as const;
+const TAB_VALUES = ["answers", "job", "evaluation", "company"] as const;
 type RailTab = (typeof TAB_VALUES)[number];
 
 function readTab(): RailTab {
@@ -194,9 +195,10 @@ export function ApplyRail(props: ApplyRailProps) {
           className="flex flex-col gap-0"
         >
           <div className="shrink-0 border-b border-border px-3 pt-3 pb-2">
-            <TabsList className="grid w-full grid-cols-3" variant="default">
+            <TabsList className="grid w-full grid-cols-4" variant="default">
               <TabsTrigger value="answers">Answers</TabsTrigger>
               <TabsTrigger value="job">Job</TabsTrigger>
+              <TabsTrigger value="evaluation">Evaluation</TabsTrigger>
               <TabsTrigger value="company">Company</TabsTrigger>
             </TabsList>
           </div>
@@ -216,6 +218,10 @@ export function ApplyRail(props: ApplyRailProps) {
 
             <TabsContent value="company" forceMount className="mt-0 outline-none data-[state=inactive]:hidden">
               <ApplyCompanyBrief job={job} />
+            </TabsContent>
+
+            <TabsContent value="evaluation" className="mt-0 outline-none">
+              {tab === "evaluation" ? <ApplyEvaluation job={job} /> : null}
             </TabsContent>
           </div>
         </Tabs>

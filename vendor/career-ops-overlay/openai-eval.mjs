@@ -388,7 +388,7 @@ if (budgetReport.compressed) {
 const customEvalPrompt = process.env.HERALD_EVAL_PROMPT?.trim();
 const systemPrompt = slimFit
   ? `${customEvalPrompt || `You are Herald's slim job-fit evaluator.
-Follow the methodology below exactly. Output ONLY what it asks for (short markdown, Machine Summary YAML, VERDICT line). No interview plans, company research, or legitimacy essays.
+Follow the methodology below exactly. Output ONLY what it asks for (short markdown, Machine Summary YAML, VERDICT line). No interview plans, company research, or legitimacy essays.`}
 
 ${contextBody}
 
@@ -399,7 +399,7 @@ OPERATING RULES
 2. ${languageInstruction}
 3. Do not invent compensation, company history, or facts absent from the JD/CV.
 4. Wrap the short markdown + Machine Summary in <<report-md>> … <</report-md>>, then end with VERDICT.
-`}`
+`
   : `You are career-ops, an AI-powered job search assistant.
 You evaluate job offers against the user's CV using a structured A-G scoring system.
 

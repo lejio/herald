@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   planApplyAnswers: vi.fn(),
   updateProfile: vi.fn(),
   jobDetail: vi.fn(),
+  getJobEvaluation: vi.fn(),
   upsertCompany: vi.fn(),
 }));
 
@@ -46,6 +47,7 @@ vi.mock("@/api", async (orig) => {
       planApplyAnswers: mocks.planApplyAnswers,
       updateProfile: mocks.updateProfile,
       jobDetail: mocks.jobDetail,
+      getJobEvaluation: mocks.getJobEvaluation,
       upsertCompany: mocks.upsertCompany,
     },
   };
@@ -165,6 +167,7 @@ beforeEach(() => {
       fetchedAt: "2026-01-01T00:00:00.000Z",
     },
   });
+  mocks.getJobEvaluation.mockResolvedValue({ evaluation: null });
   mocks.upsertCompany.mockResolvedValue({
     company: {
       id: 1,
@@ -273,6 +276,26 @@ describe("ApplyMode", () => {
     expect(await screen.findByTestId("apply-job-brief")).toBeTruthy();
     expect(await screen.findByText(/build great products/i)).toBeTruthy();
     expect(mocks.jobDetail).toHaveBeenCalledWith(7, false);
+  });
+
+  it("shows the saved evaluation in its own tab", async () => {
+    const user = userEvent.setup();
+    mocks.getJobEvaluation.mockResolvedValue({ evaluation: {
+      id: 3, jobId: 7, score: 3.9, action: "Consider", verdict: "Eligibility needs confirmation",
+      summary: {
+        requirementMatches: [{ requirement: "Go APIs", priority: "required", match: "matched", jdEvidence: "Go required", candidateEvidence: "Acme API work" }],
+        eligibility: "needs_confirmation", eligibilityReason: "Confirm program access",
+        confidence: "Medium", confidenceReason: "Clearance policy unstated",
+      },
+      reportMd: "# Acme evaluation",
+    } });
+    renderMode();
+    await waitForAssistReady();
+    await user.click(screen.getByRole("tab", { name: /^evaluation$/i }));
+    expect(await screen.findByText(/Go APIs/)).toBeTruthy();
+    expect(screen.getByText(/Confirm program access/)).toBeTruthy();
+    expect(screen.getByText(/Clearance policy unstated/)).toBeTruthy();
+    expect(mocks.getJobEvaluation).toHaveBeenCalledWith(7);
   });
 
   it("Applied marks the job without submitting", async () => {

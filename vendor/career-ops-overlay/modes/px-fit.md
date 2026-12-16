@@ -16,6 +16,10 @@ Score **skills and experience match** between the user's CV/profile and the job 
 
 **Primary signal:** must-have skills, stack, seniority, years match, technical depth, and domain vs the CV.
 
+### Requirement evidence (required)
+
+Read the JD's core requirements first, distinguishing explicit must-haves from preferred skills. Then match each decisive requirement to a concrete CV/profile fact or a close transferable substitute. Do not revise a requirement's importance after seeing the CV. Base the score on the important requirements rather than counting keywords. Show at most five decisive requirements, including both matches and gaps. Quote the JD for explicit must-haves; name the CV/profile evidence for matches. Never turn an inferred requirement into a hard stop. When eligibility is unclear, identify what must be verified instead of inventing a restriction.
+
 ### Evidence density (required)
 
 `cv.md` is the **master** record of what the candidate has done. Sparse coverage is normal — many real skills appear in only **one or two bullets**.
@@ -82,6 +86,14 @@ When that clash is present → **hard stop**, score **≤ 2.0**, `final_decision
 - JD is silent on sponsorship / EAD
 - JD offers sponsorship
 
+### Defense and security-sensitive roles (required)
+
+Use the JD and the candidate's stated status in `config/profile.yml` / `modes/_profile.md`. Treat defense contractors, military programs, national-security work, or a role tied to classified work as a signal to check eligibility. Do not infer an immigration or clearance rule from the employer's industry alone.
+
+- If the JD explicitly requires citizenship, permanent residency, an existing clearance, or clearance eligibility, and the candidate's stated visa/authorization status conflicts with that requirement, record a **hard stop**, score **≤2.0**, and choose **Skip**. Quote the specific JD requirement. Do not assume that a visa holder is ineligible unless the stated requirement and profile actually conflict.
+- If the role is defense or classified-adjacent, the candidate is on a temporary visa/EAD/OPT, and the JD leaves citizenship or clearance eligibility unclear, lower an otherwise strong score into **Consider (≤3.9)**. Record a soft gap: eligibility for this particular opening needs confirmation. This is uncertainty about access to the role, not a judgment about the candidate's skills.
+- If the JD clearly states that the candidate's authorization is accepted and no conflicting restriction appears, do not apply a defense penalty. If the candidate's status is unknown, flag the question without assuming a visa or applying this penalty.
+
 **Hard stops** (any clear dealbreaker → score ≤ 2.0 and `final_decision: Skip`):
 - Missing a core required stack/skill with no transferable substitute
 - Seniority cliff (e.g. staff/principal vs junior CV, or reverse)
@@ -92,6 +104,8 @@ When that clash is present → **hard stop**, score **≤ 2.0**, `final_decision
 **Soft gaps:** nice-to-haves missing, modest YOE shortfall, or partial technicality fit — list them; do **not** over-penalize if must-haves are solid. Do **not** invent a soft gap merely because a matched skill appears in only one or two CV bullets.
 
 **Do not score separately:** North Star narrative, culture, compensation bands, interview readiness, or company/posting legitimacy. Ignore those topics entirely.
+
+**Evidence confidence:** Give High when the decisive JD requirements and candidate evidence are clear; Medium when one material fact needs confirmation; Low when several material facts are missing or contradictory. Confidence describes support for the score, not a probability and not an extra score. State one specific fact to verify when confidence is not High. Treat an explicit salary or location conflict with a stated user rule as a gap or hard stop according to that rule; do not research or invent market pay or work policy.
 
 ## Output format (exact)
 
@@ -107,6 +121,9 @@ When that clash is present → **hard stop**, score **≤ 2.0**, `final_decision
 ### Strengths
 - …
 
+### Requirements
+- {Required|Preferred}: {requirement} — {matched CV/profile evidence or specific gap}; {verbatim JD phrase for an explicit must-have}
+
 ### Experience
 - {Candidate YOE vs JD years; one short line on the gap or match}
 
@@ -115,6 +132,11 @@ When that clash is present → **hard stop**, score **≤ 2.0**, `final_decision
 
 ### Gaps
 - …   # soft gaps and any hard stops
+
+### Eligibility
+- {Explicit conflict|Needs confirmation|No stated conflict}: {one sentence with JD evidence or the exact question to verify}
+
+**Confidence:** {High|Medium|Low} — {reason or specific fact to verify}
 ```
 
 2. Then a Machine Summary section with a YAML fence (required for parsing).
@@ -129,6 +151,16 @@ When that clash is present → **hard stop**, score **≤ 2.0**, `final_decision
     years_delta: -0.4                  # candidate − required min; null if no JD years
     technicality: low|medium|high
     technicality_fit: strong|partial|weak
+    requirement_matches:              # at most five, decisive items only
+      - requirement: "…"
+        priority: required|preferred
+        match: matched|partial|missing
+        jd_evidence: "…"              # verbatim for explicit must-haves; null otherwise
+        candidate_evidence: "…"       # CV/profile fact, or null when absent
+    eligibility: explicit_conflict|needs_confirmation|no_stated_conflict
+    eligibility_reason: "…"
+    confidence: High|Medium|Low
+    confidence_reason: "…"
     top_strengths:
       - "…"
     hard_stops:
@@ -149,3 +181,4 @@ When that clash is present → **hard stop**, score **≤ 2.0**, `final_decision
 - Applied LLM/agent/MCP/tooling roles with thin CV proof → bias toward Apply when other must-haves fit.
 - Research ML / model training / benchmarking as core must-haves → bias toward Skip / ≤2.9.
 - JD requires working without EAD and/or without sponsorship, and the candidate is on EAD/OPT or needs sponsorship now/later → Skip / ≤2.0 (hard stop).
+- Defense/classified role plus temporary visa/EAD/OPT and unclear eligibility → Consider / ≤3.9; an explicit conflicting citizenship, residency, or clearance requirement → Skip / ≤2.0.
