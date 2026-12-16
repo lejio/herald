@@ -575,6 +575,7 @@ const server = http.createServer(async (req, res) => {
               label: body?.label,
               tags: body?.tags,
               isDefault: body?.isDefault,
+              favourite: body?.favourite,
               name: body?.name,
               base64: body?.base64,
             });

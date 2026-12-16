@@ -317,6 +317,9 @@ async function syncDiskName(cvs, cv, ext, fullName) {
 export async function updateCv(id, patch) {
   const cvs = await load();
   const cv = find(cvs, id);
+  if (patch.favourite === false && cv.isDefault) {
+    throw new CvError("The default CV is always a favourite. Make another CV the default first.");
+  }
   if (patch.label !== undefined) {
     const label = String(patch.label).trim().slice(0, 80);
     if (!label) throw new CvError("Give the CV a name.");
@@ -345,9 +348,6 @@ export async function updateCv(id, patch) {
     await syncDiskName(cvs, cv, normalizeExt(extname(cv.file)), namingName);
   }
   if (patch.origin !== undefined) cv.origin = patch.origin && typeof patch.origin === "object" ? patch.origin : null;
-  if (patch.favourite === false && cv.isDefault) {
-    throw new CvError("The default CV is always a favourite. Make another CV the default first.");
-  }
   if (patch.favourite !== undefined) cv.favourite = patch.favourite === true;
   cv.updatedAt = new Date().toISOString();
   if (patch.isDefault === true) {
