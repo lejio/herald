@@ -18,7 +18,7 @@ const SECTIONS: { id: SettingsSection; label: string; title: string; description
   { id: "general", label: "General", title: "General", description: "Where Herald keeps your data." },
   { id: "appearance", label: "Appearance", title: "Appearance", description: "Make it look and feel the way you like." },
   { id: "storage", label: "Storage", title: "Storage", description: "See what's using space and clean it up." },
-  { id: "ai", label: "AI", title: "AI", description: "ChatGPT API for evaluation, Apply answers, and the assistant." },
+  { id: "ai", label: "AI", title: "AI", description: "Codex CLI or ChatGPT API for evaluation and Apply drafts." },
   { id: "freehire", label: "freehire", title: "freehire.me", description: "Job source and sync for pipeline, profile, and CV." },
   { id: "tracking", label: "Tracking limits", title: "Application limits", description: "How many times you'll apply to a single company." },
   { id: "help", label: "Help & tours", title: "Help and tours", description: "Replay the guided tours." },

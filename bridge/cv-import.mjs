@@ -85,9 +85,8 @@ export function unsupportedNumbers(master, sourceText) {
 }
 
 async function callModel({ settings, messages, fetchImpl, signal }) {
-  const provider = settings?.provider || "chatgpt";
   const key = settings?.apiKey || process.env.OPENAI_API_KEY || "";
-  if (provider !== "chatgpt" || !key) {
+  if (!key) {
     throw new CvImportError(
       "Reading a CV with AI needs an API key. Add one in Settings, AI, or fill in the master CV by hand.",
       "LLM_NOT_READY",

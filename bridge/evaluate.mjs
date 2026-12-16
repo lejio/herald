@@ -23,7 +23,12 @@ import {
   enrichEvaluationMeta,
 } from "./eval-parse.mjs";
 import { capabilitiesFor } from "./worker-capabilities.mjs";
-import { fenceCodexArgs, fencingReport } from "./cli-fencing.mjs";
+import { fencingReport } from "./cli-fencing.mjs";
+import {
+  formatCodexFailure,
+  resolveCodexModel,
+  spawnCodex,
+} from "./codex-cli.mjs";
 import {
   exportCareerOpsUserLayer,
   exportSummaryLine,
@@ -53,23 +58,33 @@ function getAiSettings() {
     apiKey: process.env.OPENAI_API_KEY || "",
     baseUrl: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
     model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
+    codexModel: process.env.HERALD_CODEX_MODEL || "",
   };
 }
 
+function normalizeProvider(value, fallback = "chatgpt") {
+  const provider = String(value || fallback || "chatgpt").trim().toLowerCase();
+  return provider === "codex" ? "codex" : "chatgpt";
+}
+
 export function getEvaluateSettings() {
-  return getAiSettings();
+  const current = getAiSettings();
+  return {
+    ...current,
+    provider: normalizeProvider(current.provider),
+    codexModel: current.codexModel || "",
+  };
 }
 
 export function setEvaluateSettings(input = {}) {
-  const current = getAiSettings();
-  // Product UI is ChatGPT-only for now; coerce legacy "codex" on save.
-  let provider = input.provider || current.provider || "chatgpt";
-  if (provider === "codex") provider = "chatgpt";
+  const current = getEvaluateSettings();
   const next = {
-    provider,
+    provider: normalizeProvider(input.provider, current.provider),
     apiKey: input.apiKey !== undefined ? input.apiKey : current.apiKey,
     baseUrl: input.baseUrl || current.baseUrl,
     model: input.model || current.model,
+    codexModel:
+      input.codexModel !== undefined ? String(input.codexModel || "") : current.codexModel || "",
   };
   getDb()
     .prepare(
@@ -420,7 +435,7 @@ async function runChatGptEval({
   });
 }
 
-async function runCodexEval({ jdText, job, parsedYears, facts, onLine }) {
+async function runCodexEval({ jdText, job, parsedYears, facts, onLine, settings }) {
   const prompt = await buildCodexEvalPrompt({
     jdText,
     job,
@@ -435,16 +450,35 @@ async function runCodexEval({ jdText, job, parsedYears, facts, onLine }) {
   });
   if (report.notice) onLine?.("stderr", report.notice);
 
-  const args = fenceCodexArgs(["exec", prompt], caps);
-  return await spawnLogged("codex", args, {
-    cwd: codeRoot(),
-    env: {
-      ...process.env,
-      CAREER_OPS_ROOT: dataRoot(),
-      CAREER_OPS_CODE_ROOT: codeRoot(),
-    },
-    onLine,
-  });
+  const resolved = await resolveCodexModel(settings?.codexModel);
+  if (resolved.fallbackFrom && resolved.model) {
+    onLine?.(
+      "stderr",
+      `Codex model ${resolved.fallbackFrom} isn't available on this account; using ${resolved.model}.`,
+    );
+  }
+
+  let result;
+  try {
+    result = await spawnCodex({
+      prompt,
+      capabilities: caps,
+      model: resolved.model,
+      cwd: codeRoot(),
+      env: {
+        ...process.env,
+        CAREER_OPS_ROOT: dataRoot(),
+        CAREER_OPS_CODE_ROOT: codeRoot(),
+      },
+      onLine,
+    });
+  } catch (err) {
+    throw err;
+  }
+  if (result.exitCode) {
+    throw Object.assign(new Error(formatCodexFailure(result)), { status: 502, code: "CODEX_FAILED" });
+  }
+  return result;
 }
 
 function ensureEvaluationColumns(db) {
@@ -512,8 +546,9 @@ export async function evaluateJob({
   try {
     await ensureDataLayout();
     emitStatus("preparing");
-    const settings = getAiSettings();
+    const settings = getEvaluateSettings();
     useProvider = provider || settings.provider || "chatgpt";
+    if (useProvider !== "codex") useProvider = "chatgpt";
 
     if (jobId) {
       job = listInboxJobs({ includeDone: true }).find((j) => j.id === Number(jobId));
@@ -566,6 +601,7 @@ export async function evaluateJob({
         parsedYears,
         facts,
         onLine,
+        settings,
       });
     } else {
       if (!settings.apiKey && !process.env.OPENAI_API_KEY) {

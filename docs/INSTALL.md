@@ -40,7 +40,7 @@ The build copies `bridge/`, `vendor/career-ops`, production `node_modules`, and 
 
    Dev checkouts use sibling `../herald-data` (auto-migrated from `../project-x-data` if that still exists).
 
-4. Onboarding runs a **system check**, then profile setup, then an optional **ChatGPT API** step.
+4. Onboarding runs a **system check**, then profile setup, then an **AI** step (Codex CLI or ChatGPT API).
 
 ## Move to another computer
 

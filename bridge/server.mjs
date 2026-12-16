@@ -104,6 +104,7 @@ import {
   getEvaluateSettings,
   setEvaluateSettings,
 } from "./evaluate.mjs";
+import { listCodexModels, readCodexConfigModel, resolveCodexModel } from "./codex-cli.mjs";
 import {
   getFreehireSettingsPublic,
   setFreehireSettings,
@@ -1033,10 +1034,10 @@ const server = http.createServer(async (req, res) => {
       const s = getEvaluateSettings();
       send(res, 200, {
         ...s,
-        // UI is ChatGPT-only; hide legacy codex until that path returns.
-        provider: "chatgpt",
+        provider: s.provider === "codex" ? "codex" : "chatgpt",
         apiKey: s.apiKey ? "••••••••" : "",
         hasKey: Boolean(s.apiKey),
+        codexModel: s.codexModel || "",
       });
       return;
     }
@@ -1044,7 +1045,24 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "PUT" && path === "/api/ai/settings") {
       await ensureDataLayout();
       const body = await readJson(req);
-      send(res, 200, setEvaluateSettings(body));
+      const saved = setEvaluateSettings(body);
+      send(res, 200, { ...saved, hasKey: Boolean(saved.apiKey && saved.apiKey !== "") });
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/ai/codex-models") {
+      const models = await listCodexModels();
+      const settings = getEvaluateSettings();
+      const resolved = await resolveCodexModel(settings.codexModel, { models });
+      send(res, 200, {
+        installed: models.length > 0,
+        models: models
+          .filter((m) => m.visibility === "list")
+          .map((m) => ({ id: m.id, display: m.display || m.id })),
+        configModel: readCodexConfigModel(),
+        suggestedModel: resolved.model || "",
+        fallbackFrom: resolved.fallbackFrom,
+      });
       return;
     }
 

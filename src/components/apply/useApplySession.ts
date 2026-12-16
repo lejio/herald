@@ -486,15 +486,7 @@ export function useApplySession(
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          // Surface the real failure. Only rewrite the old ChatGPT-only assistant
-          // gate into a provider-agnostic hint when the server still says that.
-          const chatOnlyGate =
-            /Codex CLI can't be used for chat|choose the ChatGPT API/i.test(msg);
-          setError(
-            chatOnlyGate
-              ? "AI draft needs Codex CLI or ChatGPT API in Settings (restart the bridge if you just switched)."
-              : msg,
-          );
+          setError(msg);
           setInfo(
             filled
               ? `Filled ${filled} field${filled === 1 ? "" : "s"} from your profile.`

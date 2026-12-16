@@ -2,16 +2,15 @@
  * Draft a cover letter from an evaluation report. Never sends.
  */
 
-import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getDb, listInboxJobs } from "./db.mjs";
-import { getEvaluation, getEvaluationForJob } from "./evaluate.mjs";
+import { getEvaluation, getEvaluationForJob, getEvaluateSettings } from "./evaluate.mjs";
 import { getProfile } from "./profile.mjs";
 import { codeRoot, dataRoot } from "./paths.mjs";
 import { capabilitiesFor } from "./worker-capabilities.mjs";
-import { fenceCodexArgs } from "./cli-fencing.mjs";
+import { resolveCodexModel, spawnCodex } from "./codex-cli.mjs";
 import {
   exportCareerOpsUserLayer,
   exportSummaryLine,
@@ -75,25 +74,16 @@ async function codexCover({ job, evaluation, profile, onLine }) {
   parts.push(`\nEVALUATION:\n${String(evaluation.reportMd || "").slice(0, 6000)}`);
 
   const caps = capabilitiesFor("cover");
-  const args = fenceCodexArgs(["exec", parts.join("\n")], caps);
+  const settings = getEvaluateSettings();
+  const resolved = await resolveCodexModel(settings.codexModel);
   onLine?.("stdout", "Codex: drafting cover letter…");
-  const result = await new Promise((resolve, reject) => {
-    const child = spawn("codex", args, {
-      cwd: codeRoot(),
-      env: { ...process.env, CAREER_OPS_ROOT: dataRoot() },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    child.stdout.on("data", (c) => {
-      stdout += c.toString("utf8");
-    });
-    child.stderr.on("data", (c) => {
-      for (const line of c.toString("utf8").split(/\r?\n/).filter(Boolean)) {
-        onLine?.("stderr", line);
-      }
-    });
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout }));
+  const result = await spawnCodex({
+    prompt: parts.join("\n"),
+    capabilities: caps,
+    model: resolved.model,
+    cwd: codeRoot(),
+    env: { ...process.env, CAREER_OPS_ROOT: dataRoot() },
+    onLine,
   });
   const text = (result.stdout || "").trim();
   return text || null;
@@ -128,7 +118,8 @@ export async function draftCoverLetter(input = {}) {
     input.onLine?.("stderr", err.message);
   }
   let markdown = null;
-  if (input.provider === "codex") {
+  const provider = input.provider || getEvaluateSettings().provider;
+  if (provider === "codex") {
     try {
       markdown = await codexCover({
         job,

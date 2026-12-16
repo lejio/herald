@@ -975,12 +975,21 @@ export const api = {
       model: string;
       baseUrl: string;
       hasKey: boolean;
+      codexModel?: string;
     }>("/api/ai/settings"),
   updateAiSettings: (body: Record<string, unknown>) =>
     json<Record<string, unknown>>("/api/ai/settings", {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  codexModels: () =>
+    json<{
+      installed: boolean;
+      models: { id: string; display: string }[];
+      configModel: string;
+      suggestedModel: string;
+      fallbackFrom: string | null;
+    }>("/api/ai/codex-models"),
   freehireSettings: () => json<FreehireSettings>("/api/freehire/settings"),
   updateFreehireSettings: (body: Record<string, unknown>) =>
     json<FreehireSettings>("/api/freehire/settings", {

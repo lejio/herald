@@ -106,7 +106,9 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
   const [startTour, setStartTour] = useState(true);
   const [startScan, setStartScan] = useState(true);
   const [envChecks, setEnvChecks] = useState<EnvCheck[] | null>(null);
+  const [aiProvider, setAiProvider] = useState<"chatgpt" | "codex">("chatgpt");
   const [aiModel, setAiModel] = useState("gpt-4.1-mini");
+  const [aiCodexModel, setAiCodexModel] = useState("");
   const [aiKey, setAiKey] = useState("");
   const [aiBaseUrl, setAiBaseUrl] = useState("https://api.openai.com/v1");
   const [aiAdvanced, setAiAdvanced] = useState(false);
@@ -142,7 +144,9 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
         }
         if (env?.checks) setEnvChecks(env.checks);
         if (ai) {
+          setAiProvider(ai.provider === "codex" ? "codex" : "chatgpt");
           setAiModel(ai.model || "gpt-4.1-mini");
+          setAiCodexModel(ai.codexModel || "");
           setAiBaseUrl(ai.baseUrl || "https://api.openai.com/v1");
           setAiHasKey(Boolean(ai.hasKey));
         }
@@ -188,21 +192,18 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
             currency: "USD",
           },
         });
-      } else if (step.id === "ai" && aiKey.trim()) {
+      } else if (step.id === "ai") {
         await api.updateAiSettings({
-          provider: "chatgpt",
+          provider: aiProvider,
           model: aiModel,
           baseUrl: aiBaseUrl,
-          apiKey: aiKey.trim(),
+          codexModel: aiCodexModel,
+          ...(aiKey.trim() ? { apiKey: aiKey.trim() } : {}),
         });
-        setAiHasKey(true);
-        setAiKey("");
-      } else if (step.id === "ai" && (aiModel || aiBaseUrl)) {
-        await api.updateAiSettings({
-          provider: "chatgpt",
-          model: aiModel,
-          baseUrl: aiBaseUrl,
-        });
+        if (aiKey.trim()) {
+          setAiHasKey(true);
+          setAiKey("");
+        }
       }
       return true;
     } catch (err) {
@@ -252,7 +253,9 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
         if (!importSummary) return "Import the starter list to continue.";
         return null;
       case "ai":
-        if (!aiHasKey && !aiKey.trim()) return "Add your ChatGPT API key to continue.";
+        if (aiProvider === "chatgpt" && !aiHasKey && !aiKey.trim()) {
+          return "Add your ChatGPT API key to continue.";
+        }
         return null;
       default:
         return null;
@@ -519,14 +522,46 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
         return (
           <StepShell
             icon={<Sparkles className="size-6" />}
-            title="Connect ChatGPT"
-            description="Powers job evaluation, Apply answers, and the assistant. Your key stays on this Mac."
+            title="Choose AI"
+            description="Codex CLI or the ChatGPT API can evaluate jobs and draft Apply answers. The assistant still needs an API key."
           >
             <div className="space-y-4">
-              <Field label="Model" htmlFor="ob-ai-model">
-                <Input id="ob-ai-model" value={aiModel} onChange={(e) => setAiModel(e.target.value)} />
-              </Field>
-              <Field label={`API key${aiHasKey ? " (saved)" : ""}`} htmlFor="ob-ai-key">
+              <Segmented<"chatgpt" | "codex">
+                ariaLabel="AI provider"
+                value={aiProvider}
+                onChange={setAiProvider}
+                items={[
+                  { id: "chatgpt", label: "ChatGPT API" },
+                  { id: "codex", label: "Codex CLI" },
+                ]}
+              />
+              {aiProvider === "chatgpt" ? (
+                <Field label="Model" htmlFor="ob-ai-model">
+                  <Input id="ob-ai-model" value={aiModel} onChange={(e) => setAiModel(e.target.value)} />
+                </Field>
+              ) : (
+                <Field
+                  label="Codex model"
+                  htmlFor="ob-ai-codex-model"
+                  hint="Leave blank to use Codex config, or the first model this account can run."
+                >
+                  <Input
+                    id="ob-ai-codex-model"
+                    value={aiCodexModel}
+                    onChange={(e) => setAiCodexModel(e.target.value)}
+                    placeholder="Codex default"
+                  />
+                </Field>
+              )}
+              <Field
+                label={`API key${aiHasKey ? " (saved)" : ""}`}
+                htmlFor="ob-ai-key"
+                hint={
+                  aiProvider === "codex"
+                    ? "Optional for evaluation. Required later for the assistant."
+                    : undefined
+                }
+              >
                 <Input
                   id="ob-ai-key"
                   type="password"
@@ -536,21 +571,25 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
                   autoComplete="off"
                 />
               </Field>
-              <button
-                type="button"
-                className="text-sm text-muted-foreground underline-offset-2 hover:underline"
-                onClick={() => setAiAdvanced((v) => !v)}
-              >
-                {aiAdvanced ? "Hide advanced" : "Advanced (base URL)"}
-              </button>
-              {aiAdvanced ? (
-                <Field label="Base URL" htmlFor="ob-ai-url">
-                  <Input
-                    id="ob-ai-url"
-                    value={aiBaseUrl}
-                    onChange={(e) => setAiBaseUrl(e.target.value)}
-                  />
-                </Field>
+              {aiProvider === "chatgpt" ? (
+                <>
+                  <button
+                    type="button"
+                    className="text-sm text-muted-foreground underline-offset-2 hover:underline"
+                    onClick={() => setAiAdvanced((v) => !v)}
+                  >
+                    {aiAdvanced ? "Hide advanced" : "Advanced (base URL)"}
+                  </button>
+                  {aiAdvanced ? (
+                    <Field label="Base URL" htmlFor="ob-ai-url">
+                      <Input
+                        id="ob-ai-url"
+                        value={aiBaseUrl}
+                        onChange={(e) => setAiBaseUrl(e.target.value)}
+                      />
+                    </Field>
+                  ) : null}
+                </>
               ) : null}
             </div>
           </StepShell>

@@ -126,10 +126,13 @@ describe("assistant", () => {
     });
 
     it("gives friendly errors for setup problems", async () => {
+      const savedKey = process.env.OPENAI_API_KEY;
+      delete process.env.OPENAI_API_KEY;
       await assert.rejects(
-        () => llm.streamChat({ settings: { provider: "codex" }, messages: [], fetchImpl: fetch }),
-        /Settings → AI/,
+        () => llm.streamChat({ settings: { provider: "codex", apiKey: "" }, messages: [], fetchImpl: fetch }),
+        /API key/,
       );
+      if (savedKey) process.env.OPENAI_API_KEY = savedKey;
       const saved = process.env.OPENAI_API_KEY;
       delete process.env.OPENAI_API_KEY;
       await assert.rejects(

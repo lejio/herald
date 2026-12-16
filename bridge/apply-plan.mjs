@@ -6,7 +6,6 @@
  * Uses ChatGPT API or Codex CLI based on Settings → AI provider (same as evaluate).
  */
 
-import { spawn } from "node:child_process";
 import { getDb } from "./db.mjs";
 import { getEvaluateSettings, getEvaluation } from "./evaluate.mjs";
 import { getJobDetail } from "./job-details.mjs";
@@ -15,7 +14,7 @@ import { codeRoot, dataRoot } from "./paths.mjs";
 import { getCvText } from "./assistant/cv-text.mjs";
 import { streamChat, AssistantLlmError } from "./assistant/llm.mjs";
 import { capabilitiesFor } from "./worker-capabilities.mjs";
-import { fenceCodexArgs } from "./cli-fencing.mjs";
+import { formatCodexFailure, resolveCodexModel, spawnCodex } from "./codex-cli.mjs";
 import { isResumeLabel, pickComboboxOption } from "../shared/apply-core.mjs";
 
 const SENSITIVE_RX =
@@ -305,63 +304,24 @@ function flattenMessagesForCodex(messages) {
 async function runCodexApplyDraft(p) {
   const prompt = flattenMessagesForCodex(p.messages);
   const caps = capabilitiesFor("apply-draft");
-  const args = fenceCodexArgs(["exec", prompt], caps);
-  return await new Promise((resolve, reject) => {
-    const child = spawn("codex", args, {
-      cwd: codeRoot(),
-      env: {
-        ...process.env,
-        CAREER_OPS_ROOT: dataRoot(),
-        CAREER_OPS_CODE_ROOT: codeRoot(),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    const onAbort = () => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        /* ignore */
-      }
-    };
-    if (p.signal) {
-      if (p.signal.aborted) {
-        onAbort();
-        reject(Object.assign(new Error("Aborted"), { status: 499 }));
-        return;
-      }
-      p.signal.addEventListener("abort", onAbort, { once: true });
-    }
-    child.stdout.on("data", (c) => {
-      stdout += c.toString("utf8");
-    });
-    child.stderr.on("data", (c) => {
-      stderr += c.toString("utf8");
-    });
-    child.on("error", (err) => {
-      p.signal?.removeEventListener("abort", onAbort);
-      const msg = err?.code === "ENOENT"
-        ? "Codex CLI not found. Install Codex or switch to ChatGPT API in Settings → AI."
-        : err?.message || String(err);
-      reject(Object.assign(new Error(msg), { status: 502, code: "CODEX_MISSING" }));
-    });
-    child.on("close", (code) => {
-      p.signal?.removeEventListener("abort", onAbort);
-      const text = (stdout || "").trim();
-      if (text) {
-        resolve(text);
-        return;
-      }
-      const err = new Error(
-        code
-          ? `Codex draft failed (exit ${code}).${stderr ? ` ${stderr.slice(0, 240)}` : ""}`
-          : "Codex returned no draft answers.",
-      );
-      err.status = 502;
-      reject(err);
-    });
+  const resolved = await resolveCodexModel(p.codexModel);
+  const result = await spawnCodex({
+    prompt,
+    capabilities: caps,
+    model: resolved.model,
+    cwd: codeRoot(),
+    env: {
+      ...process.env,
+      CAREER_OPS_ROOT: dataRoot(),
+      CAREER_OPS_CODE_ROOT: codeRoot(),
+    },
+    signal: p.signal,
   });
+  const text = (result.stdout || "").trim();
+  if (text && !result.exitCode) return text;
+  const err = new Error(formatCodexFailure(result) || "Codex returned no draft answers.");
+  err.status = 502;
+  throw err;
 }
 
 /**
@@ -373,6 +333,7 @@ async function runCodexApplyDraft(p) {
  *   fetchImpl?: typeof fetch,
  *   streamChatFn?: typeof streamChat,
  *   runCodexFn?: typeof runCodexApplyDraft,
+ *   settings?: object,
  * }} p
  */
 export async function planApplyAnswers(p) {
@@ -421,7 +382,7 @@ export async function planApplyAnswers(p) {
     cvText = "";
   }
 
-  const settings = getEvaluateSettings();
+  const settings = p.settings || getEvaluateSettings();
   const messages = buildPrompt({
     job: {
       company: job.company,
@@ -441,7 +402,7 @@ export async function planApplyAnswers(p) {
   try {
     if (provider === "codex") {
       const runCodex = p.runCodexFn || runCodexApplyDraft;
-      content = await runCodex({ messages, signal: p.signal });
+      content = await runCodex({ messages, signal: p.signal, codexModel: settings.codexModel });
     } else {
       const stream = p.streamChatFn || streamChat;
       const res = await stream({

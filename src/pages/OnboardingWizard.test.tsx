@@ -34,6 +34,7 @@ beforeEach(() => {
     checks: [{ id: "node", label: "Node", ok: true, detail: "ok" }],
   });
   mocks.aiSettings.mockResolvedValue({
+    provider: "chatgpt",
     model: "gpt-4.1-mini",
     baseUrl: "https://api.openai.com/v1",
     hasKey: false,

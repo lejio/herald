@@ -15,14 +15,6 @@ export class AssistantLlmError extends Error {
 
 /** Throws a friendly error when chat can't run with the current settings. */
 export function assertChatReady(settings) {
-  const provider = settings?.provider || "chatgpt";
-  if (provider !== "chatgpt") {
-    throw new AssistantLlmError(
-      "The assistant needs an API provider. Open Settings → AI and choose the ChatGPT API (the Codex CLI can't be used for chat).",
-      "LLM_PROVIDER",
-      400,
-    );
-  }
   if (!settings?.apiKey && !process.env.OPENAI_API_KEY) {
     throw new AssistantLlmError(
       "Add an API key in Settings → AI to use the assistant.",

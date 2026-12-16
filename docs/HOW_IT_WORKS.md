@@ -87,7 +87,7 @@ Default mode is slim fit: overlay `modes/px-fit.md` (not full `oferta`).
 1. Gates (`bridge/eval-gates.mjs`) — blacklist, dealbreaker prefs
 2. JD text / facts (`bridge/job-details.mjs`)
 3. Export Career Ops user layer
-4. Run Career Ops eval CLI (`--mode-file` → `px-fit`, or Codex prompt resolve)
+4. Run ChatGPT API (`openai-eval.mjs` + `px-fit`) or Codex CLI, depending on **Settings → AI**
 5. Parse score / verdict into SQLite
 
 ### 5. Apply
@@ -129,7 +129,7 @@ node scripts/import-career-ops-cv.mjs [path/to/cv.md] [--dry-run] [--force]
 
 ## Assistant
 
-Floating sparkle / <kbd>⌘J</kbd>. Needs ChatGPT API in **Settings → AI**. The key stays on the bridge.
+Floating sparkle / <kbd>⌘J</kbd>. Needs a ChatGPT API key in **Settings → AI**, even when evaluation uses Codex CLI. The key stays on the bridge.
 
 It can navigate real routes, answer from profile / CV text / jobs, help fill Apply fields (empty fields only unless you say otherwise; never passwords; never submit), propose Preference edits, and suggest memories — nothing persists until you **Save**.
 

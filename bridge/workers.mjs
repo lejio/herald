@@ -4,7 +4,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { evaluateJob } from "./evaluate.mjs";
+import { evaluateJob, getEvaluateSettings } from "./evaluate.mjs";
 import { generateTailoredCv } from "./tailored-cv.mjs";
 import { draftCoverLetter } from "./cover.mjs";
 import { triageInbox } from "./triage.mjs";
@@ -51,9 +51,10 @@ export async function startWorker(input = {}, opts = {}) {
 
   const id = newId();
   const caps = capabilitiesFor(kind);
+  const provider = input.provider || getEvaluateSettings().provider || "chatgpt";
   const fence = fencingReport({
-    cliId: input.provider === "codex" || kind !== "evaluate" ? "codex" : "chatgpt",
-    cliName: input.provider === "codex" ? "Codex" : "ChatGPT",
+    cliId: provider === "codex" ? "codex" : "chatgpt",
+    cliName: provider === "codex" ? "Codex" : "ChatGPT",
     capabilities: caps,
   });
 

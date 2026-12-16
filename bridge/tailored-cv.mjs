@@ -4,9 +4,8 @@
  * render with PX PDF stack, hard-fail on fact verification.
  */
 
-import { spawn } from "node:child_process";
 import { getDb, listInboxJobs } from "./db.mjs";
-import { getEvaluation, getEvaluationForJob } from "./evaluate.mjs";
+import { getEvaluation, getEvaluationForJob, getEvaluateSettings } from "./evaluate.mjs";
 import { readMaster, isMasterEmpty, seedMasterFromProfile } from "./cv-master.mjs";
 import { getProfile } from "./profile.mjs";
 import { saveGeneratedCv } from "./cv-build.mjs";
@@ -15,7 +14,7 @@ import { verifyCvFacts, masterToPlainText } from "./cv-facts.mjs";
 import { pdfGateAllows } from "./score-action.mjs";
 import { codeRoot, dataRoot } from "./paths.mjs";
 import { capabilitiesFor } from "./worker-capabilities.mjs";
-import { fenceCodexArgs } from "./cli-fencing.mjs";
+import { resolveCodexModel, spawnCodex } from "./codex-cli.mjs";
 import {
   exportCareerOpsUserLayer,
   exportSummaryLine,
@@ -104,24 +103,16 @@ ${masterText}`;
 
   if (provider === "codex") {
     const caps = capabilitiesFor("pdf");
-    const args = fenceCodexArgs(["exec", prompt], caps);
+    const settings = getEvaluateSettings();
+    const resolved = await resolveCodexModel(settings.codexModel);
     onLine?.("stdout", "Codex: drafting tailored summary…");
-    const result = await new Promise((resolve, reject) => {
-      const child = spawn("codex", args, {
-        cwd: codeRoot(),
-        env: { ...process.env, CAREER_OPS_ROOT: dataRoot() },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (c) => {
-        stdout += c.toString("utf8");
-      });
-      child.stderr.on("data", (c) => {
-        stderr += c.toString("utf8");
-      });
-      child.on("error", reject);
-      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    const result = await spawnCodex({
+      prompt,
+      capabilities: caps,
+      model: resolved.model,
+      cwd: codeRoot(),
+      env: { ...process.env, CAREER_OPS_ROOT: dataRoot() },
+      onLine,
     });
     return (result.stdout || "").trim().split(/\n\n/)[0]?.slice(0, 600) || null;
   }
@@ -176,7 +167,7 @@ export async function generateTailoredCv(input = {}) {
     master,
     reportMd: evaluation.reportMd,
     job,
-    provider: input.provider,
+    provider: input.provider || getEvaluateSettings().provider,
     onLine: input.onLine,
   });
 
