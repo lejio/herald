@@ -57,7 +57,7 @@ export async function handleCvStudio({ req, res, path, readJson, send }) {
     const stored = await masterState();
     const master = body?.master ? normalizeMaster(body.master) : stored.master;
     const built = await buildCv({ profile: getProfile(), master, recipe: body?.recipe });
-    send(res, 200, { pdfBase64: built.pdf.toString("base64"), report: built.report, recipe: built.recipe });
+    send(res, 200, { pdfBase64: built.pdf.toString("base64"), report: built.report, recipe: built.recipe, sourceRev: built.sourceRev });
     return true;
   }
 
@@ -78,6 +78,7 @@ export async function handleCvStudio({ req, res, path, readJson, send }) {
       favourite: body?.favourite,
       makeDefault: body?.makeDefault === true,
       replaceId: typeof body?.replaceId === "string" ? body.replaceId : undefined,
+      expectedSourceRev: typeof body?.expectedSourceRev === "string" ? body.expectedSourceRev : undefined,
     });
     send(res, 200, { ...result, cvs: await listCvs() });
     return true;

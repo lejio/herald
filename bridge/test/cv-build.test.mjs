@@ -105,6 +105,25 @@ describe("studio CVs in the library", () => {
     await assert.rejects(saveGeneratedCv({ profile, master, replaceId: up.id }, { render }), /made in the studio/);
   });
 
+  it("keeps the saved PDF when the master or profile changed after preview", async () => {
+    const { render, calls } = fakeRender();
+    const preview = await buildCv({ profile, master, recipe: { maxPages: 1 } }, { render });
+    const { cv } = await saveGeneratedCv({ profile, master, label: "Backend" }, { render });
+    const original = (await readCv(cv.id)).base64;
+    const newerMaster = normalizeMaster({ ...master, summary: "New work" });
+
+    await assert.rejects(
+      saveGeneratedCv({ profile, master: newerMaster, replaceId: cv.id, expectedSourceRev: preview.sourceRev }, { render }),
+      (err) => err.status === 409 && /changed since this preview/.test(err.message),
+    );
+    await assert.rejects(
+      saveGeneratedCv({ profile: { ...profile, website: "https://example.com" }, master, replaceId: cv.id, expectedSourceRev: preview.sourceRev }, { render }),
+      (err) => err.status === 409,
+    );
+    assert.equal((await readCv(cv.id)).base64, original);
+    assert.equal(calls.length, 2, "rejected saves must not render or replace the file");
+  });
+
   it("will not rebuild an upload", async () => {
     const up = await registerCv({ name: "mine.pdf", base64: Buffer.from("%PDF-up").toString("base64") });
     await assert.rejects(rebuildCv(up.id, { profile, master }, { render: fakeRender().render }), /made in the studio/);

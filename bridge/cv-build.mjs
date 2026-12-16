@@ -6,6 +6,7 @@
  * That is what lets "rebuild" refresh it after the master changes.
  */
 
+import { createHash } from "node:crypto";
 import { CvError, listCvs, readCv, registerCv, updateCv } from "./cvs.mjs";
 import { masterRev, isMasterEmpty } from "./cv-master.mjs";
 import { renderCvPdf } from "./cv-pdf.mjs";
@@ -13,6 +14,14 @@ import { normalizeRecipe } from "./cv-recipe.mjs";
 import { composeDoc } from "./cv-render.mjs";
 
 export const STUDIO_ORIGIN = "studio";
+
+/** Fingerprint every input that can change the rendered PDF. */
+export function cvSourceRev({ profile, master, recipe }) {
+  return createHash("sha256")
+    .update(JSON.stringify({ profile, masterRev: masterRev(master), recipe: normalizeRecipe(recipe, profile) }))
+    .digest("hex")
+    .slice(0, 16);
+}
 
 /** Extension hint only — `registerCv` / `updateCv` own the managed disk basename. */
 function fileNameFor(_profile, _label) {
@@ -39,7 +48,7 @@ export async function buildCv({ profile, master, recipe }, deps = {}) {
   }
   const { render = renderCvPdf, ...rest } = deps;
   const { pdf, report } = await render(doc, { maxPages: r.maxPages }, rest);
-  return { pdf, report, recipe: r, masterRev: masterRev(master) };
+  return { pdf, report, recipe: r, masterRev: masterRev(master), sourceRev: cvSourceRev({ profile, master, recipe: r }) };
 }
 
 /**
@@ -48,6 +57,9 @@ export async function buildCv({ profile, master, recipe }, deps = {}) {
  * @param {{ profile: Record<string, any>, master: Record<string, any>, recipe?: unknown, label?: string, favourite?: boolean, makeDefault?: boolean, replaceId?: string }} input
  */
 export async function saveGeneratedCv(input, deps = {}) {
+  if (input.expectedSourceRev && input.expectedSourceRev !== cvSourceRev(input)) {
+    throw new CvError("The master CV or profile changed since this preview. Review the refreshed PDF and save again.", 409);
+  }
   const built = await buildCv(input, deps);
   const label = String(input.label ?? "").trim().slice(0, 80) || "Generated CV";
   const origin = { type: STUDIO_ORIGIN, recipe: built.recipe, masterRev: built.masterRev, report: built.report };

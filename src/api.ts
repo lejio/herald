@@ -1120,12 +1120,12 @@ export const api = {
   importCvMaster: (cvId?: string) =>
     json<MasterImport>("/api/cv/master/import", { method: "POST", body: JSON.stringify({ cvId }) }),
   previewCv: (recipe: CvRecipe, master?: MasterCv, signal?: AbortSignal) =>
-    json<{ pdfBase64: string; report: FitReport; recipe: CvRecipe }>("/api/cv/preview", {
+    json<{ pdfBase64: string; report: FitReport; recipe: CvRecipe; sourceRev: string }>("/api/cv/preview", {
       method: "POST",
       body: JSON.stringify({ recipe, master }),
       signal,
     }),
-  saveStudioCv: (body: { recipe: CvRecipe; label: string; favourite?: boolean; makeDefault?: boolean; replaceId?: string }) =>
+  saveStudioCv: (body: { recipe: CvRecipe; label: string; favourite?: boolean; makeDefault?: boolean; replaceId?: string; expectedSourceRev?: string }) =>
     json<{ cv: CvInfo; cvs: CvInfo[]; report: FitReport }>("/api/cv/save", {
       method: "POST",
       body: JSON.stringify(body),
