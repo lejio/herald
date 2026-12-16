@@ -3,6 +3,7 @@ import {
   Eye,
   FilePlus2,
   FileText,
+  FolderOpen,
   Hammer,
   Heart,
   Loader2,
@@ -38,6 +39,7 @@ import {
   formatSize,
 } from "@/lib/files";
 import { cn } from "@/lib/utils";
+import { revealPath } from "@/lib/native";
 
 export function useCvs() {
   const [cvs, setCvs] = useState<CvInfo[] | null>(null);
@@ -230,6 +232,16 @@ export function CvLibrary({
     });
   }
 
+  const showFile = (cv: CvInfo) => run(cv.id, async () => {
+    if (!cv.path || !(await revealPath(cv.path))) throw new Error("Couldn't reveal this CV in Finder.");
+  });
+
+  useEffect(() => {
+    if (preview && cvs?.some((cv) => cv.id === preview.cv.id && cv.updatedAt !== preview.cv.updatedAt)) {
+      setPreview(null);
+    }
+  }, [cvs, preview]);
+
   async function onReplace(file: File | undefined) {
     const id = replaceTarget.current;
     if (!file || !id) return;
@@ -328,6 +340,11 @@ export function CvLibrary({
             {busyId === cv.id && !stale ? <Loader2 className="animate-spin" /> : <Eye />}
             Preview
           </Button>
+          {cv.path ? (
+            <Button size="sm" variant="ghost" onClick={() => void showFile(cv)} disabled={busyId === cv.id} title={cv.path}>
+              <FolderOpen /> Show file
+            </Button>
+          ) : null}
           {studio ? (
             <Button size="sm" variant="ghost" onClick={() => onEditInStudio(cv)}>
               <Wrench />
@@ -460,6 +477,7 @@ export function CvLibrary({
         <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>{preview?.cv.label}</DialogTitle>
+            <DialogDescription>Saved PDF used for applications.</DialogDescription>
           </DialogHeader>
           {preview?.cv.mime === "application/pdf" ? (
             <div className="max-h-[min(75vh,60rem)] overflow-auto rounded-lg border border-border bg-muted/40">
