@@ -1,4 +1,5 @@
 import { getDb } from "./db.mjs";
+import { readMasterSync } from "./cv-master.mjs";
 
 export const USER_PROFILE_KEY = "user_profile";
 export const ONBOARDING_META_KEY = "onboarding_completed";
@@ -285,7 +286,17 @@ function metaDelete(db, key) {
 
 export function getProfile() {
   const raw = settingGet(getDb(), USER_PROFILE_KEY);
-  return normalizeProfile(raw);
+  const profile = normalizeProfile(raw);
+  const master = readMasterSync();
+  if (!master) return profile; // Legacy facts remain available until the master is saved.
+  const current = master.experience.find((job) => job.current);
+  profile.headline = master.headline;
+  profile.bio = master.summary;
+  profile.background.currentTitle = current?.role || "";
+  profile.background.currentCompany = current?.company || "";
+  profile.background.education = master.education.map(({ school, degree, field, graduation, gpa }) => ({ school, degree, field, graduation, gpa }));
+  profile.background.skills = [...new Set(master.skills.flatMap((group) => group.items))];
+  return profile;
 }
 
 /**
@@ -298,8 +309,15 @@ export function setProfile(input) {
     mergeProfile(getProfile(), input && typeof input === "object" ? input : {}),
   );
   validateProfile(next);
+  // Career fields remain in the response for existing autofill clients, but
+  // once a master exists they must never be persisted as a competing copy.
+  if (readMasterSync()) {
+    delete next.headline;
+    delete next.bio;
+    for (const key of ["currentTitle", "currentCompany", "education", "skills"]) delete next.background[key];
+  }
   settingSet(db, USER_PROFILE_KEY, next);
-  return next;
+  return getProfile();
 }
 
 export function isOnboardingCompleted() {

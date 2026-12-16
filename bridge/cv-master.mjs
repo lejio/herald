@@ -12,6 +12,7 @@
  * Stored at `<data>/data/cv-master.json`.
  */
 
+import { readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -227,6 +228,16 @@ export function seedMasterFromProfile(profile) {
     seed.skills.push({ id: "profile-skills", category: "Skills", items: bg.skills.map((s) => str(s, 60)).filter(Boolean) });
   }
   return normalizeMaster(seed);
+}
+
+/** Synchronous projection for existing synchronous profile/autofill consumers. */
+export function readMasterSync() {
+  try {
+    return normalizeMaster(JSON.parse(readFileSync(masterPath(), "utf8")));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /** @returns {Promise<{ master: ReturnType<typeof normalizeMaster>, exists: boolean }>} */

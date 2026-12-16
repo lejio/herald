@@ -200,3 +200,43 @@ describe("profile + onboarding db APIs", () => {
     assert.ok(!("user_profile" in listed));
   });
 });
+
+describe("master CV is the source for application career facts", () => {
+  let env;
+  before(async () => {
+    env = await withTempDataRoot();
+    const { ensureDataLayout } = await import("../paths.mjs");
+    await ensureDataLayout();
+  });
+  after(async () => { await env.cleanup(); });
+
+  it("preserves legacy facts until a master is saved, then ignores stale profile copies", async () => {
+    const { getProfile, setProfile } = await import("../profile.mjs");
+    const { emptyMaster, writeMaster, seedMasterFromProfile } = await import("../cv-master.mjs");
+    setProfile({ firstName: "Ada", headline: "Old headline", bio: "Old summary", background: { currentTitle: "Old role", skills: ["Old skill"], education: [{ school: "Old school" }], yearsExperience: "5", desiredSalary: "120000" } });
+    const seed = seedMasterFromProfile(getProfile());
+    assert.equal(seed.headline, "Old headline");
+    assert.equal(seed.education[0].school, "Old school");
+    await writeMaster({ ...emptyMaster(), headline: "Engineer", summary: "Builds tools", experience: [{ role: "Staff engineer", company: "Acme", current: true }], skills: [{ category: "Languages", items: ["Rust", "SQL"] }], education: [{ school: "New school", degree: "BS" }] });
+    const p = getProfile();
+    assert.equal(p.headline, "Engineer");
+    assert.equal(p.bio, "Builds tools");
+    assert.equal(p.background.currentTitle, "Staff engineer");
+    assert.equal(p.background.currentCompany, "Acme");
+    assert.deepEqual(p.background.skills, ["Rust", "SQL"]);
+    assert.equal(p.background.education[0].school, "New school");
+    // A whole-profile save from an already open Details page cannot revert the master.
+    const saved = setProfile({ headline: "Stale", email: "ada@example.test", background: { skills: ["Stale"] } });
+    assert.equal(saved.headline, "Engineer");
+    assert.deepEqual(saved.background.skills, ["Rust", "SQL"]);
+    assert.equal(saved.email, "ada@example.test");
+    assert.equal(saved.background.yearsExperience, "5");
+    assert.equal(saved.background.desiredSalary, "120000");
+    // Intentional removal must not resurrect legacy education or skills.
+    await writeMaster(emptyMaster());
+    assert.deepEqual(getProfile().background.education, []);
+    assert.deepEqual(getProfile().background.skills, []);
+    assert.equal(getProfile().background.currentTitle, "");
+    assert.equal(getProfile().bio, "");
+  });
+});

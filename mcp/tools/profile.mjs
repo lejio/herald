@@ -18,7 +18,7 @@ export function registerProfileTools(server) {
     "update_profile",
     {
       title: "Update profile",
-      description: "Replace/update the saved profile. Pass the full or partial profile object.",
+      description: "Replace/update identity, contact and application answers. Pass the full or partial profile object. Once a Master CV is saved, headline, bio, currentTitle, currentCompany, education and skills are read from it; edit those in Profile → Master CV.",
       inputSchema: {
         profile: z.record(z.string(), z.unknown()),
       },
