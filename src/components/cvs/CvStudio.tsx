@@ -413,7 +413,8 @@ export function CvStudio({
 
         <div className="surface space-y-3 p-4">
           <TextField label="Name this CV" value={label} onChange={setLabel} placeholder="Backend roles" />
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+          <fieldset className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            {replaceId ? <legend className="mb-1 text-xs text-muted-foreground">When saving as new</legend> : null}
             <label className="flex items-center gap-2">
               <Checkbox checked={favourite || makeDefault} disabled={makeDefault} onCheckedChange={(c) => setFavourite(c === true)} aria-label="Add to favourites" />
               Add to favourites
@@ -422,7 +423,7 @@ export function CvStudio({
               <Checkbox checked={makeDefault} onCheckedChange={(c) => setMakeDefault(c === true)} aria-label="Make it my default CV" />
               Make it my default
             </label>
-          </div>
+          </fieldset>
           <div className="flex flex-wrap items-center gap-2">
             {replaceId ? (
               <>
