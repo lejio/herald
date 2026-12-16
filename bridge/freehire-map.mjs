@@ -130,78 +130,28 @@ export function freehireJobToOffer(job) {
  * @param {unknown} remote
  */
 export function freehireProfileToHerald(remote) {
-  const src =
-    remote && typeof remote === "object" && !Array.isArray(remote)
-      ? /** @type {Record<string, any>} */ (remote)
-      : {};
-  const nested =
-    src.profile && typeof src.profile === "object" ? src.profile : src;
-
-  /** @type {Record<string, any>} */
-  const out = {};
-  const first =
-    nested.first_name || nested.firstName || nested.given_name || "";
-  const last =
-    nested.last_name || nested.lastName || nested.family_name || "";
-  const name = nested.name || nested.full_name || "";
-  if (first || last) {
-    out.firstName = String(first || "").trim();
-    out.lastName = String(last || "").trim();
-  } else if (name) {
-    out.name = String(name).trim();
-  }
-  if (nested.email) out.email = String(nested.email).trim();
-  if (nested.phone) out.phone = String(nested.phone).trim();
-  if (nested.headline) out.headline = String(nested.headline).trim();
-  if (nested.location) out.location = String(nested.location).trim();
-  if (nested.linkedin || nested.linkedin_url) {
-    out.linkedin = String(nested.linkedin || nested.linkedin_url).trim();
-  }
-  if (nested.github || nested.github_url) {
-    out.github = String(nested.github || nested.github_url).trim();
-  }
-  if (nested.website || nested.site) {
-    out.website = String(nested.website || nested.site).trim();
-  }
-  if (nested.bio || nested.summary) {
-    out.bio = String(nested.bio || nested.summary).trim();
-  }
-  if (nested.timezone) out.timezone = String(nested.timezone).trim();
-
-  const skills = nested.skills || nested.skill_tags || nested.background?.skills;
-  if (Array.isArray(skills) && skills.length) {
-    out.background = {
-      skills: skills
-        .map((s) => (typeof s === "string" ? s : s?.name || s?.slug || ""))
-        .map((s) => String(s).trim())
-        .filter(Boolean),
-    };
-  }
-
-  return normalizeProfile(out);
+  const prefs = remote?.profile ?? remote;
+  const about = remote?.about;
+  const patch = {};
+  if (Array.isArray(prefs?.skills)) patch.background = { skills: prefs.skills };
+  if (typeof about?.headline === "string") patch.headline = about.headline;
+  if (typeof about?.summary === "string") patch.bio = about.summary;
+  return patch;
 }
 
-/**
- * Build a freehire import-ish payload from Herald profile.
- * Best-effort: import endpoint may accept a subset.
- * @param {Record<string, any>} heraldProfile
- */
+/** Only fields accepted by the Freehire profile import endpoint. */
 export function heraldProfileToFreehireImport(heraldProfile) {
   const p = normalizeProfile(heraldProfile);
   return {
-    first_name: p.firstName || "",
-    last_name: p.lastName || "",
-    email: p.email || "",
-    phone: p.phone || "",
-    headline: p.headline || "",
-    location: p.location || "",
-    linkedin: p.linkedin || "",
-    github: p.github || "",
-    website: p.website || "",
-    bio: p.bio || "",
-    timezone: p.timezone || "",
-    skills: Array.isArray(p.background?.skills) ? p.background.skills : [],
+    profile: { skills: p.background.skills },
+    about: { headline: p.headline, summary: p.bio },
   };
+}
+
+function cvDate(value) {
+  if (typeof value === "string") return value;
+  if (!value?.year) return "";
+  return value.month ? `${value.year}-${String(value.month).padStart(2, "0")}` : String(value.year);
 }
 
 /**
@@ -213,14 +163,19 @@ export function freehireCvToMaster(remoteCv) {
     remoteCv && typeof remoteCv === "object" && !Array.isArray(remoteCv)
       ? /** @type {Record<string, any>} */ (remoteCv)
       : {};
-  const body = src.content && typeof src.content === "object" ? src.content : src;
+  const body = src.document ?? src.content;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new Error("Freehire returned a CV without a document.");
+  }
 
   const experience = Array.isArray(body.experience || body.employments)
     ? (body.experience || body.employments).map((e) => ({
         company: e.company || e.employer || "",
         role: e.role || e.title || "",
-        start: e.start || e.start_date || "",
-        end: e.end || e.end_date || "",
+        start: cvDate(e.start ?? e.start_date),
+        end: cvDate(e.end ?? e.end_date),
+        location: e.location,
+        current: e.current,
         bullets: Array.isArray(e.bullets || e.highlights)
           ? (e.bullets || e.highlights).map((b) =>
               typeof b === "string" ? { text: b } : { text: b?.text || "" },
@@ -234,7 +189,7 @@ export function freehireCvToMaster(remoteCv) {
         school: e.school || e.institution || "",
         degree: e.degree || "",
         field: e.field || e.field_of_study || "",
-        graduation: e.graduation || e.end || e.end_date || "",
+        graduation: cvDate(e.graduation ?? e.end ?? e.end_date),
       }))
     : [];
 
@@ -246,7 +201,7 @@ export function freehireCvToMaster(remoteCv) {
     } else {
       skills = skillsRaw.map((s) => {
         if (s?.items) {
-          return { category: s.category || s.name || "Skills", items: s.items };
+          return { category: s.group || s.category || s.name || "Skills", items: s.items };
         }
         return {
           category: "Skills",
@@ -262,36 +217,11 @@ export function freehireCvToMaster(remoteCv) {
     experience,
     education,
     skills,
-    projects: Array.isArray(body.projects) ? body.projects : [],
+    projects: (body.projects || []).map((p) => ({ ...p, url: p.link || p.url })),
+    certifications: (body.certifications || []).map((c) => ({
+      title: c.name || c.title,
+      org: c.issuer || c.org,
+      year: cvDate(c.year),
+    })),
   });
-}
-
-/**
- * Build a freehire CV PATCH body from Herald master (best-effort).
- * @param {Record<string, any>} master
- */
-export function masterToFreehireCvPatch(master) {
-  const m = normalizeMaster(master);
-  return {
-    content: {
-      headline: m.headline,
-      summary: m.summary,
-      experience: (m.experience || []).map((e) => ({
-        company: e.company,
-        title: e.role,
-        role: e.role,
-        start: e.start,
-        end: e.end,
-        bullets: (e.bullets || []).map((b) => b.text),
-      })),
-      education: (m.education || []).map((e) => ({
-        school: e.school,
-        degree: e.degree,
-        field: e.field,
-        graduation: e.graduation,
-      })),
-      skills: (m.skills || []).flatMap((g) => g.items || []),
-      projects: m.projects || [],
-    },
-  };
 }

@@ -1476,23 +1476,32 @@ export function insertSyncConflict(conflict) {
   const info = db
     .prepare(
       `INSERT INTO sync_conflicts
-        (provider, entity_type, local_id, remote_id, field, local_value_json, remote_value_json,
+        (id, provider, entity_type, local_id, remote_id, field, local_value_json, remote_value_json,
          local_updated_at, remote_updated_at, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+       VALUES (
+         (SELECT id FROM sync_conflicts WHERE provider = :provider AND entity_type = :type
+            AND local_id IS :localId AND remote_id IS :remoteId AND field = :field AND status = 'open'
+            ORDER BY id DESC LIMIT 1),
+         :provider, :type, :localId, :remoteId, :field, :localValue, :remoteValue,
+         :localAt, :remoteAt, 'open', :now)
+       ON CONFLICT(id) DO UPDATE SET local_value_json = excluded.local_value_json,
+         remote_value_json = excluded.remote_value_json, local_updated_at = excluded.local_updated_at,
+         remote_updated_at = excluded.remote_updated_at
+       RETURNING id`,
     )
-    .run(
-      conflict.provider,
-      conflict.entityType,
-      conflict.localId != null ? String(conflict.localId) : null,
-      conflict.remoteId != null ? String(conflict.remoteId) : null,
-      conflict.field || "",
-      JSON.stringify(conflict.localValue ?? null),
-      JSON.stringify(conflict.remoteValue ?? null),
-      conflict.localUpdatedAt || null,
-      conflict.remoteUpdatedAt || null,
-      nowIso(),
-    );
-  return getSyncConflict(info.lastInsertRowid);
+    .get({
+      provider: conflict.provider,
+      type: conflict.entityType,
+      localId: conflict.localId != null ? String(conflict.localId) : null,
+      remoteId: conflict.remoteId != null ? String(conflict.remoteId) : null,
+      field: conflict.field || "",
+      localValue: JSON.stringify(conflict.localValue ?? null),
+      remoteValue: JSON.stringify(conflict.remoteValue ?? null),
+      localAt: conflict.localUpdatedAt || null,
+      remoteAt: conflict.remoteUpdatedAt || null,
+      now: nowIso(),
+    });
+  return getSyncConflict(info.id);
 }
 
 /**

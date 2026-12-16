@@ -21,7 +21,7 @@
   <img src="https://img.shields.io/badge/UI-Tauri%20%2B%20React-24C8DB?logo=tauri&logoColor=white" alt="Tauri + React" />
 </p>
 
-Built on [Career Ops](https://github.com/career-ops-hq/career-ops). [freehire.me](https://freehire.me) integration planned. Mac-only for now — still a work in progress.
+Built on [Career Ops](https://github.com/career-ops-hq/career-ops). Discover can search the [freehire.me catalogue](https://freehire.me). Configure account sync under **Settings → freehire**. Mac-only for now — still a work in progress.
 
 ## Features
 

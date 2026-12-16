@@ -27,12 +27,12 @@ const CAP_LABELS: { key: keyof FreehireSettings["capabilities"]; label: string; 
   {
     key: "pullProfile",
     label: "Pull profile",
-    hint: "Overwrite matching Herald profile fields from freehire",
+    hint: "Import skills, headline, and summary from Freehire",
   },
   {
     key: "pushProfile",
     label: "Push profile",
-    hint: "Send Herald profile via freehire import (API-key limits apply)",
+    hint: "Send skills, headline, and summary to Freehire",
   },
   {
     key: "pullCv",
@@ -42,7 +42,7 @@ const CAP_LABELS: { key: keyof FreehireSettings["capabilities"]; label: string; 
   {
     key: "pushCv",
     label: "Push CV",
-    hint: "PATCH freehire CV from Herald master (create still needs freehire UI)",
+    hint: "Whole-CV push is unavailable. Freehire accepts individual CV edits linked to evidence.",
   },
 ];
 
@@ -57,14 +57,14 @@ export function FreehireSettings() {
   const reload = useCallback(async () => {
     const [s, c] = await Promise.all([
       api.freehireSettings(),
-      api.freehireConflicts().catch(() => ({ conflicts: [] as FreehireConflict[] })),
+      api.freehireConflicts(),
     ]);
     setSettings(s);
     setConflicts(c.conflicts || []);
   }, []);
 
   useEffect(() => {
-    reload().catch(() => {});
+    reload().catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }, [reload]);
 
   async function save(e: FormEvent) {
@@ -167,6 +167,7 @@ export function FreehireSettings() {
   }
 
   if (!settings) {
+    if (error) return <p className="text-sm text-destructive" role="alert">{error}</p>;
     return <p className="text-sm text-muted-foreground">Loading…</p>;
   }
 
@@ -247,6 +248,7 @@ export function FreehireSettings() {
             </div>
             <Switch
               id={`fh-cap-${cap.key}`}
+              disabled={cap.key === "pushCv"}
               checked={Boolean(caps[cap.key])}
               onCheckedChange={(v) =>
                 setSettings({
@@ -439,7 +441,7 @@ export function FreehireSettings() {
                     disabled={busy}
                     onClick={() => resolveConflict(c.id, "local")}
                   >
-                    Use Herald
+                    {c.entityType === "cv" ? "Keep Herald copy" : "Use Herald"}
                   </Button>
                   <Button
                     size="sm"

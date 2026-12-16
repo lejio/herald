@@ -1,7 +1,8 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { getFreehireApiKey } from "./freehire-settings.mjs";
 
 export const FREEHIRE_BASE_URL = "https://freehire.me/api/v1";
-export const FREEHIRE_USER_AGENT = "herald/freehire/0.1.0 (+https://github.com/local/herald)";
+export const FREEHIRE_USER_AGENT = "herald/freehire/0.1.0 (+https://github.com/pranavsenthil5/herald)";
 
 export class FreehireApiError extends Error {
   /**
@@ -91,44 +92,25 @@ export async function freehireRequest(opts) {
         30_000,
         Math.max(500, (Number.isFinite(retryAfter) ? retryAfter : 1) * 1000),
       );
-      await sleep(waitMs, signal);
+      await delay(waitMs, undefined, { signal });
       continue;
     }
 
     if (!res.ok) {
-      const msg =
-        (parsed && typeof parsed === "object" && parsed.error
-          ? String(parsed.error)
-          : null) ||
-        `freehire ${res.status}`;
+      const msg = parsed?.detail || parsed?.error || parsed?.title || `freehire ${res.status}`;
       throw new FreehireApiError(msg, { status: res.status, body: parsed });
     }
 
+    if (!parsed || typeof parsed !== "object" || !("data" in parsed)) {
+      throw new FreehireApiError("Freehire returned an unexpected response.", { status: 502 });
+    }
     return {
-      data: parsed && typeof parsed === "object" ? parsed.data : parsed,
+      data: parsed.data,
       meta: parsed && typeof parsed === "object" ? parsed.meta : undefined,
       status: res.status,
       headers: res.headers,
     };
   }
-}
-
-function sleep(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-      return;
-    }
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(t);
-        reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-      },
-      { once: true },
-    );
-  });
 }
 
 /** @param {{ apiKey?: string, fetchImpl?: typeof fetch, signal?: AbortSignal }} [opts] */
@@ -261,6 +243,7 @@ export async function freehireGetProfile(opts = {}) {
 export async function freehireExportProfile(opts = {}) {
   return freehireRequest({
     path: "/me/profile/export",
+    query: { sections: "profile,about" },
     apiKey: opts.apiKey ?? getFreehireApiKey(),
     fetchImpl: opts.fetchImpl,
     signal: opts.signal,
@@ -276,16 +259,6 @@ export async function freehireImportProfile(payload, opts = {}) {
     path: "/me/profile/import",
     method: "POST",
     body: payload,
-    apiKey: opts.apiKey ?? getFreehireApiKey(),
-    fetchImpl: opts.fetchImpl,
-    signal: opts.signal,
-  });
-}
-
-/** @param {{ apiKey?: string, fetchImpl?: typeof fetch, signal?: AbortSignal }} [opts] */
-export async function freehireListCvs(opts = {}) {
-  return freehireRequest({
-    path: "/me/cvs",
     apiKey: opts.apiKey ?? getFreehireApiKey(),
     fetchImpl: opts.fetchImpl,
     signal: opts.signal,
@@ -309,22 +282,6 @@ export async function freehireListCvBases(opts = {}) {
 export async function freehireGetCv(id, opts = {}) {
   return freehireRequest({
     path: `/me/cvs/${encodeURIComponent(id)}`,
-    apiKey: opts.apiKey ?? getFreehireApiKey(),
-    fetchImpl: opts.fetchImpl,
-    signal: opts.signal,
-  });
-}
-
-/**
- * @param {string} id
- * @param {unknown} patch
- * @param {{ apiKey?: string, fetchImpl?: typeof fetch, signal?: AbortSignal }} [opts]
- */
-export async function freehirePatchCv(id, patch, opts = {}) {
-  return freehireRequest({
-    path: `/me/cvs/${encodeURIComponent(id)}`,
-    method: "PATCH",
-    body: patch,
     apiKey: opts.apiKey ?? getFreehireApiKey(),
     fetchImpl: opts.fetchImpl,
     signal: opts.signal,

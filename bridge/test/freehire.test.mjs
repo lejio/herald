@@ -151,18 +151,15 @@ describe("freehire client", () => {
 
 describe("freehire profile map", () => {
   it("round-trips core fields", () => {
-    const herald = freehireProfileToHerald({
-      first_name: "Ada",
-      last_name: "Lovelace",
-      email: "ada@example.com",
-      skills: ["go", "math"],
+    const exported = {
+      about: { headline: "Engineer", summary: "Builds compilers" },
+      profile: { skills: ["go", "math"] },
+    };
+    const herald = freehireProfileToHerald(exported);
+    assert.deepEqual(herald, {
+      headline: "Engineer", bio: "Builds compilers", background: { skills: ["go", "math"] },
     });
-    assert.equal(herald.firstName, "Ada");
-    assert.equal(herald.email, "ada@example.com");
-    assert.ok(herald.background.skills.includes("go"));
-    const imp = heraldProfileToFreehireImport(herald);
-    assert.equal(imp.first_name, "Ada");
-    assert.equal(imp.email, "ada@example.com");
+    assert.deepEqual(heraldProfileToFreehireImport(herald), exported);
   });
 });
 

@@ -9,10 +9,8 @@ import {
   freehireGetProfile,
   freehireExportProfile,
   freehireImportProfile,
-  freehireListCvs,
   freehireListCvBases,
   freehireGetCv,
-  freehirePatchCv,
   FreehireApiError,
 } from "./freehire-client.mjs";
 import {
@@ -22,7 +20,6 @@ import {
   freehireProfileToHerald,
   heraldProfileToFreehireImport,
   freehireCvToMaster,
-  masterToFreehireCvPatch,
   pipelineSyncPayload,
   syncHash,
   HERALD_PRE_APPLY,
@@ -101,8 +98,8 @@ export async function runFreehireSync(opts = {}) {
   if (caps.pullProfile || caps.pushProfile) {
     await syncProfile(caps, summary, clientOpts);
   }
-  if (caps.pullCv || caps.pushCv) {
-    await syncCv(caps, summary, clientOpts);
+  if (caps.pullCv) {
+    await syncCv(summary, clientOpts);
   }
 
   setFreehireLastSync({
@@ -295,10 +292,10 @@ async function pullOnePipelineJob(slug, row, summary, clientOpts) {
   if (remoteChanged || !link) {
     if (local.status !== remote.status) {
       await setJobStatus(local.id, remote.status, {
-        note: remote.note || undefined,
+        note: remote.note,
         silent: true,
       });
-    } else if (remote.note && remote.note !== (local.note || "")) {
+    } else if (remote.note !== (local.note || "")) {
       await setJobNote(local.id, remote.note);
     }
     mergeJobExternalIds(local.id, { freehireSlug: slug });
@@ -325,14 +322,6 @@ async function pushOnePipelineJob(job, slug, remoteRow, summary, clientOpts) {
   const remote = remoteRow ? extractRemotePipeline(remoteRow) : null;
   const remotePayload = remote ? pipelineSyncPayload(remote) : null;
   const remoteHash = remotePayload ? syncHash(remotePayload) : null;
-
-  if (link && localHash === link.last_local_hash) {
-    // Nothing new locally since last sync.
-    if (!remoteHash || remoteHash === link.last_remote_hash) {
-      summary.skipped += 1;
-      return;
-    }
-  }
 
   const localChanged = !link || localHash !== link.last_local_hash;
   const remoteChanged =
@@ -369,43 +358,37 @@ async function pushOnePipelineJob(job, slug, remoteRow, summary, clientOpts) {
     return;
   }
 
-  // Ensure tracked on freehire.
-  if (HERALD_PRE_APPLY.has(job.status)) {
-    await freehireSaveJob(slug, clientOpts);
-    await freehireClearStage(slug, clientOpts).catch(() => {});
-  } else if (job.status === "applied") {
-    await freehireApplyJob(slug, clientOpts);
-  } else {
-    await freehireSaveJob(slug, clientOpts).catch(() => {});
-    await freehireApplyJob(slug, clientOpts).catch(() => {});
-  }
-
-  const stage = heraldStatusToFreehireStage(job.status);
-  if (stage) {
-    await freehireTrackJob(
-      slug,
-      { stage, notes: job.note || "" },
-      clientOpts,
-    );
-  } else if (job.note) {
-    await freehireTrackJob(slug, { notes: job.note }, clientOpts);
-  }
-
+  const pushedHash = await pushPipelineState(job, slug, clientOpts);
   upsertSyncLink({
     provider: FREEHIRE_PROVIDER,
     entityType: "job",
     localId: String(job.id),
     remoteId: slug,
     localHash,
-    remoteHash: localHash,
+    remoteHash: pushedHash,
   });
   summary.pushed += 1;
 }
 
+async function pushPipelineState(job, slug, clientOpts) {
+  const stage = heraldStatusToFreehireStage(job.status);
+  if (HERALD_PRE_APPLY.has(job.status)) {
+    await freehireSaveJob(slug, clientOpts);
+    await freehireClearStage(slug, clientOpts);
+  } else {
+    if (job.status !== "applied") await freehireSaveJob(slug, clientOpts);
+    await freehireApplyJob(slug, clientOpts);
+  }
+  const note = job.note || "";
+  await freehireTrackJob(slug, { stage, notes: note }, clientOpts);
+  // Freehire represents all three pre-application statuses as saved with no stage.
+  return syncHash(pipelineSyncPayload({ status: freehireStageToHeraldStatus(stage), note }));
+}
+
 async function syncProfile(caps, summary, clientOpts) {
   const local = getProfile();
-  const localMapped = freehireProfileToHerald(local);
-  const localHash = syncHash(profileSyncSlice(localMapped));
+  const localMapped = profileSyncSlice(local);
+  const localHash = syncHash(localMapped);
   const link = getSyncLink(FREEHIRE_PROVIDER, "profile", "default");
 
   let remoteRaw = null;
@@ -422,7 +405,7 @@ async function syncProfile(caps, summary, clientOpts) {
   }
 
   const remoteMapped = freehireProfileToHerald(remoteRaw);
-  const remoteHash = syncHash(profileSyncSlice(remoteMapped));
+  const remoteHash = syncHash(remoteMapped);
 
   const localChanged = !link || localHash !== link.last_local_hash;
   const remoteChanged = !link || remoteHash !== link.last_remote_hash;
@@ -434,17 +417,16 @@ async function syncProfile(caps, summary, clientOpts) {
       localId: "default",
       remoteId: "me",
       field: "profile",
-      localValue: profileSyncSlice(localMapped),
-      remoteValue: profileSyncSlice(remoteMapped),
+      localValue: localMapped,
+      remoteValue: remoteMapped,
     });
     summary.conflicts += 1;
     summary.profile = "conflict";
     return;
   }
 
-  if (caps.pullProfile && (remoteChanged || !link) && !(localChanged && link)) {
-    setProfile(profileSyncSlice(remoteMapped));
-    const after = freehireProfileToHerald(getProfile());
+  if (Object.keys(remoteMapped).length && caps.pullProfile && (remoteChanged || !link) && !(localChanged && link)) {
+    const after = setProfile(remoteMapped);
     upsertSyncLink({
       provider: FREEHIRE_PROVIDER,
       entityType: "profile",
@@ -460,10 +442,7 @@ async function syncProfile(caps, summary, clientOpts) {
 
   if (caps.pushProfile && localChanged) {
     try {
-      await freehireImportProfile(
-        heraldProfileToFreehireImport(local),
-        clientOpts,
-      );
+      await pushProfile(local, clientOpts);
       upsertSyncLink({
         provider: FREEHIRE_PROVIDER,
         entityType: "profile",
@@ -488,78 +467,51 @@ async function syncProfile(caps, summary, clientOpts) {
 }
 
 function profileSyncSlice(profile) {
-  return {
-    firstName: profile.firstName || "",
-    lastName: profile.lastName || "",
-    email: profile.email || "",
-    phone: profile.phone || "",
-    headline: profile.headline || "",
-    location: profile.location || "",
-    linkedin: profile.linkedin || "",
-    github: profile.github || "",
-    website: profile.website || "",
-    bio: profile.bio || "",
-    background: {
-      skills: Array.isArray(profile.background?.skills)
-        ? profile.background.skills
-        : [],
-    },
-  };
+  return { headline: profile.headline, bio: profile.bio, background: { skills: profile.background.skills } };
 }
 
-async function syncCv(caps, summary, clientOpts) {
-  const master = await readMaster();
-  const localHash = masterRev(master) || syncHash(master);
+async function pushProfile(profile, clientOpts) {
+  const { data } = await freehireImportProfile(heraldProfileToFreehireImport(profile), clientOpts);
+  if (!["about", "profile"].every((section) => data?.imported?.includes(section))
+      || data.not_in_dictionary?.length) {
+    throw new Error(`Freehire did not import all profile fields: ${JSON.stringify(data?.failed || data?.not_in_dictionary || [])}`);
+  }
+}
+
+async function readBaseCv(preferredId, clientOpts) {
+  const { data: bases } = await freehireListCvBases(clientOpts);
+  if (!Array.isArray(bases)) throw new Error("Freehire returned an invalid base CV list.");
+  if (!bases.length) return null;
+  const base = bases.find((cv) => String(cv.id) === preferredId)
+    ?? bases.find((cv) => cv.is_default)
+    ?? bases[0];
+  if (!base.id) throw new Error("The Freehire base CV has no ID.");
+  const { data } = await freehireGetCv(base.id, clientOpts);
+  const master = freehireCvToMaster(data);
+  return { id: String(base.id), master, rev: String(data.updated_at || syncHash(data.document ?? data.content)) };
+}
+
+async function syncCv(summary, clientOpts) {
+  const { master } = await readMaster();
+  const localHash = masterRev(master);
   const link = getSyncLink(FREEHIRE_PROVIDER, "cv", "master");
 
-  /** @type {any[]} */
-  let cvs = [];
+  let remote;
   try {
-    const listed = await freehireListCvs(clientOpts);
-    cvs = Array.isArray(listed.data) ? listed.data : [];
-    if (!cvs.length) {
-      const bases = await freehireListCvBases(clientOpts);
-      cvs = Array.isArray(bases.data) ? bases.data : [];
-    }
+    remote = await readBaseCv(link?.remote_id, clientOpts);
   } catch (err) {
-    summary.errors.push(`cv list: ${err?.message || err}`);
+    summary.errors.push(`cv import: ${err?.message || err}`);
     summary.cv = "error";
     return;
   }
-
-  if (!cvs.length) {
+  if (!remote) {
     summary.cv = "no_remote_base";
-    summary.errors.push(
-      "No freehire base CV found. Create one in the freehire UI (session), then sync again.",
-    );
+    summary.errors.push("Create a base CV in Freehire before importing it.");
     return;
   }
-
-  const remoteId = String(
-    link?.remote_id || cvs[0].id || cvs[0].cv_id || "",
-  );
-  if (!remoteId) {
-    summary.cv = "no_remote_id";
-    return;
-  }
-
-  let remoteCv;
-  try {
-    remoteCv = (await freehireGetCv(remoteId, clientOpts)).data;
-  } catch (err) {
-    summary.errors.push(`cv get: ${err?.message || err}`);
-    summary.cv = "error";
-    return;
-  }
-
-  const remoteMaster = freehireCvToMaster(remoteCv);
-  const remoteHash =
-    remoteCv?.updated_at ||
-    remoteCv?.rev ||
-    syncHash(remoteMaster);
-
+  const { id: remoteId, master: remoteMaster, rev: remoteHash } = remote;
   const localChanged = !link || localHash !== link.last_local_hash;
-  const remoteChanged = !link || String(remoteHash) !== String(link.last_remote_hash);
+  const remoteChanged = !link || remoteId !== link.remote_id || remoteHash !== link.last_remote_hash;
 
   if (localChanged && remoteChanged && link) {
     insertSyncConflict({
@@ -580,9 +532,8 @@ async function syncCv(caps, summary, clientOpts) {
     return;
   }
 
-  if (caps.pullCv && (remoteChanged || !link) && !(localChanged && link)) {
-    await writeMaster(remoteMaster);
-    const after = await readMaster();
+  if (remoteChanged) {
+    const after = await writeMaster(remoteMaster);
     upsertSyncLink({
       provider: FREEHIRE_PROVIDER,
       entityType: "cv",
@@ -593,28 +544,6 @@ async function syncCv(caps, summary, clientOpts) {
     });
     summary.pulled += 1;
     summary.cv = "pulled";
-    return;
-  }
-
-  if (caps.pushCv && localChanged) {
-    try {
-      await freehirePatchCv(remoteId, masterToFreehireCvPatch(master), clientOpts);
-      upsertSyncLink({
-        provider: FREEHIRE_PROVIDER,
-        entityType: "cv",
-        localId: "master",
-        remoteId,
-        localHash,
-        remoteHash: localHash,
-      });
-      summary.pushed += 1;
-      summary.cv = "pushed";
-    } catch (err) {
-      summary.errors.push(
-        `cv push limited: ${err?.message || err}. Full CV authoring may require the freehire website.`,
-      );
-      summary.cv = "push_failed";
-    }
     return;
   }
 
@@ -667,6 +596,7 @@ async function resolveJobConflict(conflict, choice, clientOpts) {
     throw new FreehireApiError("Conflict payload missing");
   }
 
+  let remoteHash = syncHash(payload);
   if (choice === "remote") {
     if (payload.status) {
       await setJobStatus(jobId, payload.status, {
@@ -679,23 +609,7 @@ async function resolveJobConflict(conflict, choice, clientOpts) {
     // Push local to freehire
     const job = getInboxJobById(jobId);
     if (!job || !slug) throw new FreehireApiError("Local job missing");
-    if (HERALD_PRE_APPLY.has(job.status)) {
-      await freehireSaveJob(slug, clientOpts);
-      await freehireClearStage(slug, clientOpts).catch(() => {});
-    } else {
-      await freehireApplyJob(slug, clientOpts).catch(() =>
-        freehireSaveJob(slug, clientOpts),
-      );
-    }
-    const stage = heraldStatusToFreehireStage(job.status);
-    await freehireTrackJob(
-      slug,
-      {
-        ...(stage ? { stage } : {}),
-        notes: job.note || "",
-      },
-      clientOpts,
-    );
+    remoteHash = await pushPipelineState(job, slug, clientOpts);
   }
 
   const after = getInboxJobById(jobId);
@@ -706,49 +620,46 @@ async function resolveJobConflict(conflict, choice, clientOpts) {
     localId: String(jobId),
     remoteId: slug,
     localHash: hash,
-    remoteHash: hash,
+    remoteHash,
   });
 }
 
 async function resolveProfileConflict(conflict, choice, clientOpts) {
+  const local = getProfile();
+  let remoteHash;
   if (choice === "remote") {
-    setProfile(freehireProfileToHerald(conflict.remoteValue));
+    const { data } = await freehireExportProfile(clientOpts);
+    const patch = freehireProfileToHerald(data);
+    setProfile(patch);
+    remoteHash = syncHash(patch);
   } else {
-    await freehireImportProfile(
-      heraldProfileToFreehireImport(getProfile()),
-      clientOpts,
-    );
+    await pushProfile(local, clientOpts);
+    remoteHash = syncHash(profileSyncSlice(local));
   }
-  const after = freehireProfileToHerald(getProfile());
-  const hash = syncHash(profileSyncSlice(after));
   upsertSyncLink({
     provider: FREEHIRE_PROVIDER,
     entityType: "profile",
     localId: "default",
     remoteId: "me",
-    localHash: hash,
-    remoteHash: hash,
+    localHash: syncHash(profileSyncSlice(getProfile())),
+    remoteHash,
   });
 }
 
 async function resolveCvConflict(conflict, choice, clientOpts) {
-  const remoteId = conflict.remoteId;
-  if (choice === "remote") {
-    const remoteCv = (await freehireGetCv(remoteId, clientOpts)).data;
-    await writeMaster(freehireCvToMaster(remoteCv));
-  } else {
-    const master = await readMaster();
-    await freehirePatchCv(remoteId, masterToFreehireCvPatch(master), clientOpts);
+  const remote = await readBaseCv(conflict.remoteId, clientOpts);
+  if (!remote || remote.id !== conflict.remoteId) {
+    throw new FreehireApiError("This base CV is no longer available. Skip this conflict and sync again.", { status: 409 });
   }
-  const after = await readMaster();
-  const hash = masterRev(after);
+  // Keeping the local copy acknowledges both versions without uploading it.
+  const master = choice === "remote" ? await writeMaster(remote.master) : (await readMaster()).master;
   upsertSyncLink({
     provider: FREEHIRE_PROVIDER,
     entityType: "cv",
     localId: "master",
-    remoteId,
-    localHash: hash,
-    remoteHash: hash,
+    remoteId: remote.id,
+    localHash: masterRev(master),
+    remoteHash: remote.rev,
   });
 }
 

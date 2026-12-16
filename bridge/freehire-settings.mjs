@@ -10,7 +10,7 @@ const DEFAULT_CAPABILITIES = {
   pullProfile: true,
   pushProfile: true,
   pullCv: true,
-  pushCv: true,
+  pushCv: false,
 };
 
 const DEFAULT_SEARCH = {
@@ -40,6 +40,8 @@ function normalizeCapabilities(input) {
   for (const key of Object.keys(DEFAULT_CAPABILITIES)) {
     if (key in src) out[key] = Boolean(src[key]);
   }
+  // Existing installs can have the obsolete whole-CV upload enabled.
+  out.pushCv = false;
   return out;
 }
 
