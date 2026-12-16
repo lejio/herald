@@ -1529,7 +1529,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`Herald bridge on http://${HOST}:${PORT}`);
+  console.log(`Herald bridge on http://${HOST}:${server.address().port}`);
   console.log(`  code: ${codeRoot()}`);
   console.log(`  data: ${dataRoot()}`);
 
