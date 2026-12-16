@@ -135,6 +135,19 @@ With the bridge running, point Cursor at Herald’s MCP server:
 
 Or `npm run mcp`. Tool list and smoke test: [docs/HOW_IT_WORKS.md#mcp](docs/HOW_IT_WORKS.md#mcp).
 
+## Automated tests
+
+Run `npm test` for the bridge and React component suites. To run the Playwright browser suite after installing dependencies, use:
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+Playwright builds the frontend and runs each test with its own bridge, temporary database, and browser context. The tests click through the CV studio and library, inspect downloaded PDF files, connect an MCP client over stdio, and exercise Freehire settings, sync, and discovery against a local provider fixture.
+
+To include the anonymous search against Freehire’s live public catalogue, run `HERALD_E2E_LIVE_FREEHIRE=1 npm run test:e2e`. It saves the returned roles to the test database. Account sync uses fixture credentials. On a failure, Playwright prints the path to a trace you can open with `npx playwright show-trace <trace.zip>`.
+
 ## Smoke test
 
 1. **Sources → Career pages / Job boards** — ~205 companies / 32 boards after import; logos appear. **Preferences** shows your filters.
