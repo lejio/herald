@@ -26,6 +26,7 @@ import {
 } from "@/lib/ui-mcp-bridge";
 import {
   applyRunProgress,
+  applyRunTitle,
   type ApplyRun,
 } from "@/lib/apply-run";
 import { cn } from "@/lib/utils";
@@ -99,6 +100,7 @@ export function ApplyMode({
   const [nextId, setNextId] = useState<number | null>(null);
   const progress = applyRunProgress(applyRun, jobId);
   const inFocusedRun = progress != null && progress.index >= 0;
+  const runTitle = applyRunTitle(applyRun);
 
   useEffect(() => {
     let cancelled = false;
@@ -199,6 +201,7 @@ export function ApplyMode({
       onApplyNext={onApplyNext}
       confirmingRef={confirmingRef}
       runProgress={inFocusedRun ? progress : null}
+      runTitle={runTitle}
       onRunComplete={onRunComplete}
     />
   );
@@ -212,6 +215,7 @@ function Workspace({
   onApplyNext,
   confirmingRef,
   runProgress,
+  runTitle,
   onRunComplete,
 }: {
   job: InboxJob;
@@ -221,6 +225,7 @@ function Workspace({
   onApplyNext?: (jobId: number) => void;
   confirmingRef: React.MutableRefObject<boolean>;
   runProgress: ReturnType<typeof applyRunProgress>;
+  runTitle: string;
   onRunComplete?: () => void;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -509,7 +514,7 @@ function Workspace({
         {runProgress ? (
           <div
             className="hidden items-center gap-2 sm:flex"
-            aria-label={`Focused Apply ${runProgress.current} of ${runProgress.total}`}
+            aria-label={`${runTitle} ${runProgress.current} of ${runProgress.total}`}
           >
             <span className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-accent-foreground tabular-nums">
               {runProgress.current} / {runProgress.total}
@@ -652,6 +657,7 @@ function Workspace({
                         current: runProgress.current,
                         total: runProgress.total,
                         isLast: runProgress.isLast,
+                        title: runTitle,
                       }
                     : null
                 }

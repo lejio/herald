@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyRunProgress,
+  applyRunTitle,
   createApplyRun,
 } from "./apply-run";
 
@@ -9,6 +10,13 @@ describe("createApplyRun", () => {
     const run = createApplyRun([3, 1, 3, 2]);
     expect(run.jobIds).toEqual([3, 1, 2]);
     expect(run.startedAt).toBeTruthy();
+    expect(run.kind).toBe("focused");
+  });
+
+  it("stores Apply selected as the run kind", () => {
+    const run = createApplyRun([4, 5], "selected");
+    expect(run.kind).toBe("selected");
+    expect(applyRunTitle(run)).toBe("Apply selected");
   });
 
   it("rejects an empty queue", () => {

@@ -140,7 +140,7 @@ describe("JobDetailPanel", () => {
     expect(screen.getByRole("button", { name: /^skip/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^evaluate/i })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^accept/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^apply$/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /^apply/i })).toBeTruthy();
   });
 
   it("shows Filtered and Evaluate AI on leftover evaluate status, not Accept", () => {

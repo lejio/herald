@@ -115,7 +115,7 @@ export const TOURS: TourDef[] = [
   {
     id: "pipeline",
     title: "Pipeline tour",
-    description: "Triage jobs and start applications.",
+    description: "Auto-filter jobs and start applications.",
     steps: [
       {
         element: '[data-tour="pipeline-tabs"]',

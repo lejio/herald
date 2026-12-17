@@ -22,7 +22,7 @@ const FILTERS: { id: string; label: string; kinds?: ActivityKind[] }[] = [
   {
     id: "pipeline",
     label: "Pipeline",
-    kinds: ["triage_run", "evaluate_run"],
+    kinds: ["triage_run", "auto_filter_run", "evaluate_run"],
   },
   {
     id: "jobs",
@@ -38,7 +38,8 @@ const KIND_LABELS: Record<ActivityKind, string> = {
   job_status: "Status",
   job_removed: "Removed",
   scan_completed: "Scan",
-  triage_run: "Triage",
+  triage_run: "Auto-filter",
+  auto_filter_run: "Auto-filter",
   evaluate_run: "Evaluate",
   bulk_status: "Bulk",
 };
@@ -50,6 +51,7 @@ const KIND_STYLES: Record<ActivityKind, string> = {
   job_removed: "text-destructive",
   scan_completed: "text-emerald-500",
   triage_run: "text-violet-500",
+  auto_filter_run: "text-violet-500",
   evaluate_run: "text-indigo-500",
   bulk_status: "text-foreground/80",
 };
@@ -182,7 +184,7 @@ export function ActivityPage({ refreshSignal }: { refreshSignal?: number }) {
     <>
       <PageHeader
         title="Activity"
-        description="What happened and when — verifications, triage, evaluations, status changes, and scans"
+        description="What happened and when — verifications, auto-filter, evaluations, status changes, and scans"
         actions={
           <>
             <Input

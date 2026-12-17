@@ -57,7 +57,7 @@ const TAILOR_COVER_STATUSES: JobStatus[] = [
   "ready",
   "applied",
 ];
-const APPLY_STATUSES: JobStatus[] = ["ready"];
+const APPLY_STATUSES: JobStatus[] = ["inbox", "evaluate", "ready"];
 
 export function nextStatusesForJob(status?: JobStatus | null): JobStatus[] {
   const current = status ?? "inbox";

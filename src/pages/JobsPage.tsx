@@ -6,7 +6,7 @@ import {
   runCoverStream,
   runEvaluateStream,
   runTailoredCvStream,
-  runTriageStream,
+  runAutoFilterStream,
   type CompanySummary,
   type InboxJob,
   type JobCounts,
@@ -58,6 +58,7 @@ import { groupJobsByCompany } from "@/lib/pipeline-groups";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import type { ShortcutDef } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import type { ApplyRunKind } from "@/lib/apply-run";
 
 /** Debounce before fetching a JD while the user is scrolling through jobs. */
 const DETAIL_FETCH_DEBOUNCE_MS = 150;
@@ -109,8 +110,8 @@ export function JobsPage({
   onGoSources?: () => void;
   /** Open the focused apply view for a job. */
   onApply?: (jobId: number) => void;
-  /** Start a Focused Apply run over Filtered (ready) jobs (ordered ids). */
-  onFocusedApply?: (jobIds: number[]) => void;
+  /** Start a sequential apply run (Focused Apply or Apply selected). */
+  onFocusedApply?: (jobIds: number[], kind?: ApplyRunKind) => void;
 }) {
   const [jobs, setJobs] = useState<InboxJob[]>([]);
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
@@ -134,6 +135,7 @@ export function JobsPage({
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [verifying, setVerifying] = useState(false);
   const [verifySummary, setVerifySummary] = useState<string | null>(null);
+  const [autoFilterSummary, setAutoFilterSummary] = useState<string | null>(null);
   const [verdicts, setVerdicts] = useState<Record<string, VerifyVerdict>>({});
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -712,7 +714,7 @@ export function JobsPage({
     }
   }
 
-  async function triageSelected() {
+  async function autoFilterSelected() {
     const urls =
       checked.size > 0
         ? filtered.filter((j) => checked.has(j.url)).map((j) => j.url)
@@ -720,41 +722,47 @@ export function JobsPage({
     const estimatedTotal = urls?.length ?? filtered.length;
     setBusy(true);
     setEvalLog("");
+    setAutoFilterSummary(null);
     setBulkProgress({
-      label: "Triage",
+      label: "Auto-filter",
       done: 0,
       total: estimatedTotal,
     });
     setWorkerHint(
-      estimatedTotal > 0 ? `Triaging 0/${estimatedTotal}` : "Triaging inbox…",
+      estimatedTotal > 0
+        ? `Auto-filtering 0/${estimatedTotal}`
+        : "Auto-filtering inbox…",
     );
     setError(null);
     try {
       let done = 0;
-      await runTriageStream({ urls, apply: true }, (ev) => {
+      let runTotal = estimatedTotal;
+      let autoFilterResults: Array<{ suggest?: string }> = [];
+      let movedReady = 0;
+      let movedSkip = 0;
+      let left = 0;
+      await runAutoFilterStream({ urls, apply: true }, (ev) => {
         if (ev.type === "log") {
           setEvalLog((prev) => `${prev}${ev.line}\n`);
-          const start = /^Triaging (\d+)/.exec(ev.line);
+          const start = /^Auto-filtering (\d+)/.exec(ev.line);
           if (start) {
             const total = Number(start[1]);
-            setBulkProgress({ label: "Triage", done: 0, total });
-            setWorkerHint(`Triaging 0/${total}`);
+            runTotal = total;
+            setBulkProgress({ label: "Auto-filter", done: 0, total });
+            setWorkerHint(`Auto-filtering 0/${total}`);
             return;
           }
-          if (
-            / → (evaluate|skip|leave)/.test(ev.line) ||
-            /\(dry-run\)/.test(ev.line)
-          ) {
+          if (/ → (ready|skip|leave)/.test(ev.line)) {
             done += 1;
             const current = ev.line.split(":")[0]?.trim();
             setBulkProgress((prev) => {
-              const total = prev?.total || estimatedTotal || done;
+              const total = prev?.total || runTotal || done;
               return prev
                 ? { ...prev, done, current }
-                : { label: "Triage", done, total, current };
+                : { label: "Auto-filter", done, total, current };
             });
             setWorkerHint(
-              `Triaging ${done}/${estimatedTotal || done}${
+              `Auto-filtering ${done}/${runTotal || done}${
                 current ? ` · ${current}` : ""
               }`,
             );
@@ -763,23 +771,38 @@ export function JobsPage({
         if (ev.type === "error") setError(ev.message);
         if (ev.type === "done" && "result" in ev) {
           const result = ev.result as {
-            movedEvaluate?: number;
+            movedReady?: number;
             movedSkip?: number;
             left?: number;
-            results?: unknown[];
+            results?: Array<{ suggest?: string }>;
           };
-          const total = result.results?.length ?? estimatedTotal;
+          autoFilterResults = Array.isArray(result.results) ? result.results : [];
+          movedReady = result.movedReady ?? 0;
+          movedSkip = result.movedSkip ?? 0;
+          left = result.left ?? 0;
+          const total = autoFilterResults.length || estimatedTotal;
           setBulkProgress({
-            label: "Triage",
+            label: "Auto-filter",
             done: total,
             total,
           });
-          setEvalLog(
-            (prev) =>
-              `${prev}\nSkipped: ${result.movedSkip ?? 0}, left in inbox: ${result.left ?? 0}\n`,
-          );
         }
       });
+      if (autoFilterResults.length === 0) {
+        setAutoFilterSummary("Auto-filter ran with no evaluated inbox jobs.");
+      } else {
+        const parts = [
+          movedSkip ? `skipped ${movedSkip}` : null,
+          movedReady ? `moved ${movedReady} to Filtered` : null,
+          left ? `left ${left} in inbox` : null,
+        ].filter(Boolean);
+        setAutoFilterSummary(
+          `Auto-filtered ${autoFilterResults.length}${
+            parts.length ? `: ${parts.join(", ")}` : ""
+          }.`,
+        );
+      }
+      setChecked(new Set());
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -841,6 +864,17 @@ export function JobsPage({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  function startApplySelected() {
+    const list = filtered
+      .filter((j) => checked.has(j.url) && j.id != null)
+      .map((j) => j.id!);
+    if (list.length === 0) {
+      setError("Select at least one Inbox job to apply.");
+      return;
+    }
+    onFocusedApply?.(list, "selected");
   }
 
   function moveSelection(delta: number) {
@@ -943,13 +977,13 @@ export function JobsPage({
         }),
       },
       {
-        id: "jobs-triage",
-        label: "Triage inbox",
+        id: "jobs-auto-filter",
+        label: "Auto-filter inbox",
         group: "Jobs",
         keys: [{ key: "t" }],
         when: () => status === "inbox",
         run: () => {
-          void triageSelected();
+          void autoFilterSelected();
         },
       },
       {
@@ -1091,7 +1125,9 @@ export function JobsPage({
     if (isReady) {
       return "Select jobs for Focused Apply, or leave empty to apply to all";
     }
-    if (isInbox) return "Select jobs for Triage / Verify, or leave empty for all";
+    if (isInbox) {
+      return "Select jobs for Auto-filter / Verify / Apply selected, or leave empty for all";
+    }
     if (isApplied) return "Select jobs to move to Interview or Skip";
     if (isInterview) return "Select jobs to Accept, Reject, or Skip";
     if (isTerminal) return "Select jobs to move back to Inbox";
@@ -1163,7 +1199,7 @@ export function JobsPage({
       <PageHeader
         eyebrow="Pipeline"
         title="Your jobs"
-        description="Triage with j / k, open details with Enter, press a to apply."
+        description="Auto-filter with j / k, open details with Enter, press a to apply."
         meta={
           <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
             {filtered.length}
@@ -1180,10 +1216,12 @@ export function JobsPage({
                   size="sm"
                   variant="default"
                   disabled={busy || filtered.length === 0}
-                  onClick={() => void triageSelected()}
-                  title="Cheap triage: FAIL jobs go to Skip; PASS stays in Inbox with a score (T)"
+                  onClick={() => void autoFilterSelected()}
+                  title="Skip evaluated scores below 3 and move scores above 3.9 to Filtered (T)"
                 >
-                  {checkedCount > 0 ? `Triage (${checkedCount})` : "Triage"}
+                  {checkedCount > 0
+                    ? `Auto-filter (${checkedCount})`
+                    : "Auto-filter"}
                 </Button>
                 <Button
                   type="button"
@@ -1211,6 +1249,18 @@ export function JobsPage({
                     <ShieldCheck />
                   )}
                   {verifying ? "Verifying…" : verifyLabel}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || checkedCount === 0 || !onFocusedApply}
+                  onClick={() => startApplySelected()}
+                  title="Apply through the selected Inbox jobs in sequence"
+                >
+                  {checkedCount > 0
+                    ? `Apply selected (${checkedCount})`
+                    : "Apply selected"}
                 </Button>
               </>
             ) : null}
@@ -1369,6 +1419,22 @@ export function JobsPage({
         </div>
       ) : null}
       <ErrorBanner message={error} />
+      {autoFilterSummary ? (
+        <div
+          role="status"
+          className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs"
+        >
+          <span>{autoFilterSummary}</span>
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={() => setAutoFilterSummary(null)}
+            aria-label="Dismiss auto-filter summary"
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
       {verifySummary ? (
         <div
           role="status"

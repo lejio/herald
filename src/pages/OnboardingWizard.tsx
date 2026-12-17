@@ -320,7 +320,7 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
             <ul className="mt-8 grid gap-3 sm:grid-cols-3">
               {[
                 { icon: Compass, t: "Discover", d: "Scans pull jobs that match you." },
-                { icon: Briefcase, t: "Pipeline", d: "Triage with the keyboard." },
+                { icon: Briefcase, t: "Pipeline", d: "Auto-filter with the keyboard." },
                 { icon: FileText, t: "Apply", d: "Focused mode fills forms for you." },
               ].map(({ icon: Icon, t, d }) => (
                 <li key={t} className="surface p-4">

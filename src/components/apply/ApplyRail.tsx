@@ -56,8 +56,13 @@ export type ApplyRailProps = {
   onSkip?: () => void;
   onNext?: () => void;
   onExit: () => void;
-  /** When set, Mark as applied advances to the next job in the Focused Apply run. */
-  focusedRun?: { current: number; total: number; isLast: boolean } | null;
+  /** When set, Mark as applied advances to the next job in the sequential run. */
+  focusedRun?: {
+    current: number;
+    total: number;
+    isLast: boolean;
+    title?: string;
+  } | null;
 };
 
 export function ApplyRail(props: ApplyRailProps) {
@@ -328,6 +333,7 @@ function SuccessCard({
 }: ApplyRailProps) {
   const result = state.session?.submitResult;
   const inRun = Boolean(focusedRun);
+  const runTitle = focusedRun?.title ?? "Focused Apply";
   const markLabel = inRun
     ? focusedRun!.isLast
       ? "Mark as applied · finish run"
@@ -352,7 +358,7 @@ function SuccessCard({
         </p>
         {inRun ? (
           <p className="mt-2 text-xs text-muted-foreground">
-            Focused Apply {focusedRun!.current} of {focusedRun!.total}
+            {runTitle} {focusedRun!.current} of {focusedRun!.total}
             {focusedRun!.isLast ? " · last in this run" : ""}
           </p>
         ) : null}
@@ -374,7 +380,7 @@ function SuccessCard({
           </Button>
         ) : null}
         <Button variant="ghost" onClick={onExit}>
-          {inRun ? "End Focused Apply" : "Back to pipeline"}
+          {inRun ? `End ${runTitle}` : "Back to pipeline"}
         </Button>
       </div>
     </div>

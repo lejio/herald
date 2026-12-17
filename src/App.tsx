@@ -42,10 +42,12 @@ import { startUiMcpBridge } from "@/lib/ui-mcp-bridge";
 import { isTauriApp } from "@/lib/native-apply";
 import {
   clearApplyRun,
+  applyRunKind,
   createApplyRun,
   loadApplyRun,
   saveApplyRun,
   type ApplyRun,
+  type ApplyRunKind,
 } from "@/lib/apply-run";
 
 function initialContentRoute(): AppRoute {
@@ -225,14 +227,17 @@ function AppInner() {
   }, []);
 
   const beginFocusedApply = useCallback(
-    (jobIds: number[]) => {
+    (jobIds: number[], kind: ApplyRunKind = "focused") => {
       try {
-        const run = createApplyRun(jobIds);
+        const run = createApplyRun(jobIds, kind);
         saveApplyRun(run);
         setApplyRun(run);
         go({ section: "apply", jobId: String(run.jobIds[0]) });
       } catch {
-        go({ section: "pipeline", status: "ready" });
+        go({
+          section: "pipeline",
+          status: kind === "selected" ? "inbox" : "ready",
+        });
       }
     },
     [go],
@@ -550,7 +555,13 @@ function AppInner() {
                   endApplyRun();
                   go(
                     applyRun
-                      ? { section: "pipeline", status: "ready" }
+                      ? {
+                          section: "pipeline",
+                          status:
+                            applyRunKind(applyRun) === "selected"
+                              ? "inbox"
+                              : "ready",
+                        }
                       : NAV_TARGETS.pipeline,
                   );
                 }}

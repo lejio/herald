@@ -76,7 +76,7 @@ Only portals with `enabled !== false` are scanned.
 
 ### 3. Inbox / Pipeline
 
-Jobs go to SQLite as inbox rows. Triage from **Pipeline** (skip, evaluate, apply, move stages).
+Jobs go to SQLite as inbox rows. Auto-filter from **Pipeline** skips evaluated jobs below 3 and moves scores above 3.9 to Filtered. Jobs with no score stay in Inbox.
 
 ### 4. Evaluate
 

@@ -406,6 +406,18 @@ describe("ApplyMode", () => {
     expect(onExit).not.toHaveBeenCalled();
   });
 
+  it("labels an Inbox selection run as Apply selected", async () => {
+    renderMode({
+      applyRun: {
+        jobIds: [7, 8],
+        startedAt: "2026-01-01T00:00:00.000Z",
+        kind: "selected",
+      },
+    });
+    await waitForAssistReady();
+    expect(screen.getByLabelText(/apply selected 1 of 2/i)).toBeTruthy();
+  });
+
   it("collapses the assist rail", async () => {
     const user = userEvent.setup();
     renderMode();

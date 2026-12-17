@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   verifyInbox: vi.fn(),
   getJobEvaluation: vi.fn(async () => ({ evaluation: null })),
   runBulkStatusStream: vi.fn(async () => undefined),
+  runAutoFilterStream: vi.fn(async () => undefined),
 }));
 
 vi.mock("../api", () => ({
@@ -23,7 +24,7 @@ vi.mock("../api", () => ({
   runEvaluateStream: vi.fn(),
   runTailoredCvStream: vi.fn(),
   runCoverStream: vi.fn(),
-  runTriageStream: vi.fn(),
+  runAutoFilterStream: mocks.runAutoFilterStream,
   runBulkStatusStream: mocks.runBulkStatusStream,
 }));
 
@@ -297,5 +298,115 @@ describe("JobsPage Focused Apply", () => {
       expect(onFocusedApply).toHaveBeenCalledWith([10, 11]),
     );
     expect(mocks.jobs).toHaveBeenCalledWith("ready");
+  });
+
+  it("keeps Apply selected disabled on Inbox until jobs are checked", async () => {
+    mocks.jobs.mockResolvedValue({
+      jobs: JOBS,
+      counts: { ...COUNTS, inbox: 2, ready: 2 },
+    });
+    renderPage({ status: "inbox", onFocusedApply: vi.fn() });
+    const button = await screen.findByRole("button", { name: /^apply selected$/i });
+    expect(button).toBeDisabled();
+  });
+
+  it("starts Apply selected with checked Inbox ids", async () => {
+    const user = userEvent.setup();
+    const onFocusedApply = vi.fn();
+    mocks.jobs.mockResolvedValue({
+      jobs: JOBS,
+      counts: { ...COUNTS, inbox: 2, ready: 2 },
+    });
+    renderPage({ status: "inbox", onFocusedApply });
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Designer" }),
+    );
+    const button = screen.getByRole("button", { name: /apply selected \(1\)/i });
+    expect(button).toBeEnabled();
+    await user.click(button);
+
+    await waitFor(() =>
+      expect(onFocusedApply).toHaveBeenCalledWith([2], "selected"),
+    );
+  });
+});
+
+describe("JobsPage auto-filter", () => {
+  const autoFilterJobs = [
+    job(1, "Acme", "Backend Engineer"),
+    job(2, "Beta", "Marketing Intern"),
+    job(3, "Gamma", "Product Manager"),
+    job(4, "Delta", "Platform Engineer"),
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    if (!("CSS" in globalThis)) {
+      Object.assign(globalThis, { CSS: { escape: (s: string) => s } });
+    } else if (!(globalThis.CSS as { escape?: unknown }).escape) {
+      (globalThis.CSS as unknown as { escape: (s: string) => string }).escape = (
+        s,
+      ) => s;
+    }
+    Element.prototype.scrollIntoView = vi.fn();
+    mocks.jobs.mockResolvedValue({
+      jobs: autoFilterJobs,
+      counts: { ...COUNTS, inbox: 4 },
+    });
+    mocks.runAutoFilterStream.mockImplementation(async (_body, onEvent) => {
+      onEvent({
+        type: "done",
+        result: {
+          movedSkip: 2,
+          movedReady: 1,
+          left: 1,
+          results: [
+            { suggest: "leave" },
+            { suggest: "skip" },
+            { suggest: "skip" },
+            { suggest: "ready" },
+          ],
+        },
+      });
+    });
+  });
+
+  it("applies skip and filtered moves without a confirmation dialog", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Auto-filter" }));
+
+    expect(mocks.runAutoFilterStream).toHaveBeenCalledWith(
+      { urls: undefined, apply: true },
+      expect.any(Function),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      await screen.findByText(
+        "Auto-filtered 4: skipped 2, moved 1 to Filtered, left 1 in inbox.",
+      ),
+    ).toBeInTheDocument();
+    expect(mocks.runBulkStatusStream).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.jobs.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("reports when no evaluated inbox jobs were in scope", async () => {
+    mocks.runAutoFilterStream.mockImplementation(async (_body, onEvent) => {
+      onEvent({
+        type: "done",
+        result: { movedSkip: 0, movedReady: 0, left: 0, results: [] },
+      });
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Auto-filter" }));
+
+    expect(
+      await screen.findByText("Auto-filter ran with no evaluated inbox jobs."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

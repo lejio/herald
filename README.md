@@ -28,7 +28,7 @@ Built on [Career Ops](https://github.com/career-ops-hq/career-ops). Discover can
 | | |
 |---|---|
 | **Discover** | Scan career pages and boards for matching roles |
-| **Pipeline** | Triage inbox jobs and move them through stages |
+| **Pipeline** | Auto-filter inbox jobs and move them through stages |
 | **Apply** | Guided apply with an embedded browser on desktop |
 | **CVs** | Master CV, Studio and favourite application documents |
 | **Profile** | Contact information and answers for application forms |
@@ -167,7 +167,7 @@ Before a push, Git runs `npm run test:full` from the current checkout. It runs t
 
 ## Scope (v1)
 
-**Included:** portal CRUD + import, scan filters, portals scan flags (dry-run, verify, since, posted-after/before, throttle, blacklist, rediscover-404), reverse ATS (`scan-ats-full`) with since / depth / shuffle / VC seeds / Obscura CDP liveness, schedules, live log, inbox triage, logos, guided Apply (embedded desktop browser, human-confirmed submit, CV library).
+**Included:** portal CRUD + import, scan filters, portals scan flags (dry-run, verify, since, posted-after/before, throttle, blacklist, rediscover-404), reverse ATS (`scan-ats-full`) with since / depth / shuffle / VC seeds / Obscura CDP liveness, schedules, live log, inbox auto-filter, logos, guided Apply (embedded desktop browser, human-confirmed submit, CV library).
 
 **Not included:** unattended auto-apply, Compass, AI explore, ATS source picker, history-seeds / resume for reverse ATS.
 
