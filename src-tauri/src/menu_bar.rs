@@ -31,9 +31,16 @@ struct MenuStatus {
     scans_paused: bool,
 }
 
+/// Focused Apply hosts a child webview in `main`. Tauri then stops treating
+/// that window as a `WebviewWindow`, so `get_webview_window("main")` returns
+/// `None` even though the window and its `main` webview are still registered.
+fn main_window(app: &AppHandle) -> Option<tauri::Window> {
+    app.get_window("main")
+}
+
 pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
     app.set_activation_policy(ActivationPolicy::Regular)?;
-    let window = match app.get_webview_window("main") {
+    let window = match main_window(app) {
         Some(window) => window,
         None => {
             let config = app
@@ -43,7 +50,15 @@ pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
                 .iter()
                 .find(|w| w.label == "main")
                 .ok_or(tauri::Error::WindowNotFound)?;
-            WebviewWindowBuilder::from_config(app, config)?.build()?
+            match WebviewWindowBuilder::from_config(app, config)?.build() {
+                Ok(_) => {}
+                Err(err) => {
+                    if main_window(app).is_none() {
+                        return Err(err);
+                    }
+                }
+            }
+            main_window(app).ok_or(tauri::Error::WindowNotFound)?
         }
     };
     window.show()?;
@@ -52,7 +67,7 @@ pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn quit_desktop(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = main_window(app) {
         window.destroy()?;
     }
     app.set_activation_policy(ActivationPolicy::Accessory)
