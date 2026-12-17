@@ -1,6 +1,13 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { InboxJob, VerifyVerdict } from "@/api";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { ScoreBadge } from "@/components/company/primitives";
 import { MonthHeatStrip } from "@/components/pipeline/MonthHeatStrip";
@@ -8,6 +15,8 @@ import { trackingUsage } from "@/lib/company";
 import type { PipelineCompanyGroup } from "@/lib/pipeline-groups";
 import type { JobsSortKey, JobsSortState } from "@/lib/jobs-sort";
 import { cn } from "@/lib/utils";
+
+export type JobsSelectScope = "all" | "evaluated" | "unevaluated";
 
 function jobKey(job: InboxJob): string {
   return String(job.id ?? job.url);
@@ -157,6 +166,9 @@ export function GroupedJobsList({
   checked,
   onToggleChecked,
   onToggleAll,
+  onSelectScope,
+  evaluatedCount = 0,
+  unevaluatedCount = 0,
   allChecked,
   selectHint,
   showRowChecks,
@@ -179,6 +191,10 @@ export function GroupedJobsList({
   checked: Set<string>;
   onToggleChecked: (url: string, on: boolean) => void;
   onToggleAll: (on: boolean) => void;
+  /** Inbox-only bulk selection scopes beyond selecting every shown job. */
+  onSelectScope?: (scope: JobsSelectScope) => void;
+  evaluatedCount?: number;
+  unevaluatedCount?: number;
   allChecked: boolean;
   selectHint: string;
   showRowChecks: boolean;
@@ -203,7 +219,67 @@ export function GroupedJobsList({
               onCheckedChange={(v) => onToggleAll(v === true)}
               aria-label="Select all jobs"
             />
+            {isInbox && onSelectScope ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                    aria-label="More selection options"
+                  >
+                    <ChevronDown className="size-3.5" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-auto min-w-44">
+                  <DropdownMenuItem onSelect={() => onSelectScope("all")}>
+                    Select all
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={evaluatedCount === 0}
+                    onSelect={() => onSelectScope("evaluated")}
+                  >
+                    Select evaluated
+                    {evaluatedCount > 0 ? ` (${evaluatedCount})` : ""}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={unevaluatedCount === 0}
+                    onSelect={() => onSelectScope("unevaluated")}
+                  >
+                    Select unevaluated
+                    {unevaluatedCount > 0 ? ` (${unevaluatedCount})` : ""}
+                  </DropdownMenuItem>
+                  {checked.size > 0 ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => onToggleAll(false)}>
+                        Clear selection
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
             <span className="min-w-0 flex-1 truncate">{selectHint}</span>
+            {isInbox && onSelectScope && allChecked ? (
+              <>
+                <button
+                  type="button"
+                  className="shrink-0 text-[11px] text-primary hover:underline disabled:pointer-events-none disabled:opacity-50"
+                  disabled={evaluatedCount === 0}
+                  onClick={() => onSelectScope("evaluated")}
+                >
+                  Select evaluated
+                </button>
+                <button
+                  type="button"
+                  className="shrink-0 text-[11px] text-primary hover:underline disabled:pointer-events-none disabled:opacity-50"
+                  disabled={unevaluatedCount === 0}
+                  onClick={() => onSelectScope("unevaluated")}
+                >
+                  Select unevaluated
+                </button>
+              </>
+            ) : null}
           </>
         ) : (
           <span className="min-w-0 flex-1" />

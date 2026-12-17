@@ -88,6 +88,15 @@ describe("JobsPage verify", () => {
       ) => s;
     }
     Element.prototype.scrollIntoView = vi.fn();
+    if (!Element.prototype.hasPointerCapture) {
+      Element.prototype.hasPointerCapture = () => false;
+    }
+    if (!Element.prototype.setPointerCapture) {
+      Element.prototype.setPointerCapture = () => {};
+    }
+    if (!Element.prototype.releasePointerCapture) {
+      Element.prototype.releasePointerCapture = () => {};
+    }
     mocks.jobs.mockResolvedValue({ jobs: JOBS, counts: COUNTS });
     mocks.verifyInbox.mockResolvedValue(verifyResult());
   });
@@ -134,11 +143,73 @@ describe("JobsPage verify", () => {
     expect(
       screen.getByRole("button", { name: "Verify (2)" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Select unevaluated" }),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("checkbox", { name: "Select all jobs" }));
     expect(
       screen.getByRole("button", { name: /verify all/i }),
     ).toBeInTheDocument();
+  });
+
+  it("selects only evaluated or unevaluated inbox jobs", async () => {
+    const user = userEvent.setup();
+    mocks.jobs.mockResolvedValue({
+      jobs: [
+        { ...JOBS[0], score: 4.2 },
+        JOBS[1],
+        { ...job(3, "Gamma", "Writer"), score: 2.1 },
+      ],
+      counts: { ...COUNTS, inbox: 3 },
+    });
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all jobs" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Select evaluated" }));
+    expect(
+      screen.getByRole("button", { name: "Verify (2)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Backend Engineer" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Writer" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Designer" }),
+    ).not.toBeChecked();
+
+    await user.click(
+      screen.getByRole("button", { name: "More selection options" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Select unevaluated (1)" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Verify (1)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Designer" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Backend Engineer" }),
+    ).not.toBeChecked();
+  });
+
+  it("hides inbox selection scopes on other pipeline tabs", async () => {
+    mocks.jobs.mockResolvedValue({
+      jobs: [{ ...JOBS[0], status: "applied", score: 4 }],
+      counts: COUNTS,
+    });
+    renderPage({ status: "applied" });
+
+    await screen.findAllByText("Backend Engineer");
+    expect(
+      screen.queryByRole("button", { name: "More selection options" }),
+    ).toBeNull();
   });
 
   it("scopes verification to search results when nothing is checked", async () => {

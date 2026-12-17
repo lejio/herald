@@ -26,7 +26,10 @@ import {
   JobDetailPanel,
   nextStatusesForJob,
 } from "@/components/JobDetailPanel";
-import { GroupedJobsList } from "@/components/pipeline/GroupedJobsList";
+import {
+  GroupedJobsList,
+  type JobsSelectScope,
+} from "@/components/pipeline/GroupedJobsList";
 import { PageHeader } from "@/components/PageHeader";
 import { Segmented } from "@/components/ui/segmented";
 import { EmptyState } from "@/components/form-kit";
@@ -82,6 +85,10 @@ function readStoredDetailWidth(): number {
 
 function jobKey(job: InboxJob): string {
   return String(job.id ?? job.url);
+}
+
+function isJobEvaluated(job: InboxJob): boolean {
+  return typeof job.score === "number" && Number.isFinite(job.score);
 }
 
 export function JobsPage({
@@ -1120,6 +1127,8 @@ export function JobsPage({
   const focusedApplyCount =
     checkedCount > 0 ? checkedCount : filtered.length;
   const allChecked = filtered.length > 0 && checkedCount === filtered.length;
+  const evaluatedCount = filtered.filter(isJobEvaluated).length;
+  const unevaluatedCount = filtered.length - evaluatedCount;
   const selectHint = (() => {
     if (checkedCount > 0) return `${checkedCount} selected`;
     if (isReady) {
@@ -1158,6 +1167,16 @@ export function JobsPage({
 
   function toggleAll(on: boolean) {
     setChecked(on ? new Set(filteredUrls) : new Set());
+  }
+
+  function selectScope(scope: JobsSelectScope) {
+    const jobs =
+      scope === "all"
+        ? filtered
+        : scope === "evaluated"
+          ? filtered.filter(isJobEvaluated)
+          : filtered.filter((job) => !isJobEvaluated(job));
+    setChecked(new Set(jobs.map((job) => job.url)));
   }
 
   function summarize(res: VerifyInboxResult): string {
@@ -1534,6 +1553,9 @@ export function JobsPage({
               checked={checked}
               onToggleChecked={toggleChecked}
               onToggleAll={toggleAll}
+              onSelectScope={isInbox ? selectScope : undefined}
+              evaluatedCount={evaluatedCount}
+              unevaluatedCount={unevaluatedCount}
               allChecked={allChecked}
               selectHint={selectHint}
               showRowChecks={showRowChecks}
