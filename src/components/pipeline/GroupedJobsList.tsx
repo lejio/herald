@@ -22,6 +22,19 @@ function jobKey(job: InboxJob): string {
   return String(job.id ?? job.url);
 }
 
+function selectionState(
+  urls: string[],
+  checked: Set<string>,
+): boolean | "indeterminate" {
+  let selected = 0;
+  for (const url of urls) {
+    if (checked.has(url)) selected += 1;
+  }
+  if (selected === 0) return false;
+  if (selected === urls.length) return true;
+  return "indeterminate";
+}
+
 function scoreRangeLabel(group: PipelineCompanyGroup): string {
   if (group.maxScore === null) return "Not scored";
   if (group.minScore === group.maxScore) {
@@ -166,6 +179,7 @@ export function GroupedJobsList({
   checked,
   onToggleChecked,
   onToggleAll,
+  onToggleGroup,
   onSelectScope,
   evaluatedCount = 0,
   unevaluatedCount = 0,
@@ -191,6 +205,7 @@ export function GroupedJobsList({
   checked: Set<string>;
   onToggleChecked: (url: string, on: boolean) => void;
   onToggleAll: (on: boolean) => void;
+  onToggleGroup: (urls: string[], on: boolean) => void;
   /** Inbox-only bulk selection scopes beyond selecting every shown job. */
   onSelectScope?: (scope: JobsSelectScope) => void;
   evaluatedCount?: number;
@@ -209,14 +224,17 @@ export function GroupedJobsList({
   onOpenCompany?: (name: string) => void;
   onInboxDrilldown?: (slug: string) => void;
 }) {
+  const visibleUrls = groups.flatMap((group) => group.jobs.map((job) => job.url));
+  const allState = selectionState(visibleUrls, checked);
+
   return (
     <div className="flex min-h-0 flex-col">
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-card px-2.5 py-1.5 text-[11px] text-muted-foreground">
         {showRowChecks ? (
           <>
             <Checkbox
-              checked={allChecked}
-              onCheckedChange={(v) => onToggleAll(v === true)}
+              checked={allState}
+              onCheckedChange={() => onToggleAll(allState !== true)}
               aria-label="Select all jobs"
             />
             {isInbox && onSelectScope ? (
@@ -367,11 +385,24 @@ export function GroupedJobsList({
           </thead>
           {groups.map((group) => {
             const closed = collapsed.has(group.key);
+            const groupUrls = group.jobs.map((job) => job.url);
+            const groupState = selectionState(groupUrls, checked);
             return (
               <tbody key={group.key}>
                 <tr className="border-t border-border bg-muted/30">
+                  {showRowChecks ? (
+                    <td className="px-1.5 py-2 align-middle">
+                      <Checkbox
+                        checked={groupState}
+                        onCheckedChange={() =>
+                          onToggleGroup(groupUrls, groupState !== true)
+                        }
+                        aria-label={`Select all ${group.name} jobs`}
+                      />
+                    </td>
+                  ) : null}
                   <th
-                    colSpan={showRowChecks ? 7 : 6}
+                    colSpan={6}
                     scope="rowgroup"
                     className="px-2.5 py-2 font-medium"
                   >

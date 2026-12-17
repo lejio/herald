@@ -1169,6 +1169,17 @@ export function JobsPage({
     setChecked(on ? new Set(filteredUrls) : new Set());
   }
 
+  function toggleGroup(urls: string[], on: boolean) {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      for (const url of urls) {
+        if (on) next.add(url);
+        else next.delete(url);
+      }
+      return next;
+    });
+  }
+
   function selectScope(scope: JobsSelectScope) {
     const jobs =
       scope === "all"
@@ -1553,6 +1564,7 @@ export function JobsPage({
               checked={checked}
               onToggleChecked={toggleChecked}
               onToggleAll={toggleAll}
+              onToggleGroup={toggleGroup}
               onSelectScope={isInbox ? selectScope : undefined}
               evaluatedCount={evaluatedCount}
               unevaluatedCount={unevaluatedCount}

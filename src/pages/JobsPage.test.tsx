@@ -153,6 +153,68 @@ describe("JobsPage verify", () => {
     ).toBeInTheDocument();
   });
 
+  it("selects and deselects every job in a company group", async () => {
+    const user = userEvent.setup();
+    mocks.jobs.mockResolvedValue({
+      jobs: [
+        job(1, "Acme", "Backend Engineer"),
+        job(2, "Acme", "Frontend Engineer"),
+        job(3, "Beta", "Designer"),
+      ],
+      counts: { ...COUNTS, inbox: 3 },
+    });
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all Acme jobs" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Verify (2)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Backend Engineer" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Frontend Engineer" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Designer" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select all jobs" }),
+    ).toHaveAttribute("aria-checked", "mixed");
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select Backend Engineer" }),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Select all Acme jobs" }),
+    ).toHaveAttribute("aria-checked", "mixed");
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select all Acme jobs" }),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Select Backend Engineer" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Frontend Engineer" }),
+    ).toBeChecked();
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select all Acme jobs" }),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Select Backend Engineer" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Frontend Engineer" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("button", { name: /verify all/i }),
+    ).toBeInTheDocument();
+  });
+
   it("selects only evaluated or unevaluated inbox jobs", async () => {
     const user = userEvent.setup();
     mocks.jobs.mockResolvedValue({
