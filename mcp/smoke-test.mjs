@@ -11,7 +11,7 @@ import { bridgeFetch, bridgeBase } from "./client.mjs";
 const live = process.argv.includes("--live");
 
 const server = new McpServer(
-  { name: "herald", version: "0.1.0" },
+  { name: "herald", version: "0.1.1" },
   { capabilities: { tools: {}, resources: {} } },
 );
 registerAllTools(server);

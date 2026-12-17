@@ -287,7 +287,7 @@ const server = http.createServer(async (req, res) => {
       send(res, 200, {
         ok: true,
         product: "Herald",
-        version: "0.1.0",
+        version: "0.1.1",
         ...layout,
         codeRoot: codeRoot(),
         dataRoot: dataRoot(),

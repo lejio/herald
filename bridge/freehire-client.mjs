@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { getFreehireApiKey } from "./freehire-settings.mjs";
 
 export const FREEHIRE_BASE_URL = "https://freehire.me/api/v1";
-export const FREEHIRE_USER_AGENT = "herald/freehire/0.1.0 (+https://github.com/pranavsenthil5/herald)";
+export const FREEHIRE_USER_AGENT = "herald/freehire/0.1.1 (+https://github.com/pranavsenthil5/herald)";
 
 export class FreehireApiError extends Error {
   /**

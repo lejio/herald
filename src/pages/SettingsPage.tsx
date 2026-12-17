@@ -90,7 +90,7 @@ function General() {
           db: h.db || h.database?.path,
           codeRoot: h.codeRoot,
           product: h.product || "Herald",
-          version: h.version || "0.1.0",
+          version: h.version || "0.1.1",
         });
         if (h.environment?.checks) setChecks(h.environment.checks);
       }
@@ -102,7 +102,7 @@ function General() {
     api.developerSettings().then((s) => setDeveloperMode(s.enabled)).catch(() => {});
   }, []);
   const rows: [string, string | undefined][] = [
-    ["About", info ? `${info.product || "Herald"} ${info.version || "0.1.0"}` : undefined],
+    ["About", info ? `${info.product || "Herald"} ${info.version || "0.1.1"}` : undefined],
     ["Herald data", info?.dataRoot],
     ["Database", info?.db],
     ["Scanner code", info?.codeRoot],
