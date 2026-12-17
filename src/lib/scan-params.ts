@@ -8,11 +8,31 @@ export const SCAN_TYPE_OPTIONS = [
   { id: "freehire", label: "freehire.me catalogue" },
 ] as const;
 
+export const FREEHIRE_SORT_OPTIONS = [
+  { id: "", label: "Default (relevance / newest)" },
+  { id: "posted_at", label: "Posted date" },
+  { id: "created_at", label: "Catalogue date" },
+  { id: "view_count", label: "View count" },
+  { id: "salary_min", label: "Minimum salary" },
+  { id: "salary_max", label: "Maximum salary" },
+] as const;
+
+export const FREEHIRE_ORDER_OPTIONS = [
+  { id: "desc", label: "Descending" },
+  { id: "asc", label: "Ascending" },
+] as const;
+
+export const FREEHIRE_Q_FIELDS_OPTIONS = [
+  { id: "", label: "Title, company, description, location" },
+  { id: "title", label: "Title only" },
+] as const;
+
 export const SINCE_MAX_DAYS = 90;
 export const DEPTH_MIN = 10;
 export const DEPTH_MAX = 500;
 export const DEFAULT_SINCE_DAYS = 14;
 export const DEFAULT_SCAN_DEPTH = 150;
+export const FREEHIRE_OFFSET_MAX = 9900;
 
 export type ScanParamsState = {
   scanType: string;
@@ -23,10 +43,53 @@ export type ScanParamsState = {
   seedYc: boolean;
   seedA16z: boolean;
   freehireQ: string;
+  freehireQFields: string;
+  freehireCategory: string;
+  freehireSkills: string;
   freehireCountries: string;
+  freehireRegions: string;
+  freehireCities: string;
   freehireWorkMode: string;
   freehireSeniority: string;
+  freehireEmploymentType: string;
+  freehireSort: string;
+  freehireOrder: string;
+  freehireOffset: number;
+  freehireHideSeen: boolean;
+  freehireSalaryMin: string;
+  freehireSalaryMax: string;
+  freehireSalaryCurrency: string;
 };
+
+function asText(value: unknown): string {
+  return value == null ? "" : String(value).trim();
+}
+
+function asFlag(value: unknown): boolean {
+  return value === true || value === "true" || value === 1 || value === "1";
+}
+
+function asSalary(value: unknown): string {
+  const n =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : NaN;
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return String(Math.floor(n));
+}
+
+function asOffset(value: unknown): number {
+  const n =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : 0;
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(FREEHIRE_OFFSET_MAX, Math.max(0, Math.floor(n)));
+}
 
 export function defaultScanParams(scanType = "portals"): ScanParamsState {
   return {
@@ -38,9 +101,22 @@ export function defaultScanParams(scanType = "portals"): ScanParamsState {
     seedYc: false,
     seedA16z: false,
     freehireQ: "",
+    freehireQFields: "",
+    freehireCategory: "",
+    freehireSkills: "",
     freehireCountries: "",
+    freehireRegions: "",
+    freehireCities: "",
     freehireWorkMode: "",
     freehireSeniority: "",
+    freehireEmploymentType: "",
+    freehireSort: "",
+    freehireOrder: "desc",
+    freehireOffset: 0,
+    freehireHideSeen: false,
+    freehireSalaryMin: "",
+    freehireSalaryMax: "",
+    freehireSalaryCurrency: "USD",
   };
 }
 
@@ -68,9 +144,29 @@ export function buildScanRequest(state: ScanParamsState): ScanRequest {
     ...(isFreehire
       ? {
           q: state.freehireQ || undefined,
+          q_fields: state.freehireQFields || undefined,
+          category: state.freehireCategory || undefined,
+          skills: state.freehireSkills || undefined,
           countries: state.freehireCountries || undefined,
+          regions: state.freehireRegions || undefined,
+          cities: state.freehireCities || undefined,
           work_mode: state.freehireWorkMode || undefined,
           seniority: state.freehireSeniority || undefined,
+          employment_type: state.freehireEmploymentType || undefined,
+          sort: state.freehireSort || undefined,
+          order: state.freehireSort ? state.freehireOrder || "desc" : undefined,
+          offset: state.freehireOffset > 0 ? state.freehireOffset : undefined,
+          hide_seen: state.freehireHideSeen || undefined,
+          salary_min: state.freehireSalaryMin
+            ? Number(state.freehireSalaryMin)
+            : undefined,
+          salary_max: state.freehireSalaryMax
+            ? Number(state.freehireSalaryMax)
+            : undefined,
+          salary_currency:
+            state.freehireSalaryMin || state.freehireSalaryMax
+              ? state.freehireSalaryCurrency || "USD"
+              : undefined,
           posted_within_days: state.sinceDays,
         }
       : {}),
@@ -83,6 +179,13 @@ export function scanOptionsFromState(
 ): Record<string, unknown> {
   const request = buildScanRequest(state);
   const { scanType: _scanType, dryRun: _dryRun, ...options } = request;
+  if (state.scanType === "freehire") {
+    // Keep explicit blanks so a saved schedule does not fall back to Settings defaults.
+    options.q = state.freehireQ;
+    options.countries = state.freehireCountries;
+    options.work_mode = state.freehireWorkMode;
+    options.seniority = state.freehireSeniority;
+  }
   return options;
 }
 
@@ -108,6 +211,8 @@ export function scanParamsFromOptions(
   const seeds = Array.isArray(opts.seeds)
     ? opts.seeds.map((s) => String(s).toLowerCase())
     : [];
+  const sort = asText(opts.sort);
+  const order = asText(opts.order).toLowerCase();
 
   return {
     scanType: scanType || "portals",
@@ -121,15 +226,23 @@ export function scanParamsFromOptions(
     shuffle: opts.shuffle !== false,
     seedYc: seeds.includes("yc"),
     seedA16z: seeds.includes("a16z"),
-    freehireQ: opts.q != null ? String(opts.q) : "",
-    freehireCountries: opts.countries != null ? String(opts.countries) : "",
-    freehireWorkMode:
-      opts.work_mode != null
-        ? String(opts.work_mode)
-        : opts.workMode != null
-          ? String(opts.workMode)
-          : "",
-    freehireSeniority: opts.seniority != null ? String(opts.seniority) : "",
+    freehireQ: asText(opts.q),
+    freehireQFields: asText(opts.q_fields ?? opts.qFields),
+    freehireCategory: asText(opts.category),
+    freehireSkills: asText(opts.skills),
+    freehireCountries: asText(opts.countries),
+    freehireRegions: asText(opts.regions),
+    freehireCities: asText(opts.cities),
+    freehireWorkMode: asText(opts.work_mode ?? opts.workMode),
+    freehireSeniority: asText(opts.seniority),
+    freehireEmploymentType: asText(opts.employment_type ?? opts.employmentType),
+    freehireSort: FREEHIRE_SORT_OPTIONS.some((o) => o.id === sort) ? sort : "",
+    freehireOrder: order === "asc" ? "asc" : "desc",
+    freehireOffset: asOffset(opts.offset),
+    freehireHideSeen: asFlag(opts.hide_seen ?? opts.hideSeen),
+    freehireSalaryMin: asSalary(opts.salary_min ?? opts.salaryMin),
+    freehireSalaryMax: asSalary(opts.salary_max ?? opts.salaryMax),
+    freehireSalaryCurrency: asText(opts.salary_currency ?? opts.salaryCurrency) || "USD",
   };
 }
 
@@ -148,8 +261,18 @@ export function summarizeScanOptions(
   if (scanType === "freehire") {
     parts.push(`limit ${Math.min(100, state.scanDepth)}`);
     if (state.freehireQ) parts.push(`q:${state.freehireQ}`);
+    if (state.freehireCategory) parts.push(state.freehireCategory);
     if (state.freehireCountries) parts.push(state.freehireCountries);
     if (state.freehireWorkMode) parts.push(state.freehireWorkMode);
+    if (state.freehireSort) parts.push(`sort:${state.freehireSort}`);
+    if (state.freehireSalaryMin || state.freehireSalaryMax) {
+      const currency = state.freehireSalaryCurrency || "USD";
+      parts.push(
+        `${currency} ${state.freehireSalaryMin || "0"}-${state.freehireSalaryMax || "∞"}`,
+      );
+    }
+    if (state.freehireHideSeen) parts.push("hide seen");
+    if (state.freehireOffset) parts.push(`offset ${state.freehireOffset}`);
   }
   if (scanType === "ats-full") {
     parts.push(`depth ${state.scanDepth}`);

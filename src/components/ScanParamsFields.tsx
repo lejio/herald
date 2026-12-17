@@ -5,6 +5,10 @@ import { Switch } from "@/components/ui/switch";
 import {
   DEPTH_MAX,
   DEPTH_MIN,
+  FREEHIRE_OFFSET_MAX,
+  FREEHIRE_ORDER_OPTIONS,
+  FREEHIRE_Q_FIELDS_OPTIONS,
+  FREEHIRE_SORT_OPTIONS,
   SCAN_TYPE_OPTIONS,
   SINCE_MAX_DAYS,
   type ScanParamsState,
@@ -133,8 +137,8 @@ export function ScanParamsFields({
         <div className="space-y-3 rounded-lg border border-border px-3 py-3">
           <p className="text-sm font-medium">freehire filters</p>
           <p className="text-[11px] text-muted-foreground">
-            Uses the freehire deduped catalogue. Defaults also live in Settings
-            under freehire.
+            Uses the freehire deduped catalogue. Comma-separated values match any
+            of them. Defaults also live in Settings under freehire.
           </p>
           <div className="space-y-1.5">
             <Label htmlFor={`${idPrefix}-fh-q`}>Query</Label>
@@ -142,8 +146,56 @@ export function ScanParamsFields({
               id={`${idPrefix}-fh-q`}
               value={value.freehireQ}
               onChange={(e) => patch({ freehireQ: e.target.value })}
-              placeholder="e.g. golang"
+              placeholder="e.g. software engineer"
             />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-q-fields`}>Search in</Label>
+              <select
+                id={`${idPrefix}-fh-q-fields`}
+                value={value.freehireQFields}
+                onChange={(e) => patch({ freehireQFields: e.target.value })}
+                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm dark:bg-input/30"
+              >
+                {FREEHIRE_Q_FIELDS_OPTIONS.map((opt) => (
+                  <option key={opt.id || "all"} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-category`}>Category</Label>
+              <Input
+                id={`${idPrefix}-fh-category`}
+                value={value.freehireCategory}
+                onChange={(e) => patch({ freehireCategory: e.target.value })}
+                placeholder="software_engineering,backend,frontend,fullstack"
+              />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-skills`}>Skills</Label>
+              <Input
+                id={`${idPrefix}-fh-skills`}
+                value={value.freehireSkills}
+                onChange={(e) => patch({ freehireSkills: e.target.value })}
+                placeholder="go,typescript"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-employment`}>Employment type</Label>
+              <Input
+                id={`${idPrefix}-fh-employment`}
+                value={value.freehireEmploymentType}
+                onChange={(e) =>
+                  patch({ freehireEmploymentType: e.target.value })
+                }
+                placeholder="full_time"
+              />
+            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
@@ -155,6 +207,26 @@ export function ScanParamsFields({
                 placeholder="US,DE"
               />
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-regions`}>Regions</Label>
+              <Input
+                id={`${idPrefix}-fh-regions`}
+                value={value.freehireRegions}
+                onChange={(e) => patch({ freehireRegions: e.target.value })}
+                placeholder="north_america,eu"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-cities`}>Cities</Label>
+              <Input
+                id={`${idPrefix}-fh-cities`}
+                value={value.freehireCities}
+                onChange={(e) => patch({ freehireCities: e.target.value })}
+                placeholder="Berlin,Toronto"
+              />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor={`${idPrefix}-fh-mode`}>Work mode</Label>
               <Input
@@ -173,6 +245,118 @@ export function ScanParamsFields({
                 placeholder="senior"
               />
             </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-salary-min`}>Min salary</Label>
+              <Input
+                id={`${idPrefix}-fh-salary-min`}
+                type="number"
+                min={0}
+                value={value.freehireSalaryMin}
+                onChange={(e) => patch({ freehireSalaryMin: e.target.value })}
+                placeholder="85000"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-salary-max`}>Max salary</Label>
+              <Input
+                id={`${idPrefix}-fh-salary-max`}
+                type="number"
+                min={0}
+                value={value.freehireSalaryMax}
+                onChange={(e) => patch({ freehireSalaryMax: e.target.value })}
+                placeholder="300000"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-salary-currency`}>Currency</Label>
+              <select
+                id={`${idPrefix}-fh-salary-currency`}
+                value={value.freehireSalaryCurrency}
+                onChange={(e) =>
+                  patch({ freehireSalaryCurrency: e.target.value })
+                }
+                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm dark:bg-input/30"
+              >
+                <option value="USD">USD</option>
+                <option value="EUR">EUR</option>
+                <option value="GBP">GBP</option>
+                <option value="RUB">RUB</option>
+              </select>
+            </div>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Salary bounds apply only when a job lists pay. Jobs with no listed
+            salary are kept.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-sort`}>Rank by</Label>
+              <select
+                id={`${idPrefix}-fh-sort`}
+                value={value.freehireSort}
+                onChange={(e) => patch({ freehireSort: e.target.value })}
+                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm dark:bg-input/30"
+              >
+                {FREEHIRE_SORT_OPTIONS.map((opt) => (
+                  <option key={opt.id || "default"} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-order`}>Order</Label>
+              <select
+                id={`${idPrefix}-fh-order`}
+                value={value.freehireOrder}
+                onChange={(e) => patch({ freehireOrder: e.target.value })}
+                disabled={!value.freehireSort}
+                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm dark:bg-input/30 disabled:opacity-50"
+              >
+                {FREEHIRE_ORDER_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-fh-offset`}>Skip first</Label>
+              <Input
+                id={`${idPrefix}-fh-offset`}
+                type="number"
+                min={0}
+                max={FREEHIRE_OFFSET_MAX}
+                value={value.freehireOffset}
+                onChange={(e) =>
+                  patch({
+                    freehireOffset: Math.min(
+                      FREEHIRE_OFFSET_MAX,
+                      Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                    ),
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+            <div>
+              <Label htmlFor={`${idPrefix}-fh-hide-seen`}>Hide seen jobs</Label>
+              <p className="text-[11px] text-muted-foreground">
+                Skip jobs this freehire account already viewed. After a pull,
+                Herald marks the fetched jobs viewed so the next run can return
+                a new page. Needs an API key.
+              </p>
+            </div>
+            <Switch
+              id={`${idPrefix}-fh-hide-seen`}
+              checked={value.freehireHideSeen}
+              onCheckedChange={(freehireHideSeen) =>
+                patch({ freehireHideSeen })
+              }
+            />
           </div>
         </div>
       ) : null}

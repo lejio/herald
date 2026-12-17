@@ -156,6 +156,42 @@ describe("scan_schedules persistence + due runner", () => {
     assert.equal(found.options.liveness, true);
   });
 
+  it("stores freehire query options on upsert", async () => {
+    const schedule = await upsertSchedule({
+      name: "Freehire mornings",
+      intervalUnit: "hours",
+      intervalEvery: 12,
+      scanType: "freehire",
+      options: {
+        q: "software engineer",
+        category: "software_engineering,backend",
+        skills: "go",
+        countries: "US",
+        seniority: "",
+        sort: "posted_at",
+        order: "desc",
+        offset: 100,
+        hide_seen: true,
+        salary_min: 85000,
+        salary_max: 300000,
+        salary_currency: "USD",
+        limit: 100,
+        posted_within_days: 7,
+      },
+    });
+    assert.equal(schedule.options.q, "software engineer");
+    assert.equal(schedule.options.category, "software_engineering,backend");
+    assert.equal(schedule.options.skills, "go");
+    assert.equal(schedule.options.sort, "posted_at");
+    assert.equal(schedule.options.offset, 100);
+    assert.equal(schedule.options.hide_seen, true);
+    assert.equal(schedule.options.salary_min, 85000);
+    assert.equal(schedule.options.salary_max, 300000);
+    assert.equal(schedule.options.salary_currency, "USD");
+    assert.equal(schedule.options.seniority, "");
+    assert.equal(schedule.options.limit, 100);
+  });
+
   it("maps portals liveness to verify in options", async () => {
     const schedule = await upsertSchedule({
       name: "Portals verify",

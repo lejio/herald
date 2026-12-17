@@ -113,9 +113,12 @@ test("editing a saved Freehire schedule restores its filters", async ({ page }) 
   await dialog.getByLabel("Name", { exact: true }).fill("Morning roles");
   await dialog.getByLabel("Scan type").selectOption("freehire");
   await dialog.getByLabel("Query", { exact: true }).fill("compiler");
+  await dialog.getByLabel("Category").fill("software_engineering,backend");
   await dialog.getByLabel("Countries").fill("CA");
   await dialog.getByLabel("Work mode").fill("remote");
   await dialog.getByLabel("Seniority").fill("senior");
+  await dialog.getByLabel("Rank by").selectOption("posted_at");
+  await dialog.getByLabel("Hide seen jobs").click();
   await dialog.getByLabel("Posted within").press("Home");
   await dialog.getByRole("button", { name: "Add schedule" }).click();
   const row = page.getByRole("row").filter({ hasText: "Morning roles" });
@@ -124,9 +127,12 @@ test("editing a saved Freehire schedule restores its filters", async ({ page }) 
   await row.getByRole("button", { name: "Edit" }).click();
   await expect(dialog.getByLabel("Scan type")).toHaveValue("freehire");
   await expect(dialog.getByLabel("Query", { exact: true })).toHaveValue("compiler");
+  await expect(dialog.getByLabel("Category")).toHaveValue("software_engineering,backend");
   await expect(dialog.getByLabel("Countries")).toHaveValue("CA");
   await expect(dialog.getByLabel("Work mode")).toHaveValue("remote");
   await expect(dialog.getByLabel("Seniority")).toHaveValue("senior");
+  await expect(dialog.getByLabel("Rank by")).toHaveValue("posted_at");
+  await expect(dialog.getByLabel("Hide seen jobs")).toBeChecked();
   await expect(dialog.getByLabel("Posted within")).toHaveValue("1");
 });
 

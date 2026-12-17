@@ -293,8 +293,34 @@ function normalizeOptions(input = {}, scanType = "portals") {
   const options = {};
   if (src.since != null && src.since !== "") options.since = src.since;
   if (scanType === "freehire") {
-    for (const key of ["q", "countries", "work_mode", "seniority", "limit", "posted_within_days"]) {
+    for (const key of [
+      "q",
+      "q_fields",
+      "category",
+      "skills",
+      "countries",
+      "regions",
+      "cities",
+      "work_mode",
+      "seniority",
+      "employment_type",
+      "sort",
+      "order",
+      "limit",
+      "offset",
+      "posted_within_days",
+      "salary_min",
+      "salary_max",
+      "salary_currency",
+    ]) {
       if (src[key] != null && src[key] !== "") options[key] = src[key];
+    }
+    // Empty strings are explicit overrides of Settings → freehire defaults.
+    for (const key of ["q", "countries", "work_mode", "seniority"]) {
+      if (src[key] === "") options[key] = "";
+    }
+    if (src.hide_seen === true || src.hide_seen === "true" || src.hideSeen === true) {
+      options.hide_seen = true;
     }
   }
   if (scanType === "ats-full") {

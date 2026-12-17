@@ -31,7 +31,12 @@ import {
   resolveFreehireConflict,
   testFreehireConnection,
 } from "../freehire-sync.mjs";
-import { runFreehireSource } from "../freehire-source.mjs";
+import {
+  buildFreehireSearchQuery,
+  jobMatchesSalaryFilter,
+  runFreehireSource,
+  salaryFilterFromOpts,
+} from "../freehire-source.mjs";
 import { setJobStatus } from "../db.mjs";
 
 /** @type {Awaited<ReturnType<typeof withTempDataRoot>> | null} */
@@ -258,6 +263,92 @@ describe("freehire sync conflicts", () => {
 });
 
 describe("freehire source", () => {
+  it("builds the extra catalogue filters into the search query", () => {
+    const query = buildFreehireSearchQuery({
+      q: "software engineer",
+      q_fields: "title",
+      category: "software_engineering,backend",
+      skills: "go",
+      regions: "eu",
+      cities: "Berlin",
+      employment_type: "full_time",
+      sort: "posted_at",
+      order: "asc",
+      offset: 100,
+      hide_seen: true,
+      salary_min: 85000,
+      salary_max: 300000,
+      salary_currency: "USD",
+      limit: 25,
+    });
+    assert.equal(query.q, "software engineer");
+    assert.equal(query.q_fields, "title");
+    assert.equal(query.category, "software_engineering,backend");
+    assert.equal(query.skills, "go");
+    assert.equal(query.regions, "eu");
+    assert.equal(query.cities, "Berlin");
+    assert.equal(query.employment_type, "full_time");
+    assert.equal(query.sort, "posted_at");
+    assert.equal(query.order, "asc");
+    assert.equal(query.offset, 100);
+    assert.equal(query.hide_seen, true);
+    assert.equal(query.salary_min, undefined);
+    assert.equal(query.salary_max, undefined);
+    assert.equal(query.salary_currency, undefined);
+    assert.equal(query.limit, 25);
+  });
+
+  it("keeps jobs with no listed salary and drops listed pay outside the range", () => {
+    const filter = salaryFilterFromOpts({
+      salary_min: 85000,
+      salary_max: 300000,
+      salary_currency: "USD",
+    });
+    assert.equal(jobMatchesSalaryFilter({ title: "No pay" }, filter), true);
+    assert.equal(
+      jobMatchesSalaryFilter(
+        {
+          enrichment: {
+            salary_min: 120000,
+            salary_max: 160000,
+            salary_currency: "USD",
+            salary_period: "year",
+          },
+        },
+        filter,
+      ),
+      true,
+    );
+    assert.equal(
+      jobMatchesSalaryFilter(
+        {
+          enrichment: {
+            salary_min: 160000,
+            salary_max: 500000,
+            salary_currency: "USD",
+            salary_period: "year",
+          },
+        },
+        filter,
+      ),
+      false,
+    );
+    assert.equal(
+      jobMatchesSalaryFilter(
+        {
+          enrichment: {
+            salary_min: 50,
+            salary_max: 70,
+            salary_currency: "USD",
+            salary_period: "hour",
+          },
+        },
+        filter,
+      ),
+      true,
+    );
+  });
+
   it("ingests search hits", async () => {
     setFreehireSettings({
       capabilities: {
@@ -291,6 +382,136 @@ describe("freehire source", () => {
     assert.equal(result.exitCode, 0);
     assert.equal(result.receipt.added, 1);
     assert.ok(findInboxJobByFreehireSlug("src-1"));
+  });
+
+  it("keeps unlisted salaries and pages past listed pay outside the range", async () => {
+    setFreehireSettings({
+      capabilities: {
+        jobSource: true,
+        pullPipeline: false,
+        pushPipeline: false,
+        pullProfile: false,
+        pushProfile: false,
+        pullCv: false,
+        pushCv: false,
+      },
+    });
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(String(url));
+      const offset = new URL(String(url)).searchParams.get("offset");
+      const tooHigh = (slug) => ({
+        public_slug: slug,
+        title: "Staff",
+        company: "HighCo",
+        apply_url: `https://freehire.me/api/v1/go/${slug}`,
+        enrichment: {
+          salary_min: 160000,
+          salary_max: 500000,
+          salary_currency: "USD",
+          salary_period: "year",
+        },
+      });
+      const data =
+        offset === "100"
+          ? [
+              {
+                public_slug: "later-ok",
+                title: "Backend",
+                company: "LaterCo",
+                apply_url: "https://freehire.me/api/v1/go/later-ok",
+                enrichment: {
+                  salary_min: 140000,
+                  salary_max: 180000,
+                  salary_currency: "USD",
+                  salary_period: "year",
+                },
+              },
+            ]
+          : [
+              {
+                public_slug: "no-pay",
+                title: "Frontend",
+                company: "OpenCo",
+                apply_url: "https://freehire.me/api/v1/go/no-pay",
+              },
+              tooHigh("too-high"),
+              ...Array.from({ length: 98 }, (_, i) => tooHigh(`too-high-${i}`)),
+            ];
+      return new Response(
+        JSON.stringify({
+          data,
+          meta: { total: 3, limit: 100, offset: Number(offset || 0) },
+        }),
+        { status: 200 },
+      );
+    };
+
+    const result = await runFreehireSource({
+      fetchImpl,
+      limit: 2,
+      salary_min: 85000,
+      salary_max: 300000,
+      salary_currency: "USD",
+      sort: "posted_at",
+      order: "desc",
+    });
+    assert.equal(result.receipt.added, 2);
+    assert.equal(result.receipt.salaryDropped, 99);
+    assert.ok(findInboxJobByFreehireSlug("no-pay"));
+    assert.ok(findInboxJobByFreehireSlug("later-ok"));
+    assert.equal(findInboxJobByFreehireSlug("too-high"), null);
+    assert.ok(calls.every((url) => !url.includes("salary_min=")));
+    assert.ok(calls.some((url) => url.includes("offset=100")));
+  });
+
+  it("marks pulled jobs viewed when hide_seen is on", async () => {
+    setFreehireSettings({
+      apiKey: "fixture-key",
+      capabilities: {
+        jobSource: true,
+        pullPipeline: false,
+        pushPipeline: false,
+        pullProfile: false,
+        pushProfile: false,
+        pullCv: false,
+        pushCv: false,
+      },
+    });
+    const calls = [];
+    const fetchImpl = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method || "GET" });
+      if (String(url).includes("/view")) {
+        return new Response(JSON.stringify({ data: { viewed_at: "now" } }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              public_slug: "src-hide-1",
+              title: "SRE",
+              company: "OpsCo",
+              apply_url: "https://freehire.me/api/v1/go/src-hide-1",
+              location: "Remote",
+            },
+          ],
+          meta: { total: 1, limit: 10, offset: 0 },
+        }),
+        { status: 200 },
+      );
+    };
+
+    const result = await runFreehireSource({
+      fetchImpl,
+      limit: 10,
+      hide_seen: true,
+      category: "software_engineering",
+    });
+    assert.equal(result.receipt.viewed, 1);
+    assert.ok(calls.some((c) => c.url.includes("/jobs/search") && c.url.includes("hide_seen=true")));
+    assert.ok(calls.some((c) => c.url.includes("/jobs/src-hide-1/view") && c.method === "POST"));
   });
 });
 

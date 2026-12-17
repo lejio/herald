@@ -449,7 +449,7 @@ export function SchedulePage() {
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" showCloseButton>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl" showCloseButton>
           <DialogHeader>
             <DialogTitle>
               {draft.id ? "Edit schedule" : "New schedule"}

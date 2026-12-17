@@ -171,6 +171,20 @@ export async function freehireGetTracking(query = {}, opts = {}) {
  * @param {string} slug
  * @param {{ apiKey?: string, fetchImpl?: typeof fetch, signal?: AbortSignal }} [opts]
  */
+export async function freehireViewJob(slug, opts = {}) {
+  return freehireRequest({
+    path: `/jobs/${encodeURIComponent(slug)}/view`,
+    method: "POST",
+    apiKey: opts.apiKey ?? getFreehireApiKey(),
+    fetchImpl: opts.fetchImpl,
+    signal: opts.signal,
+  });
+}
+
+/**
+ * @param {string} slug
+ * @param {{ apiKey?: string, fetchImpl?: typeof fetch, signal?: AbortSignal }} [opts]
+ */
 export async function freehireSaveJob(slug, opts = {}) {
   return freehireRequest({
     path: `/jobs/${encodeURIComponent(slug)}/save`,
