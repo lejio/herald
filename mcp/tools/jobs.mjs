@@ -345,11 +345,11 @@ export function registerJobTools(server) {
   );
 
   server.registerTool(
-    "triage_inbox",
+    "auto_filter_inbox",
     {
-      title: "Triage inbox",
+      title: "Auto-filter inbox",
       description:
-        "Cheap pre-eval triage of inbox jobs. With apply=true, moves PASS→evaluate and FAIL→skip.",
+        "Auto-filter evaluated inbox jobs by score. Below 3 → skip. Above 3.9 → Filtered. With apply=true, those moves are applied.",
       inputSchema: {
         urls: z.array(z.string()).optional(),
         limit: z.number().int().optional(),
@@ -357,9 +357,9 @@ export function registerJobTools(server) {
       },
     },
     tool(async (body) => {
-      const { last } = await bridgeSse("/api/jobs/triage", { body });
+      const { last } = await bridgeSse("/api/jobs/auto-filter", { body });
       if (last?.event === "error") {
-        const err = new Error(last.data?.message || "Triage failed");
+        const err = new Error(last.data?.message || "Auto-filter failed");
         err.code = last.data?.code;
         throw err;
       }

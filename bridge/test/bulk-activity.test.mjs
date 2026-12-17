@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { withTempDataRoot } from "./helpers.mjs";
 
-describe("bulk triage / evaluate / status activity", () => {
+describe("bulk auto-filter / evaluate / status activity", () => {
   /** @type {Awaited<ReturnType<typeof withTempDataRoot>>} */
   let env;
   /** @type {typeof import("../db.mjs")} */
   let db;
-  /** @type {typeof import("../triage.mjs")} */
-  let triage;
+  /** @type {typeof import("../auto-filter.mjs")} */
+  let autoFilter;
   /** @type {typeof import("../bulk-status.mjs")} */
   let bulkStatus;
   /** @type {typeof import("../bulk-run.mjs")} */
@@ -23,7 +23,7 @@ describe("bulk triage / evaluate / status activity", () => {
   before(async () => {
     env = await withTempDataRoot();
     db = await import("../db.mjs");
-    triage = await import("../triage.mjs");
+    autoFilter = await import("../auto-filter.mjs");
     bulkStatus = await import("../bulk-status.mjs");
     bulkRun = await import("../bulk-run.mjs");
     running = await import("../running.mjs");
@@ -42,7 +42,7 @@ describe("bulk triage / evaluate / status activity", () => {
     await ensureDataLayout();
     // Re-bind modules after DB reset so they use the new singleton.
     db = await import("../db.mjs");
-    triage = await import("../triage.mjs");
+    autoFilter = await import("../auto-filter.mjs");
     bulkStatus = await import("../bulk-status.mjs");
     bulkRun = await import("../bulk-run.mjs");
     running = await import("../running.mjs");
@@ -72,40 +72,58 @@ describe("bulk triage / evaluate / status activity", () => {
       },
     ]);
 
-    // Prefs: engineer titles pass, intern excluded → FAIL, PM stays MARGINAL.
-    db.getDb()
+    const seeded = db.listInboxJobs({ status: "inbox" });
+    attachEvaluation(seeded.find((j) => j.url.endsWith("/eng")), 3.9);
+    attachEvaluation(seeded.find((j) => j.url.endsWith("/intern")), 1.5);
+    attachEvaluation(seeded.find((j) => j.url.endsWith("/maybe")), 2.4);
+  });
+
+  function attachEvaluation(job, score) {
+    const conn = db.getDb();
+    const ts = new Date().toISOString();
+    const info = conn
       .prepare(
-        `INSERT INTO settings (key, value_json) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`,
+        `INSERT INTO evaluations
+          (job_id, url, company, role, score, verdict, report_md, provider, model, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        "scan_filters",
-        JSON.stringify({
-          titlesMustMatch: ["engineer"],
-          titlesMustExclude: ["intern"],
-        }),
+        job.id,
+        job.url,
+        job.company,
+        job.role,
+        score,
+        "eval",
+        "# report",
+        "chatgpt",
+        "gpt-test",
+        ts,
       );
-  });
+    conn
+      .prepare(`UPDATE inbox_jobs SET evaluation_id = ?, updated_at = ? WHERE id = ?`)
+      .run(Number(info.lastInsertRowid), ts, job.id);
+  }
 
   it("exposes new activity kinds", () => {
     assert.ok(db.ACTIVITY_KINDS.includes("triage_run"));
+    assert.ok(db.ACTIVITY_KINDS.includes("auto_filter_run"));
     assert.ok(db.ACTIVITY_KINDS.includes("evaluate_run"));
     assert.ok(db.ACTIVITY_KINDS.includes("bulk_status"));
   });
 
-  it("triage skips FAIL, leaves PASS in inbox, logs triage_run, and clears running progress", async () => {
+  it("auto-filter skips below 3, leaves 3.9 in inbox, logs auto_filter_run, and clears running progress", async () => {
     const lines = [];
-    const result = await triage.triageInbox({
+    const result = await autoFilter.autoFilterInbox({
       apply: true,
       onLine: (_stream, line) => lines.push(line),
     });
 
-    assert.equal(result.movedEvaluate, 0);
+    assert.equal(result.movedReady, 0);
     assert.equal(result.movedSkip, 2);
     assert.equal(result.left ?? 0, 1);
-    assert.equal(triage.getTriageProgress(), null);
+    assert.equal(autoFilter.getAutoFilterProgress(), null);
     assert.equal(
-      running.listRunningActivities().some((r) => r.kind === "triage_run"),
+      running.listRunningActivities().some((r) => r.kind === "auto_filter_run"),
       false,
     );
 
@@ -118,21 +136,113 @@ describe("bulk triage / evaluate / status activity", () => {
     assert.ok(skipped.some((j) => /intern/i.test(j.role || "")));
     assert.ok(skipped.some((j) => /product manager/i.test(j.role || "")));
 
-    const { entries } = db.listActivity({ kind: "triage_run" });
+    const { entries } = db.listActivity({ kind: "auto_filter_run" });
     assert.equal(entries.length, 1);
-    assert.match(entries[0].message, /Triaged 3/);
+    assert.match(entries[0].message, /Auto-filtered 3/);
     assert.match(entries[0].message, /left in inbox/);
     assert.match(entries[0].message, /skip/);
     assert.ok(lines.some((l) => /Software Engineer/.test(l)));
     assert.ok(lines.some((l) => / → skip| → leave/.test(l)));
   });
 
-  it("triage skips jobs from blacklisted companies", async () => {
+  it("auto-filters every evaluated inbox job when no limit is passed", async () => {
+    db.upsertInboxJobs(
+      Array.from({ length: 60 }, (_, i) => ({
+        url: `https://jobs.example.com/bulk-${i}`,
+        company: "Bulk Co",
+        role: "Software Engineer",
+      })),
+    );
+    for (const job of db.listInboxJobs({ status: "inbox" })) {
+      if (job.url.includes("/bulk-")) attachEvaluation(job, 4.1);
+    }
+
+    const result = await autoFilter.autoFilterInbox({ apply: true });
+    assert.equal(result.results.length, 63);
+    assert.equal(result.movedReady, 60);
+    assert.equal(
+      db.listInboxJobs({ status: "inbox" }).filter((j) => j.role === "Software Engineer")
+        .length,
+      1,
+    );
+    assert.equal(
+      db.listInboxJobs({ status: "ready" }).filter((j) => j.url.includes("/bulk-"))
+        .length,
+      60,
+    );
+  });
+
+  it("ignores unevaluated inbox jobs", async () => {
+    db.upsertInboxJobs([
+      {
+        url: "https://jobs.example.com/uneval",
+        company: "Delta",
+        role: "Software Engineer",
+      },
+    ]);
+
+    const result = await autoFilter.autoFilterInbox({ apply: true });
+    assert.equal(result.results.length, 3);
+    assert.equal(
+      db.listInboxJobs({ status: "inbox" }).some((j) => j.url.endsWith("/uneval")),
+      true,
+    );
+  });
+
+  it("keeps evaluated jobs scoring 3.0 through 3.9 in inbox", async () => {
+    const keep = db
+      .listInboxJobs({ status: "inbox" })
+      .find((j) => j.url.endsWith("/eng"));
+    attachEvaluation(keep, 3.0);
+
+    const result = await autoFilter.autoFilterInbox({ apply: true });
+    const scored = result.results.find((r) => r.url?.endsWith("/eng"));
+    assert.equal(scored?.score, 3);
+    assert.equal(scored?.suggest, "leave");
+    assert.equal(
+      db.listInboxJobs({ status: "inbox" }).some((j) => j.url.endsWith("/eng")),
+      true,
+    );
+  });
+
+  it("moves scores above 3.9 to Filtered", async () => {
+    const move = db
+      .listInboxJobs({ status: "inbox" })
+      .find((j) => j.url.endsWith("/eng"));
+    attachEvaluation(move, 4.0);
+
+    const result = await autoFilter.autoFilterInbox({ apply: true });
+    const scored = result.results.find((r) => r.url?.endsWith("/eng"));
+    assert.equal(scored?.score, 4);
+    assert.equal(scored?.suggest, "ready");
+    assert.equal(
+      db.listInboxJobs({ status: "ready" }).some((j) => j.url.endsWith("/eng")),
+      true,
+    );
+  });
+
+  it("honors an explicit auto-filter limit", async () => {
+    db.upsertInboxJobs(
+      Array.from({ length: 10 }, (_, i) => ({
+        url: `https://jobs.example.com/limit-${i}`,
+        company: "Limit Co",
+        role: "Software Engineer",
+      })),
+    );
+    for (const job of db.listInboxJobs({ status: "inbox" })) {
+      if (job.url.includes("/limit-")) attachEvaluation(job, 4.0);
+    }
+
+    const result = await autoFilter.autoFilterInbox({ apply: false, limit: 4 });
+    assert.equal(result.results.length, 4);
+  });
+
+  it("auto-filter skips jobs from blacklisted companies", async () => {
     const companies = await import("../companies.mjs");
     companies.upsertCompany({ name: "Acme" });
     await companies.setCompanyBlacklist("acme", true);
 
-    // Direct insert: ingest path would already skip; triage must still catch
+    // Direct insert: ingest path would already skip; auto-filter must still catch
     // inbox rows that slipped through (e.g. blacklisted after import).
     const ts = new Date().toISOString();
     db.getDb()
@@ -144,8 +254,14 @@ describe("bulk triage / evaluate / status activity", () => {
                  NULL, NULL, NULL, NULL, 99, ?, ?)`,
       )
       .run("https://jobs.example.com/acme-eng-inbox", ts, ts, ts);
+    attachEvaluation(
+      db
+        .listInboxJobs({ status: "inbox" })
+        .find((j) => j.url.endsWith("/acme-eng-inbox")),
+      4.2,
+    );
 
-    const result = await triage.triageInbox({ apply: true });
+    const result = await autoFilter.autoFilterInbox({ apply: true });
     const scored = result.results.find((r) =>
       r.url?.endsWith("/acme-eng-inbox"),
     );
@@ -168,21 +284,23 @@ describe("bulk triage / evaluate / status activity", () => {
     );
   });
 
-  it("surfaces triage in listRunningActivities while applying", async () => {
+  it("surfaces auto-filter in listRunningActivities while applying", async () => {
     let sawRunning = false;
-    await triage.triageInbox({
+    await autoFilter.autoFilterInbox({
       apply: true,
       onLine: () => {
-        const progress = triage.getTriageProgress();
+        const progress = autoFilter.getAutoFilterProgress();
         if (progress) {
           sawRunning = true;
           const listed = running.listRunningActivities();
-          assert.ok(listed.some((r) => r.id === "triage" && r.kind === "triage_run"));
+          assert.ok(
+            listed.some((r) => r.id === "auto-filter" && r.kind === "auto_filter_run"),
+          );
         }
       },
     });
     assert.equal(sawRunning, true);
-    assert.equal(triage.getTriageProgress(), null);
+    assert.equal(autoFilter.getAutoFilterProgress(), null);
   });
 
   it("bulk-status moves sequentially, logs summary, and clears bulk run", async () => {

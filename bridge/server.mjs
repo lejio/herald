@@ -128,7 +128,7 @@ import {
 import { runWorkerStream, listWorkers, getWorker, cancelWorker } from "./workers.mjs";
 import { generateTailoredCv, getJobTailoredCvId } from "./tailored-cv.mjs";
 import { draftCoverLetter, getJobCover } from "./cover.mjs";
-import { triageInbox } from "./triage.mjs";
+import { autoFilterInbox } from "./auto-filter.mjs";
 import { bulkSetJobStatus } from "./bulk-status.mjs";
 import {
   startBulkRun,
@@ -812,9 +812,22 @@ const server = http.createServer(async (req, res) => {
           since: body.since,
           limit: body.limit,
           q: body.q,
+          q_fields: body.q_fields,
+          category: body.category,
+          skills: body.skills,
           countries: body.countries,
+          regions: body.regions,
+          cities: body.cities,
           work_mode: body.work_mode,
           seniority: body.seniority,
+          employment_type: body.employment_type,
+          sort: body.sort,
+          order: body.order,
+          offset: body.offset,
+          hide_seen: body.hide_seen,
+          salary_min: body.salary_min,
+          salary_max: body.salary_max,
+          salary_currency: body.salary_currency,
           posted_within_days: body.posted_within_days,
           shuffle: body.shuffle,
           seeds,
@@ -1575,12 +1588,15 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === "POST" && path === "/api/jobs/triage") {
+    if (
+      req.method === "POST" &&
+      (path === "/api/jobs/auto-filter" || path === "/api/jobs/triage")
+    ) {
       const body = await readJson(req);
       const writeEvent = sse(res);
       writeEvent("status", { phase: "starting" });
       try {
-        const result = await triageInbox({
+        const result = await autoFilterInbox({
           urls: body.urls,
           limit: body.limit,
           apply: body.apply === true,

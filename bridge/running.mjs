@@ -1,7 +1,7 @@
 import { getDb } from "./db.mjs";
 import { getVerifyProgress } from "./inbox.mjs";
 import { SCAN_TYPES, getActiveScan, getScanSession } from "./scan-runner.mjs";
-import { getTriageProgress } from "./triage.mjs";
+import { getAutoFilterProgress } from "./auto-filter.mjs";
 import { getBulkRuns } from "./bulk-run.mjs";
 import { listRunningWorkers } from "./workers.mjs";
 
@@ -64,23 +64,23 @@ export function listRunningActivities() {
     });
   }
 
-  const triage = getTriageProgress();
-  if (triage) {
+  const autoFilter = getAutoFilterProgress();
+  if (autoFilter) {
     running.push({
-      id: "triage",
-      kind: "triage_run",
-      startedAt: triage.startedAt,
+      id: "auto-filter",
+      kind: "auto_filter_run",
+      startedAt: autoFilter.startedAt,
       title:
-        triage.scope === "selected"
-          ? "Triaging selected jobs"
-          : "Triaging inbox jobs",
-      progress: { done: triage.done, total: triage.total },
+        autoFilter.scope === "selected"
+          ? "Auto-filtering selected jobs"
+          : "Auto-filtering inbox jobs",
+      progress: { done: autoFilter.done, total: autoFilter.total },
       stats: [
-        { label: "→ evaluate", value: triage.movedEvaluate },
-        { label: "→ skip", value: triage.movedSkip },
-        { label: "left", value: triage.left },
+        { label: "→ filtered", value: autoFilter.movedReady },
+        { label: "→ skip", value: autoFilter.movedSkip },
+        { label: "left", value: autoFilter.left },
       ],
-      current: triage.current,
+      current: autoFilter.current,
     });
   }
 

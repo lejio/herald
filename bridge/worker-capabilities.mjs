@@ -19,6 +19,7 @@ export const KNOWN_KINDS = Object.freeze([
   "pdf",
   "cover",
   "triage",
+  "auto-filter",
   "apply-draft",
 ]);
 
@@ -27,6 +28,7 @@ const KIND_CAPABILITIES = Object.freeze({
   pdf: CAPS.localReadOnly,
   cover: CAPS.networkReadOnly,
   triage: CAPS.localReadOnly,
+  "auto-filter": CAPS.localReadOnly,
   "apply-draft": CAPS.localReadOnly,
 });
 

@@ -402,6 +402,7 @@ export const ACTIVITY_KINDS = [
   "job_removed",
   "scan_completed",
   "triage_run",
+  "auto_filter_run",
   "evaluate_run",
   "bulk_status",
 ];

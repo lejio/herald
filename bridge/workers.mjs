@@ -1,5 +1,5 @@
 /**
- * In-process worker registry for evaluate / pdf / cover / triage.
+ * In-process worker registry for evaluate / pdf / cover / auto-filter.
  * SSE-friendly: startWorker returns an id; callers poll or stream logs.
  */
 
@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { evaluateJob, getEvaluateSettings } from "./evaluate.mjs";
 import { generateTailoredCv } from "./tailored-cv.mjs";
 import { draftCoverLetter } from "./cover.mjs";
-import { triageInbox } from "./triage.mjs";
+import { autoFilterInbox } from "./auto-filter.mjs";
 import { KNOWN_KINDS, capabilitiesFor } from "./worker-capabilities.mjs";
 import { fencingReport } from "./cli-fencing.mjs";
 
@@ -112,10 +112,11 @@ export async function startWorker(input = {}, opts = {}) {
           provider: input.provider,
           onLine: (stream, line) => push(stream, line),
         });
-      } else if (kind === "triage") {
-        result = await triageInbox({
+      } else if (kind === "auto-filter" || kind === "triage") {
+        result = await autoFilterInbox({
           urls: input.urls,
           limit: input.limit,
+          apply: input.apply === true,
           provider: input.provider,
           onLine: (stream, line) => push(stream, line),
         });
