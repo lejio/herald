@@ -96,7 +96,35 @@ export function getEvaluateSettings() {
     autofillPrompt: current.autofillPrompt || DEFAULT_AUTOFILL_PROMPT,
     evalContext: { ...DEFAULT_CONTEXT, ...(current.evalContext || {}) },
     autofillContext: { ...DEFAULT_CONTEXT, ...(current.autofillContext || {}) },
+    evalModel: String(current.evalModel || ""),
+    evalCodexModel: String(current.evalCodexModel || ""),
+    autofillModel: String(current.autofillModel || ""),
+    autofillCodexModel: String(current.autofillCodexModel || ""),
   };
+}
+
+function optionalModel(value) {
+  return String(value || "").trim();
+}
+
+/** Overlay a task-specific model onto the shared AI settings. Empty overrides inherit. */
+export function settingsForTask(settings, task) {
+  const s = settings || getEvaluateSettings();
+  if (task === "eval") {
+    return {
+      ...s,
+      model: optionalModel(s.evalModel) || s.model,
+      codexModel: optionalModel(s.evalCodexModel) || s.codexModel || "",
+    };
+  }
+  if (task === "autofill") {
+    return {
+      ...s,
+      model: optionalModel(s.autofillModel) || s.model,
+      codexModel: optionalModel(s.autofillCodexModel) || s.codexModel || "",
+    };
+  }
+  return s;
 }
 
 export function setEvaluateSettings(input = {}) {
@@ -113,6 +141,15 @@ export function setEvaluateSettings(input = {}) {
       input.autofillPrompt !== undefined ? String(input.autofillPrompt || "") : current.autofillPrompt,
     evalContext: { ...current.evalContext, ...(input.evalContext || {}) },
     autofillContext: { ...current.autofillContext, ...(input.autofillContext || {}) },
+    evalModel: input.evalModel !== undefined ? optionalModel(input.evalModel) : current.evalModel || "",
+    evalCodexModel:
+      input.evalCodexModel !== undefined ? optionalModel(input.evalCodexModel) : current.evalCodexModel || "",
+    autofillModel:
+      input.autofillModel !== undefined ? optionalModel(input.autofillModel) : current.autofillModel || "",
+    autofillCodexModel:
+      input.autofillCodexModel !== undefined
+        ? optionalModel(input.autofillCodexModel)
+        : current.autofillCodexModel || "",
   };
   getDb()
     .prepare(
@@ -586,7 +623,7 @@ export async function evaluateJob({
   try {
     await ensureDataLayout();
     emitStatus("preparing");
-    const settings = getEvaluateSettings();
+    const settings = settingsForTask(getEvaluateSettings(), "eval");
     useProvider = provider || settings.provider || "chatgpt";
     if (useProvider !== "codex") useProvider = "chatgpt";
 

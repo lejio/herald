@@ -269,6 +269,7 @@ export type ActivityKind =
   | "job_removed"
   | "scan_completed"
   | "triage_run"
+  | "auto_filter_run"
   | "evaluate_run"
   | "bulk_status";
 
@@ -990,6 +991,10 @@ export const api = {
       autofillPrompt?: string;
       evalContext?: Record<string, boolean>;
       autofillContext?: Record<string, boolean>;
+      evalModel?: string;
+      evalCodexModel?: string;
+      autofillModel?: string;
+      autofillCodexModel?: string;
     }>("/api/ai/settings"),
   updateAiSettings: (body: Record<string, unknown>) =>
     json<Record<string, unknown>>("/api/ai/settings", {
@@ -1649,9 +1654,22 @@ export type ScanRequest = {
   rediscover404?: boolean;
   quiet?: boolean;
   q?: string;
+  q_fields?: string;
+  category?: string;
+  skills?: string;
   countries?: string;
+  regions?: string;
+  cities?: string;
   work_mode?: string;
   seniority?: string;
+  employment_type?: string;
+  sort?: string;
+  order?: string;
+  offset?: number;
+  hide_seen?: boolean;
+  salary_min?: number;
+  salary_max?: number;
+  salary_currency?: string;
   posted_within_days?: number;
 };
 
@@ -1845,13 +1863,13 @@ export async function runCoverStream(
   );
 }
 
-export async function runTriageStream(
+export async function runAutoFilterStream(
   body: { urls?: string[]; limit?: number; apply?: boolean } = {},
   onEvent: (ev: ScanLogEvent | { type: "done"; result: unknown }) => void,
   signal?: AbortSignal,
 ) {
   await runSsePost(
-    "/api/jobs/triage",
+    "/api/jobs/auto-filter",
     body,
     (ev) => {
       if (ev.type === "done" && "payload" in ev) {
@@ -1864,9 +1882,12 @@ export async function runTriageStream(
       }
     },
     signal,
-    "Triage failed to start",
+    "Auto-filter failed to start",
   );
 }
+
+/** @deprecated Use runAutoFilterStream. */
+export const runTriageStream = runAutoFilterStream;
 
 export async function runBulkStatusStream(
   body: {

@@ -58,4 +58,29 @@ describe("AI settings provider", () => {
     assert.equal(evaluate.setDeveloperMode(true), true);
     assert.equal(evaluate.getDeveloperMode(), true);
   });
+
+  it("persists per-task models and falls back to the default model", () => {
+    evaluate.setEvaluateSettings({
+      model: "gpt-4.1-mini",
+      codexModel: "gpt-6.1-sol",
+      evalModel: "gpt-4.1",
+      evalCodexModel: "gpt-5.4",
+      autofillModel: "gpt-4.1-nano",
+      autofillCodexModel: "gpt-5.4-mini",
+    });
+    const loaded = evaluate.getEvaluateSettings();
+    assert.equal(loaded.evalModel, "gpt-4.1");
+    assert.equal(loaded.autofillModel, "gpt-4.1-nano");
+    assert.equal(evaluate.settingsForTask(loaded, "eval").model, "gpt-4.1");
+    assert.equal(evaluate.settingsForTask(loaded, "eval").codexModel, "gpt-5.4");
+    assert.equal(evaluate.settingsForTask(loaded, "autofill").model, "gpt-4.1-nano");
+    assert.equal(evaluate.settingsForTask(loaded, "autofill").codexModel, "gpt-5.4-mini");
+
+    evaluate.setEvaluateSettings({ evalModel: "", autofillCodexModel: "  " });
+    const inherited = evaluate.getEvaluateSettings();
+    assert.equal(inherited.evalModel, "");
+    assert.equal(evaluate.settingsForTask(inherited, "eval").model, "gpt-4.1-mini");
+    assert.equal(evaluate.settingsForTask(inherited, "autofill").codexModel, "gpt-6.1-sol");
+    assert.equal(inherited.autofillModel, "gpt-4.1-nano");
+  });
 });

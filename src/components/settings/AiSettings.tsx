@@ -26,6 +26,10 @@ export function AiSettings() {
   const [autofillPrompt, setAutofillPrompt] = useState("");
   const [evalContext, setEvalContext] = useState<Record<string, boolean>>({});
   const [autofillContext, setAutofillContext] = useState<Record<string, boolean>>({});
+  const [evalModel, setEvalModel] = useState("");
+  const [evalCodexModel, setEvalCodexModel] = useState("");
+  const [autofillModel, setAutofillModel] = useState("");
+  const [autofillCodexModel, setAutofillCodexModel] = useState("");
 
   useEffect(() => {
     api
@@ -40,6 +44,10 @@ export function AiSettings() {
         setAutofillPrompt(ai.autofillPrompt || "");
         setEvalContext(ai.evalContext || {});
         setAutofillContext(ai.autofillContext || {});
+        setEvalModel(ai.evalModel || "");
+        setEvalCodexModel(ai.evalCodexModel || "");
+        setAutofillModel(ai.autofillModel || "");
+        setAutofillCodexModel(ai.autofillCodexModel || "");
         if (ai.baseUrl && ai.baseUrl !== "https://api.openai.com/v1") {
           setShowAdvanced(true);
         }
@@ -79,6 +87,10 @@ export function AiSettings() {
         autofillPrompt,
         evalContext,
         autofillContext,
+        evalModel,
+        evalCodexModel,
+        autofillModel,
+        autofillCodexModel,
       };
       if (apiKey.trim()) body.apiKey = apiKey.trim();
       await api.updateAiSettings(body);
@@ -115,6 +127,55 @@ export function AiSettings() {
         {label}
       </label>
     ))}</div>;
+  }
+
+  function TaskModelField({
+    id,
+    label,
+    chatValue,
+    onChatChange,
+    codexValue,
+    onCodexChange,
+  }: {
+    id: string;
+    label: string;
+    chatValue: string;
+    onChatChange: (value: string) => void;
+    codexValue: string;
+    onCodexChange: (value: string) => void;
+  }) {
+    if (provider === "codex") {
+      const fallback = codexModel
+        ? (codexModels.find((m) => m.id === codexModel)?.display || codexModel)
+        : "Codex default";
+      return (
+        <Field label={label} htmlFor={id} hint="Leave on default to use the Codex model above.">
+          <select
+            id={id}
+            value={codexValue}
+            onChange={(e) => onCodexChange(e.target.value)}
+            className={selectClass}
+          >
+            <option value="">Use default ({fallback})</option>
+            {codexModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.display || m.id}
+              </option>
+            ))}
+          </select>
+        </Field>
+      );
+    }
+    return (
+      <Field label={label} htmlFor={id} hint="Leave blank to use the model above.">
+        <Input
+          id={id}
+          value={chatValue}
+          onChange={(e) => onChatChange(e.target.value)}
+          placeholder={model || "gpt-4.1-mini"}
+        />
+      </Field>
+    );
   }
 
   return (
@@ -202,13 +263,29 @@ export function AiSettings() {
         <div className="mt-2 space-y-5 rounded-2xl border border-dashed border-border p-4">
           <div>
             <h3 className="text-sm font-semibold">Developer settings</h3>
-            <p className="mt-1 text-sm text-muted-foreground">Customize the instructions and the context sent for each AI task.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Customize the model, instructions, and context for each AI task.</p>
           </div>
+          <TaskModelField
+            id="eval-model"
+            label="Evaluation model"
+            chatValue={evalModel}
+            onChatChange={setEvalModel}
+            codexValue={evalCodexModel}
+            onCodexChange={setEvalCodexModel}
+          />
           <Field label="Evaluation prompt" htmlFor="eval-prompt" hint="The job description is still marked as untrusted context.">
             <textarea id="eval-prompt" className="min-h-36 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm" value={evalPrompt} onChange={(e) => setEvalPrompt(e.target.value)} />
           </Field>
           <ContextChecks value={evalContext} setValue={setEvalContext} />
           <Button type="button" variant="outline" onClick={() => resetPrompt("eval")}>Restore evaluation default</Button>
+          <TaskModelField
+            id="autofill-model"
+            label="Auto fill model"
+            chatValue={autofillModel}
+            onChatChange={setAutofillModel}
+            codexValue={autofillCodexModel}
+            onCodexChange={setAutofillCodexModel}
+          />
           <Field label="Auto fill prompt" htmlFor="autofill-prompt" hint="Controls draft answers; Herald still validates them before filling.">
             <textarea id="autofill-prompt" className="min-h-36 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm" value={autofillPrompt} onChange={(e) => setAutofillPrompt(e.target.value)} />
           </Field>

@@ -143,7 +143,7 @@ function General() {
           <span>
             <span className="block text-sm font-medium">Enable developer mode</span>
             <span className="mt-0.5 block text-sm text-muted-foreground">
-              Show advanced AI prompts and control exactly which context is shared with AI.
+              Show advanced AI prompts, per-task models, and control exactly which context is shared with AI.
             </span>
           </span>
         </label>

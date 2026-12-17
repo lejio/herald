@@ -7,7 +7,7 @@
  */
 
 import { getDb } from "./db.mjs";
-import { DEFAULT_AUTOFILL_PROMPT, getEvaluateSettings, getEvaluation } from "./evaluate.mjs";
+import { DEFAULT_AUTOFILL_PROMPT, getEvaluateSettings, getEvaluation, settingsForTask } from "./evaluate.mjs";
 import { getJobDetail } from "./job-details.mjs";
 import { getProfile } from "./profile.mjs";
 import { codeRoot, dataRoot } from "./paths.mjs";
@@ -372,7 +372,7 @@ export async function planApplyAnswers(p) {
     cvText = "";
   }
 
-  const settings = p.settings || getEvaluateSettings();
+  const settings = settingsForTask(p.settings || getEvaluateSettings(), "autofill");
   const messages = buildPrompt({
     job: {
       company: job.company,
